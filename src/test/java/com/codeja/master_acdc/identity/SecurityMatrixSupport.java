@@ -267,6 +267,7 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
       request.header("Authorization", bearer(role));
     }
     stubAuthorization();
+    stubCatalogPrice();
     var before = snapshot();
     var result = mvc.perform(request).andExpect(status().is(code));
     if (code != 200) {
@@ -289,6 +290,7 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
   void should_hide_foreign_order_when_customer_also_has_global_read() throws Exception {
     String authorization = bearer("CUSTOMER", "SUPPORT");
     stubAuthorization();
+    stubCatalogPrice();
     var before = snapshot();
     var result =
         mvc.perform(
@@ -306,6 +308,19 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
             count,
             com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor(
                 com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/authorizations")));
+  }
+
+  // Lab S23 (ADR 0017): el precio ya no se lee en proceso; catalog-service lo sirve por HTTP.
+  // Mismo producto y precio que crea la preparación (A01, 100).
+  private void stubCatalogPrice() {
+    wiremock()
+        .register(
+            com.github.tomakehurst.wiremock.client.WireMock.get(
+                    com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo(
+                        "/internal/catalog/prices"))
+                .willReturn(
+                    com.github.tomakehurst.wiremock.client.WireMock.okJson(
+                        "[{\"id\":\"" + product + "\",\"sku\":\"A01\",\"amount\":100}]")));
   }
 
   private void stubAuthorization() {
