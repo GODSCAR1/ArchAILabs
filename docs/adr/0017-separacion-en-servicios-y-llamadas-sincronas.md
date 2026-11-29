@@ -59,8 +59,10 @@
    como token de usuario: la raíz lo rechaza con 401 sin conocer el rol. En catalog-service,
    `PUT /internal/catalog/stock` solo acepta esa audiencia con rol `SERVICE`; `GET /internal/catalog/prices`
    acepta el JWT del usuario reenviado (punto 8), como el resto de rutas autenticadas.
-   Inventario lo obtiene de un puerto publicado nuevo, `identity.api.ServiceTokens` (también aprobado aquí
-   y catalogado en el paso 2 junto a `inventory.api.StockProjection`).
+   Inventario lo pide a un puerto que publica él mismo, `inventory.api.ServiceTokens`, y lo implementa
+   Identidad (open host service, como `ordering.api.CurrentOrderActor`). Si Inventario dependiera de
+   `identity.api` se cerraría el ciclo Identidad → Pedidos → Inventario → Identidad. Los dos puertos
+   nuevos (`StockProjection` y `ServiceTokens`) se catalogan en `ContextMapTest` en el paso 2.
 8. **Identidad en la entrada.** El gateway valida el JWT y descarta las cabeceras de identidad que lleguen
    de fuera; los clientes entre servicios reenvían el JWT del usuario y cada servicio vuelve a validarlo
    con la misma clave y el mismo emisor (`shop.jwt.issuer`).
@@ -79,8 +81,9 @@
 - ❌ La raíz sigue concentrando cinco contextos: Identidad y Exportaciones no se separan en este lab.
 - ❌ Pagos y riesgo no se separa: payments-service solo simula la pasarela y el intento de pago
   (`OrderPayments`) sigue en `ordering`. La deuda del mapa de contextos sigue abierta.
-- ❌ Inventario pasa a depender de `identity.api` (token de servicio): `inventory_depends_on_no_other_context`
-  se ajusta a esa única dependencia.
+- ❌ Identidad implementa un segundo open host service (`inventory.api.ServiceTokens`): las reglas que la
+  aíslan (`identity_only_depends_on_the_ordering_open_host`, `IdentityArchitectureTest` y
+  `inventory_api_is_only_used_by_ordering_infrastructure`) admiten ese paquete publicado y nada más.
 - ❌ Dos interacciones de stock son llamadas provisionales que acoplan en el tiempo a ordering-service
   con catalog-service hasta la Sección 39.
 - ❌ El rol `SERVICE` es un token con mucho poder: si se filtra, permite escribir la proyección de stock

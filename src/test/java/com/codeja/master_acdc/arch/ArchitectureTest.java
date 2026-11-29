@@ -75,11 +75,14 @@ class ArchitectureTest {
           .that()
           .resideOutsideOfPackages(
               "com.codeja.master_acdc.ordering.infrastructure..",
+              "com.codeja.master_acdc.identity.infrastructure..",
               "com.codeja.master_acdc.inventory..")
           .should()
           .dependOnClassesThat()
           .resideInAPackage("com.codeja.master_acdc.inventory.api..")
-          .because("inventory.api solo puede usarse desde ordering.infrastructure");
+          .because(
+              "inventory.api solo puede usarse desde ordering.infrastructure y, para implementar"
+                  + " ServiceTokens (ADR 0017), desde identity.infrastructure");
 
   @ArchTest
   static final ArchRule inventory_does_not_depend_on_ordering =

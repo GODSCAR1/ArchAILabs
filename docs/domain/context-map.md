@@ -55,7 +55,7 @@ flowchart LR
   PSP -- "5 · ACL" --> PAG
   PED -. "6 · evento Pedido confirmado" .-> CAT
   INV -- "6b · HTTP provisional: stock" --> CAT
-  IDE -- "6c · OHS: identity.api" --> INV
+  INV -- "6c · OHS: inventory.api" --> IDE
   PED -. "7 · evento Pedido confirmado" .-> ENV
   TRA -. "8 · ACL" .-> ENV
   ENV -. "9 · evento Envío entregado" .-> DEV
@@ -80,7 +80,7 @@ contextos futuros.
 | 5 | Pasarela de pagos → Pagos | ACL | `PaymentGateway`, HTTP a payments-service (JWT del usuario) | `ordering.infrastructure.adapters.out.payment` | ✅ (ADR 0017) |
 | 6 | Pedidos → Catálogo | Lenguaje publicado (evento) | `Pedido confirmado` → disponibilidad visible | hoy: el relay de `ordering` llama a `inventory.api.StockProjection` (ADR 0017) | ⚠️ provisional (deuda) |
 | 6b | Inventario → Catálogo | Lenguaje publicado (provisional por HTTP) | `inventory.api.StockProjection` y publicación periódica: Inventario envía el stock a catalog-service (`/internal/catalog/stock`, token de servicio) | `inventory.infrastructure.adapters.out.catalog`, `config` | ⚠️ provisional (ADR 0017) |
-| 6c | Identidad → Inventario | Open host service | `identity.api.ServiceTokens` (token de servicio para las llamadas sin usuario) | `inventory.infrastructure.adapters.out.identity`, `config` | ✅ (ADR 0017) |
+| 6c | Inventario → Identidad | Open host service (Inventario publica el puerto e Identidad lo implementa) | `inventory.api.ServiceTokens` (token de servicio para las llamadas sin usuario) | `identity.infrastructure.adapters.out.inventory`, `config` | ✅ (ADR 0017) |
 | 7 | Pedidos → Envíos | Cliente-proveedor por evento | `Pedido confirmado` | — | futuro |
 | 8 | Transportista → Envíos | ACL | Estados del envío | — | futuro |
 | 9 | Envíos → Devoluciones | Cliente-proveedor por evento | `Envío entregado` | — | futuro |
@@ -96,9 +96,9 @@ contextos futuros.
 | Sin ciclos entre módulos | `ModuleBoundariesTest.modules_are_free_of_cycles` | ADR 0012, 0013 |
 | Un módulo solo usa el paquete publicado de otro, y solo desde `infrastructure` | `ModuleBoundariesTest.modules_only_use_the_published_api_of_other_modules` | ADR 0012, 0014 |
 | Catálogo no depende de Pedidos, Inventario, Precios ni Identidad (es upstream de todos) | `ContextMapTest.catalog_depends_on_no_other_context` | ADR 0013 |
-| Inventario solo depende de `identity.api` | `ContextMapTest.inventory_depends_on_no_other_context` (se ajusta en el lab S23) | ADR 0013, 0017 |
+| Inventario no depende de ningún otro contexto | `ContextMapTest.inventory_depends_on_no_other_context` | ADR 0013 |
 | Precios no depende de ningún otro contexto (es el dueño del shared kernel) | `ContextMapTest.pricing_depends_on_no_other_context` | ADR 0013 |
-| Identidad solo depende de `ordering.api` | `ContextMapTest.identity_only_depends_on_the_ordering_open_host` | ADR 0013 |
+| Identidad solo depende de `ordering.api` y de `inventory.api` (implementa sus open host services) | `ContextMapTest.identity_only_depends_on_the_ordering_open_host` | ADR 0013, 0017 |
 | `exports` no depende de ningún contexto ni nadie depende de él | `ContextMapTest.exports_is_isolated` | ADR 0013 |
 | Ningún módulo accede a entidades JPA, repositorios ni documentos Mongo de otro | `ContextMapTest.no_module_touches_another_modules_persistence` | ADR 0014 §3 |
 | Ningún módulo nombra en SQL una tabla de otro (sin excepciones desde el lab S23) | `TableOwnershipTest` (lee el código fuente: ArchUnit no ve strings SQL) | ADR 0014 §3, 0017 |
@@ -108,10 +108,10 @@ contextos futuros.
 | Módulo | Publica | Qué es |
 |---|---|---|
 | `catalog` | API HTTP de catalog-service | `/internal/catalog/prices` (precios para un pedido) y `/internal/catalog/stock` (recibe la proyección del stock) |
-| `inventory` | `inventory.api` | `InventoryFacade` (reservar y liberar stock) y `StockProjection` (publicar el stock de unos productos a Catálogo) |
+| `inventory` | `inventory.api` | `InventoryFacade` (reservar y liberar stock), `StockProjection` (publicar el stock de unos productos a Catálogo) y `ServiceTokens` (lo implementa identity) |
 | `ordering` | `ordering.api` | `CustomerRegistrationFacade` (alta del cliente) y `CurrentOrderActor` (lo implementa identity) |
 | `pricing` | `pricing.domain.model` | Shared kernel sin fachada: `OrderPricing`, `PricingOrder`, `PricingLine`, `Money` |
-| `identity` | `identity.api` | `ServiceTokens` (token de servicio para llamadas sin usuario) |
+| `identity` | nada | Nadie depende de identity: implementa los puertos de `ordering.api` e `inventory.api` |
 | `exports` | nada | Módulo aislado |
 
 ## Deuda conocida

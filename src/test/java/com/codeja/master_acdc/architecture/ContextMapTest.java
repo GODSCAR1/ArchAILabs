@@ -87,13 +87,17 @@ class ContextMapTest {
           .resideInAPackage(ROOT + "identity..")
           .should()
           .dependOnClassesThat(
-              resideInAnyPackage(modules("catalog", "inventory", "pricing", "exports"))
+              resideInAnyPackage(modules("catalog", "pricing", "exports"))
                   .or(
                       resideInAPackage(ROOT + "ordering..")
-                          .and(not(resideInAPackage(ROOT + "ordering.api..")))))
+                          .and(not(resideInAPackage(ROOT + "ordering.api.."))))
+                  .or(
+                      resideInAPackage(ROOT + "inventory..")
+                          .and(not(resideInAPackage(ROOT + "inventory.api..")))))
           .because(
-              "Identidad solo implementa el open host service de Pedidos (ordering.api); Pedidos no"
-                  + " depende de Identidad (ADR 0013)"
+              "Identidad solo implementa los open host services de Pedidos (ordering.api) y de"
+                  + " Inventario (inventory.api.ServiceTokens, ADR 0017); ninguno depende de"
+                  + " Identidad (ADR 0013)"
                   + MAP);
 
   @ArchTest
@@ -158,6 +162,10 @@ class ContextMapTest {
           // Deuda ADR 0014 §4: Pedidos empuja la disponibilidad al catálogo; pasa a evento en la
           // Sección 39
           ROOT + "catalog.api.CatalogStockProjection",
+          // ADR 0017: Inventario publica el stock a catalog-service (provisional hasta la Sección
+          // 39) y pide el token de servicio a su propio puerto, que implementa Identidad
+          ROOT + "inventory.api.StockProjection",
+          ROOT + "inventory.api.ServiceTokens",
           // Shared kernel (ADR 0013 §3)
           ROOT + "pricing.domain.model.Money",
           ROOT + "pricing.domain.model.OrderPricing",

@@ -93,6 +93,16 @@ public class TestcontainersConfiguration {
         .withReuse(true);
   }
 
+  // Lab S23 (ADR 0017): catalog-service se simula con el mismo WireMock (sin otro contenedor ni
+  // otro contexto); los dos grupos de cliente leen shop.services.catalog.
+  @Bean
+  DynamicPropertyRegistrar catalogUrl(@Qualifier("wiremock") GenericContainer<?> wiremock) {
+    return registry ->
+        registry.add(
+            "shop.services.catalog",
+            () -> "http://" + wiremock.getHost() + ":" + wiremock.getMappedPort(8080));
+  }
+
   @Bean
   DynamicPropertyRegistrar paymentUrl(@Qualifier("wiremock") GenericContainer<?> wiremock) {
     return registry ->
