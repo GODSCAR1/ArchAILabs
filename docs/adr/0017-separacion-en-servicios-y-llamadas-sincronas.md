@@ -54,8 +54,11 @@
    (cambio de frontera aprobado aquí: se actualizan `docs/domain/context-map.md` y la lista de
    `ContextMapTest` en el paso 2). catalog-service no hace llamadas salientes.
 7. **Llamadas sin usuario.** ordering-service firma un token de servicio con la clave de Identidad
-   (mismo emisor, sujeto `ordering-service`, rol `SERVICE`, vida corta). En catalog-service, `/internal/**`
-   solo acepta ese rol; las rutas públicas no lo aceptan como usuario.
+   (mismo emisor, sujeto `ordering-service`, rol `SERVICE`, vida corta) y una audiencia propia,
+   `catalog-service`, distinta de la de los usuarios (`shop.jwt.audience`). Así ningún servicio lo acepta
+   como token de usuario: la raíz lo rechaza con 401 sin conocer el rol. En catalog-service,
+   `PUT /internal/catalog/stock` solo acepta esa audiencia con rol `SERVICE`; `GET /internal/catalog/prices`
+   acepta el JWT del usuario reenviado (punto 8), como el resto de rutas autenticadas.
    Inventario lo obtiene de un puerto publicado nuevo, `identity.api.ServiceTokens` (también aprobado aquí
    y catalogado en el paso 2 junto a `inventory.api.StockProjection`).
 8. **Identidad en la entrada.** El gateway valida el JWT y descarta las cabeceras de identidad que lleguen
