@@ -147,18 +147,25 @@ export default {
       }
     }
 
+    // Lab S23 (ADR 0017): un servicio es una carpeta de primer nivel con pom.xml y mvnw (como en verify-quality.sh)
+    function services(): string[] {
+      return fs.readdirSync(directory, { withFileTypes: true })
+        .filter(d => d.isDirectory() && fs.existsSync(path.join(directory, d.name, "pom.xml")) && fs.existsSync(path.join(directory, d.name, "mvnw")))
+        .map(d => d.name)
+    }
+
     async function verify(id: string): Promise<void> {
       if (running.has(id)) return
       running.add(id)
       try {
-        const changes = await run("git", ["status", "--porcelain", "--", "src", "openspec", "catalog-service"], { cwd: directory })
+        const changes = await run("git", ["status", "--porcelain", "--", "src", "openspec", ...services()], { cwd: directory })
         if (changes.stdout.trim() === "") return
 
         // Formato determinista al final, sobre el estado completo; luego Verify
         await run("bash", ["./mvnw", "-q", "spotless:apply"], { cwd: directory })
-        // Lab S23: catalog-service tiene su propio build (mismas reglas de formato)
-        if (fs.existsSync(path.join(directory, "catalog-service", "mvnw"))) {
-          await run("bash", ["./mvnw", "-q", "spotless:apply"], { cwd: path.join(directory, "catalog-service") })
+        // Lab S23: cada servicio tiene su propio build (mismas reglas de formato)
+        for (const svc of services()) {
+          await run("bash", ["./mvnw", "-q", "spotless:apply"], { cwd: path.join(directory, svc) })
         }
         const r = await run("bash", ["./verify-quality.sh", "--fast"], { cwd: directory })
         if (r.code === 0) {

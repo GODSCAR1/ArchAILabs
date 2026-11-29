@@ -109,6 +109,10 @@ case "$REL" in
   catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/CatalogSchemaValidator.java|\
   catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/CacheTtlPolicy.java|\
   catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/ProductDetailCache.java|\
+  */src/test/java/com/codeja/master_acdc/arch/*|*/src/test/java/com/codeja/master_acdc/architecture/*|\
+  */src/test/resources/archunit.properties|*/src/test/resources/archunit_store/*|\
+  */src/test/java/com/codeja/master_acdc/IntegrationTest.java|*/src/test/java/com/codeja/master_acdc/IntegrationTestBeans.java|\
+  */src/test/java/com/codeja/master_acdc/TestcontainersConfiguration.java|*/src/test/java/com/codeja/master_acdc/*SecurityMatrixIT.java|\
   src/main/java/com/codeja/master_acdc/identity/infrastructure/config/HttpSecurityConfiguration.java|\
   src/main/java/com/codeja/master_acdc/identity/infrastructure/adapters/out/security/JwtTokenAdapter.java|\
   src/main/java/com/codeja/master_acdc/identity/infrastructure/adapters/out/security/JwtDecoderFactory.java|\
@@ -116,11 +120,6 @@ case "$REL" in
   src/main/java/com/codeja/master_acdc/identity/domain/model/Role.java|\
   src/test/java/com/codeja/master_acdc/arch/*|src/test/java/com/codeja/master_acdc/architecture/*|\
   src/test/resources/archunit.properties|src/test/resources/archunit_store/*|\
-  catalog-service/src/test/resources/archunit.properties|catalog-service/src/test/resources/archunit_store/*|\
-  catalog-service/src/test/java/com/codeja/master_acdc/arch/*|catalog-service/src/test/java/com/codeja/master_acdc/architecture/*|\
-  catalog-service/src/test/java/com/codeja/master_acdc/IntegrationTest.java|catalog-service/src/test/java/com/codeja/master_acdc/IntegrationTestBeans.java|\
-  catalog-service/src/test/java/com/codeja/master_acdc/TestcontainersConfiguration.java|\
-  catalog-service/src/test/java/com/codeja/master_acdc/CatalogSecurityMatrixIT.java|\
   docs/adr/*|docs/domain/context-map.md|\
   config/*|.mvn/*|*/pom.xml|*/.mvn/*|.claude/*|.opencode/*|.github/*|scripts/*|pom.xml|verify-quality.sh|lefthook.yml|openspec/config.yaml|src/main/resources/application*|*/src/main/resources/application*|.env|.env.*|\
   semgrep-rules/*|.semgrepignore|.gitleaks.toml|.gitleaksignore|gitleaks-baseline.json|.acdc/open-findings.md)

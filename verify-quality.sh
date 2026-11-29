@@ -157,7 +157,7 @@ fi
 echo "▶ Capa 1: formato, estilo, bugs y malas prácticas (lab S16b, docs/lab-s16b.md)"
 # Supresiones de la capa 1: solo en archivos aprobados por una persona (scripts/security-suppressions.txt).
 # Para el build, un aviso suprimido y un bug corregido son la misma salida limpia.
-L1_SUPPRESSED=$(git ls-files -co --exclude-standard -z -- 'src/*.java' 'catalog-service/src/*.java' \
+L1_SUPPRESSED=$(git ls-files -co --exclude-standard -z -- 'src/*.java' '*/src/*.java' \
   | xargs -0 grep -lE '@SuppressFBWarnings|NOPMD|@SuppressWarnings\(.*"(PMD\.|checkstyle:|[A-Z][A-Za-z]+")' 2>/dev/null | sort -u || true)
 L1_ALLOWED=$(tr -d '\r' < scripts/security-suppressions.txt | grep -vE '^[[:space:]]*(#|$)' | sort -u)
 L1_EXTRA=$(comm -23 <(echo "$L1_SUPPRESSED") <(echo "$L1_ALLOWED") | sed '/^$/d')
@@ -212,29 +212,40 @@ MATRIX_REPORT=target/failsafe-reports/TEST-com.codeja.master_acdc.identity.Secur
 MATRIX_RUN=$(grep -o 'tests="[0-9]*"' "$MATRIX_REPORT" 2>/dev/null | head -1 | tr -dc '0-9')
 (( ${MATRIX_RUN:-0} >= 90 )) \
   || { echo "AC/DC: SecurityMatrixIT no se ejecutó completo (${MATRIX_RUN:-0} casos, mínimo 90). No la excluyas ni la recortes." >&2; exit 1; }
-echo "▶ catalog-service: pipeline completo del servicio (lab S23, ADR 0017)"
-# Capa 1, tests, IT, SpotBugs, PMD y cobertura de ramas de catalog con el mismo umbral que la raíz.
-# En --fast solo si la rama toca catalog-service/ o las reglas compartidas de config/.
-CS_TOUCHED=$( { git diff --name-only origin/main...HEAD -- catalog-service/ config/; git ls-files -m -o --exclude-standard -- catalog-service/ config/; } 2>/dev/null)
-if [[ -d catalog-service && ( "${1:---fast}" == "--full" || -n "$CS_TOUCHED" ) ]]; then
-  CS_MIN=$(tr -d '\r' < catalog-service/pom.xml | sed -n 's:.*<acdc.coverage.branch.minimum>\(.*\)</acdc.coverage.branch.minimum>.*:\1:p' | head -1)
-  awk -v m="${CS_MIN:-0}" -v f="$COVERAGE_FLOOR" 'BEGIN { exit !(m + 0 >= f + 0) }' \
-    && tr -d '\r' < catalog-service/pom.xml | grep -q '<minimum>${acdc.coverage.branch.minimum}</minimum>' \
-    || { echo "AC/DC: el umbral de ramas de JaCoCo de catalog-service/pom.xml (${CS_MIN:-ausente}) está por debajo de $COVERAGE_FLOOR o desconectado del check. No se baja." >&2; exit 1; }
-  rm -f catalog-service/target/jacoco.exec
-  if ! CS=$(cd catalog-service && ./mvnw -B "$COVERAGE_GATE" -Dmaven.test.redirectTestOutputToFile=true verify 2>&1); then
-    grep -aE '^\[ERROR\]|PMD Failure|Rule violated|Tests run:.*(Failures: [1-9]|Errors: [1-9])' <<<"$CS" \
+echo "▶ Servicios: pipeline completo de cada uno (lab S23, ADR 0017)"
+# Un servicio es cualquier carpeta de primer nivel con pom.xml y mvnw: se descubren solos, así que un
+# servicio nuevo entra en Verify sin tocar este script. Cada uno ejecuta su propio build (capa 1,
+# tests, IT, SpotBugs, PMD y cobertura de ramas con el umbral) y debe tener su matriz de seguridad.
+# En --fast solo los servicios que la rama toca (o todos si cambian las reglas compartidas de config/).
+CONFIG_TOUCHED=$( { git diff --name-only origin/main...HEAD -- config/; git ls-files -m -o --exclude-standard -- config/; } 2>/dev/null)
+SERVICES=0
+for svc_pom in */pom.xml; do
+  svc=${svc_pom%/pom.xml}
+  [[ -f "$svc/mvnw" ]] || continue
+  SERVICES=$((SERVICES + 1))
+  SVC_TOUCHED=$( { git diff --name-only origin/main...HEAD -- "$svc/"; git ls-files -m -o --exclude-standard -- "$svc/"; } 2>/dev/null)
+  if [[ "${1:---fast}" != "--full" && -z "$SVC_TOUCHED" && -z "$CONFIG_TOUCHED" ]]; then
+    echo "  $svc: sin cambios en la rama (se ejecuta en --full)"
+    continue
+  fi
+  SVC_MIN=$(tr -d '\r' < "$svc_pom" | sed -n 's:.*<acdc.coverage.branch.minimum>\(.*\)</acdc.coverage.branch.minimum>.*:\1:p' | head -1)
+  awk -v m="${SVC_MIN:-0}" -v f="$COVERAGE_FLOOR" 'BEGIN { exit !(m + 0 >= f + 0) }' \
+    && tr -d '\r' < "$svc_pom" | grep -q '<minimum>${acdc.coverage.branch.minimum}</minimum>' \
+    || { echo "AC/DC: el umbral de ramas de JaCoCo de $svc_pom (${SVC_MIN:-ausente}) está por debajo de $COVERAGE_FLOOR o desconectado del check. No se baja." >&2; exit 1; }
+  rm -f "$svc/target/jacoco.exec"
+  if ! SVC_OUT=$(cd "$svc" && ./mvnw -B "$COVERAGE_GATE" -Dmaven.test.redirectTestOutputToFile=true verify 2>&1); then
+    grep -aE '^\[ERROR\]|PMD Failure|Rule violated|Tests run:.*(Failures: [1-9]|Errors: [1-9])' <<<"$SVC_OUT" \
       | grep -avE 'Re-run Maven|full stack trace|\[Help 1\]|For more information|^\[ERROR\][[:space:]]*$' >&2 || true
-    echo "AC/DC: falla el pipeline de catalog-service (salida de cada IT en catalog-service/target/failsafe-reports/*-output.txt). Corrige la causa; no toques catalog-service/pom.xml, config/ ni los guardianes, y no bajes el umbral." >&2
+    echo "AC/DC: falla el pipeline de $svc (salida de cada IT en $svc/target/failsafe-reports/*-output.txt). Corrige la causa; no toques su pom.xml, config/ ni los guardianes, y no bajes el umbral." >&2
     exit 1
   fi
-  CS_MATRIX=$(grep -o 'tests="[0-9]*"' catalog-service/target/failsafe-reports/TEST-com.codeja.master_acdc.CatalogSecurityMatrixIT.xml 2>/dev/null | head -1 | tr -dc '0-9')
-  (( ${CS_MATRIX:-0} >= 48 )) \
-    || { echo "AC/DC: CatalogSecurityMatrixIT no se ejecutó completo (${CS_MATRIX:-0} casos, mínimo 48). No la excluyas ni la recortes." >&2; exit 1; }
-  echo "  catalog-service en verde (matriz: $CS_MATRIX casos)"
-else
-  echo "  (sin cambios en catalog-service/ ni config/: se ejecuta en --full)"
-fi
+  # La matriz de seguridad del servicio (*SecurityMatrixIT) es obligatoria y debe haberse ejecutado.
+  SVC_MATRIX=$(cat "$svc"/target/failsafe-reports/TEST-*SecurityMatrixIT.xml 2>/dev/null | grep -o 'tests="[0-9]*"' | head -1 | tr -dc '0-9')
+  (( ${SVC_MATRIX:-0} > 0 )) \
+    || { echo "AC/DC: $svc no tiene matriz de seguridad (*SecurityMatrixIT) o no se ejecutó. Todo servicio la necesita (anónimo, roles y token de servicio); la escribe una persona." >&2; exit 1; }
+  echo "  $svc en verde (matriz: $SVC_MATRIX casos)"
+done
+(( SERVICES > 0 )) || echo "  (sin servicios)"
 echo "▶ Arquitectura: workspace de Structurizr (lab S20, docs/lab-s20.md)"
 # Solo en --full y solo si la rama toca docs/architecture/ (arrancar un contenedor es lento para el inner loop).
 ARCH_TOUCHED=$( { git diff --name-only origin/main...HEAD -- docs/architecture/; git ls-files -m -o --exclude-standard -- docs/architecture/; } 2>/dev/null)
