@@ -74,6 +74,10 @@
   el stock lo publica Inventario, que es su dueño, como hará con eventos en la Sección 39.
 - ✅ Solo ordering-service necesita firmar tokens de servicio; no hace falta un flujo de client credentials.
 - ❌ La raíz sigue concentrando cinco contextos: Identidad y Exportaciones no se separan en este lab.
+- ❌ Pagos y riesgo no se separa: payments-service solo simula la pasarela y el intento de pago
+  (`OrderPayments`) sigue en `ordering`. La deuda del mapa de contextos sigue abierta.
+- ❌ Inventario pasa a depender de `identity.api` (token de servicio): `inventory_depends_on_no_other_context`
+  se ajusta a esa única dependencia.
 - ❌ Dos interacciones de stock son llamadas provisionales que acoplan en el tiempo a ordering-service
   con catalog-service hasta la Sección 39.
 - ❌ El rol `SERVICE` es un token con mucho poder: si se filtra, permite escribir la proyección de stock
