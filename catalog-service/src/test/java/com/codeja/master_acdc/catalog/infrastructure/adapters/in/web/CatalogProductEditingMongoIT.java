@@ -194,7 +194,9 @@ class CatalogProductEditingMongoIT extends IntegrationTest {
 
   // Lab S12 (RBAC): editar catálogo exige product:write (rol CATALOG_MANAGER).
   private static RequestPostProcessor catalogManager() {
+    // Lab S23 (ADR 0017 §7): catalog-service autoriza las rutas de usuario por la audiencia.
     return jwt()
+        .jwt(token -> token.audience(java.util.List.of("master-acdc-api")))
         .authorities(
             new SimpleGrantedAuthority("ROLE_CATALOG_MANAGER"),
             new SimpleGrantedAuthority("product:write"));

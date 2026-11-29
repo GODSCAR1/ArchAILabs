@@ -151,11 +151,15 @@ export default {
       if (running.has(id)) return
       running.add(id)
       try {
-        const changes = await run("git", ["status", "--porcelain", "--", "src", "openspec"], { cwd: directory })
+        const changes = await run("git", ["status", "--porcelain", "--", "src", "openspec", "catalog-service"], { cwd: directory })
         if (changes.stdout.trim() === "") return
 
         // Formato determinista al final, sobre el estado completo; luego Verify
         await run("bash", ["./mvnw", "-q", "spotless:apply"], { cwd: directory })
+        // Lab S23: catalog-service tiene su propio build (mismas reglas de formato)
+        if (fs.existsSync(path.join(directory, "catalog-service", "mvnw"))) {
+          await run("bash", ["./mvnw", "-q", "spotless:apply"], { cwd: path.join(directory, "catalog-service") })
+        }
         const r = await run("bash", ["./verify-quality.sh", "--fast"], { cwd: directory })
         if (r.code === 0) {
           attempts.delete(id)
