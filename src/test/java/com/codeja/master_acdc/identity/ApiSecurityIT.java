@@ -3,6 +3,7 @@ package com.codeja.master_acdc.identity;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -26,6 +27,45 @@ class ApiSecurityIT extends AuthHttpSupport {
   void seed_stock() {
     product = UUID.randomUUID();
     jdbc.update("insert into stock(product_id, available) values (?, 2)", product);
+  }
+
+  @Test
+  void should_return_problem_without_changes_when_request_body_is_missing_or_malformed()
+      throws Exception {
+    var browser = session();
+    var accounts = accounts();
+    var before = business();
+    for (String path :
+        List.of(
+            "/api/auth/register",
+            "/api/auth/login",
+            "/api/auth/password-reset/request",
+            "/api/auth/password-reset/confirm",
+            "/api/users/me/password")) {
+      for (String body : List.of("", "{")) {
+        mvc.perform(
+                authorizedPost(path)
+                    .header("Authorization", "Bearer " + browser.access())
+                    .content(body))
+            .andExpect(status().isBadRequest())
+            .andExpect(
+                content()
+                    .contentTypeCompatibleWith(
+                        org.springframework.http.MediaType.APPLICATION_PROBLEM_JSON))
+            .andExpect(jsonPath("$.title").value("Invalid request"))
+            .andExpect(jsonPath("$.detail").value("request body is missing or malformed"));
+        assertThat(accounts()).isEqualTo(accounts);
+        assertThat(business()).isEqualTo(before);
+      }
+    }
+  }
+
+  private List<Map<String, Object>> accounts() {
+    return jdbc.queryForList(
+        """
+        select id, email, password_hash, roles::text as roles, enabled, session_version, customer_id
+        from user_account order by id
+        """);
   }
 
   @Test

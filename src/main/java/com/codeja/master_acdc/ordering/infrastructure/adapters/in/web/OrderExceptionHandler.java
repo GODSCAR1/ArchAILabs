@@ -19,17 +19,45 @@ import com.codeja.master_acdc.ordering.domain.exception.PaymentTimeoutException;
 import com.codeja.master_acdc.ordering.domain.exception.PaymentUnavailableException;
 import com.codeja.master_acdc.ordering.domain.exception.UnknownProductException;
 import java.net.URI;
+import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 /** Traduce los errores de creación de pedido a {@code ProblemDetail} con un type propio. */
-@RestControllerAdvice
+@RestControllerAdvice(
+    assignableTypes = {
+      OrderController.class,
+      OrderConfirmationController.class,
+      OrderRefundController.class
+    })
 class OrderExceptionHandler {
 
   private static final String TYPE_BASE = "https://api.master-acdc.dev/problems/";
+
+  @ExceptionHandler(MethodArgumentNotValidException.class)
+  ProblemDetail handleMethodArgumentNotValid(MethodArgumentNotValidException exception) {
+    String detail =
+        exception.getBindingResult().getFieldErrors().stream()
+            .map(error -> error.getField() + " " + error.getDefaultMessage())
+            .collect(Collectors.joining("; "));
+    return invalidRequest(detail);
+  }
+
+  @ExceptionHandler(HttpMessageNotReadableException.class)
+  ProblemDetail handleHttpMessageNotReadable(HttpMessageNotReadableException exception) {
+    return invalidRequest("request body is missing or malformed");
+  }
+
+  private static ProblemDetail invalidRequest(String detail) {
+    ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, detail);
+    problem.setTitle("Invalid request");
+    return problem;
+  }
 
   @ExceptionHandler(CatalogUnavailableException.class)
   ResponseEntity<ProblemDetail> handleCatalogUnavailable(CatalogUnavailableException exception) {

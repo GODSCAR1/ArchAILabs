@@ -83,6 +83,7 @@ class StockReservationIT extends IntegrationTest {
         .perform(reserve("{}"))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.title").value("Invalid request"))
+        .andExpect(jsonPath("$.detail").value("units must not be null"))
         .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
 
     assertThat(available()).isEqualTo(10);
@@ -97,9 +98,24 @@ class StockReservationIT extends IntegrationTest {
         .perform(reserve("{\"units\":0}"))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.title").value("Invalid request"))
+        .andExpect(jsonPath("$.detail").value("units must be greater than or equal to 1"))
         .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
 
     assertThat(available()).isEqualTo(10);
+  }
+
+  @Test
+  void should_return_problem_and_keep_stock_when_body_is_missing_or_malformed() throws Exception {
+    insertStock(10);
+    for (String body : new String[] {"", "{"}) {
+      mockMvc
+          .perform(reserve(body))
+          .andExpect(status().isBadRequest())
+          .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+          .andExpect(jsonPath("$.title").value("Invalid request"))
+          .andExpect(jsonPath("$.detail").value("request body is missing or malformed"));
+      assertThat(available()).isEqualTo(10);
+    }
   }
 
   private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder reserve(
