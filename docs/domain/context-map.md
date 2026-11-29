@@ -10,6 +10,10 @@ legítima, primero se cambia este mapa (decisión humana, con ADR). Si no lo es,
 Identidad y `exports` siguen en la raíz (`ordering-service`); `payments-service/` simula la pasarela de
 pagos. Las relaciones entre servicios van por HTTP; las de dentro de la raíz siguen en proceso.
 
+**Datos de payments-service (lab S23, ADR 0017 §2):** es dueño de la tabla de autorizaciones de su
+esquema `payments` (usuario propio de PostgreSQL); la clave de idempotencia es única por sujeto del JWT.
+Ningún otro servicio ni módulo accede a esa tabla. El intento de pago (`OrderPayments`) sigue en `ordering`.
+
 ## Contextos
 
 | Contexto | Módulo | Responsabilidad | Agregados | Subdominio |
