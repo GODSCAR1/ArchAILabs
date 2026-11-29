@@ -29,7 +29,7 @@ while IFS= read -r file; do
       skipped=$((skipped + 1))
       continue
     fi
-    if ! grep -rqF "@DisplayName(\"$scenario\")" src/test; then
+    if ! grep -rqsF "@DisplayName(\"$scenario\")" src/test */src/test; then  # lab S23: también los tests de cada servicio
       echo "Sin test: [$cap] Scenario: $scenario"
       missing=$((missing + 1))
     fi

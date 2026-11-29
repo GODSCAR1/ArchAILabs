@@ -120,9 +120,7 @@ public class HttpSecurityConfiguration {
         .requestCache(cache -> cache.disable())
         .authorizeHttpRequests(
             auth ->
-                auth.requestMatchers(HttpMethod.GET, "/api/products/**", "/api/categories/**")
-                    .permitAll()
-                    .requestMatchers(
+                auth.requestMatchers(
                         HttpMethod.POST,
                         "/api/auth/register",
                         "/api/auth/login",

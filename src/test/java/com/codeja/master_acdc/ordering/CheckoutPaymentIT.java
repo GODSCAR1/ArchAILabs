@@ -18,10 +18,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.codeja.master_acdc.IntegrationTest;
 import com.codeja.master_acdc.OrderBearer;
-import com.codeja.master_acdc.catalog.domain.model.ProductStatus;
-import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CatalogProduct;
-import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CategoryRef;
-import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.RatingSummary;
 import com.codeja.master_acdc.identity.domain.port.AccessTokenIssuer;
 import com.codeja.master_acdc.ordering.domain.model.PaymentAttempt;
 import com.codeja.master_acdc.ordering.domain.port.PaymentGateway;
@@ -29,9 +25,7 @@ import com.codeja.master_acdc.ordering.infrastructure.adapters.out.catalog.Catal
 import com.github.tomakehurst.wiremock.http.Fault;
 import java.math.BigDecimal;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -40,10 +34,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.data.mongodb.core.query.Criteria;
-import org.springframework.data.mongodb.core.query.Query;
-import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -53,7 +43,6 @@ class CheckoutPaymentIT extends IntegrationTest {
   private final UUID product = UUID.randomUUID();
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
-  @Autowired private MongoTemplate mongo;
   @Autowired private AccessTokenIssuer issuer;
   @Autowired private PaymentGateway gateway;
   @Autowired private CatalogClient catalogClient;
@@ -318,10 +307,6 @@ class CheckoutPaymentIT extends IntegrationTest {
   }
 
   private void changePrice(long price) {
-    mongo.updateFirst(
-        Query.query(Criteria.where("_id").is(product)),
-        Update.update("price", price),
-        CatalogProduct.class);
     stubPrices("[{\"id\":\"" + product + "\",\"sku\":\"PAY-SKU\",\"amount\":" + price + "}]");
   }
 
@@ -432,21 +417,6 @@ class CheckoutPaymentIT extends IntegrationTest {
   }
 
   private void insert_product() {
-    mongo.insert(
-        new CatalogProduct(
-            product,
-            "PAY-SKU",
-            "Producto",
-            250,
-            ProductStatus.ACTIVE,
-            Instant.parse("2026-01-01T00:00:00Z"),
-            0,
-            new CategoryRef(UUID.randomUUID(), "Categoría"),
-            List.of(),
-            Map.of(),
-            8,
-            new RatingSummary(BigDecimal.ZERO, 0),
-            List.of()));
     changePrice(250);
   }
 

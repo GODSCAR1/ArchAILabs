@@ -46,11 +46,8 @@ class TableOwnershipTest {
           Map.entry("product_attributes", "catalog"),
           Map.entry("reviews", "catalog"));
 
-  /**
-   * Única excepción (deuda, ADR 0014 §4): CatalogStockProjectionJob lee stock. Se elimina cuando
-   * Catálogo reaccione a eventos de Inventario (Sección 39). No añadas entradas sin un ADR.
-   */
-  static final Set<String> DEBT = Set.of("catalog->stock");
+  /** No añadas excepciones sin un ADR. */
+  static final Set<String> DEBT = Set.of();
 
   static final Pattern SQL_TABLE =
       Pattern.compile("(?i)\\b(?:from|join|update|into|table)\\s+([a-z_][a-z0-9_]*)");
@@ -105,17 +102,5 @@ class TableOwnershipTest {
             "un contexto no lee ni escribe tablas de otro: pide los datos por su puerto publicado"
                 + " o reacciona a sus eventos (ADR 0014 §3, docs/domain/context-map.md)")
         .isEmpty();
-  }
-
-  @Test
-  @DisplayName("La deuda catalog->stock sigue existiendo mientras esté en DEBT")
-  void should_still_read_stock_when_the_debt_is_listed() throws IOException {
-    // Si este test falla, la deuda ya se pagó: borra la entrada de DEBT y la fila 6b del mapa.
-    String job =
-        Files.readString(
-            MAIN.resolve(
-                "catalog/infrastructure/adapters/out/mongo/CatalogStockProjectionJob.java"));
-    assertThat(SQL_TABLE.matcher(job).results().map(r -> r.group(1).toLowerCase()))
-        .contains("stock");
   }
 }

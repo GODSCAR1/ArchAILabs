@@ -3,20 +3,16 @@ package com.codeja.master_acdc.identity;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CatalogProduct;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -24,8 +20,6 @@ import org.springframework.security.web.context.HttpSessionSecurityContextReposi
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 class ApiSecurityIT extends AuthHttpSupport {
-  @Autowired private MongoTemplate mongo;
-  @Autowired private org.springframework.cache.CacheManager caches;
   private UUID product;
 
   @BeforeEach
@@ -35,20 +29,7 @@ class ApiSecurityIT extends AuthHttpSupport {
   }
 
   @Test
-  @DisplayName("Lectura pública del catálogo")
-  void should_read_without_session_when_catalog_get_is_anonymous() throws Exception {
-    var browser = catalogManagerSession();
-    String sku = ("SEC-" + UUID.randomUUID()).toUpperCase(java.util.Locale.ROOT);
-    mvc.perform(create(browser, sku)).andExpect(status().isCreated());
-    var response =
-        mvc.perform(get("/api/products/{sku}", sku).secure(true))
-            .andExpect(status().isOk())
-            .andReturn();
-    assertThat(response.getRequest().getSession(false)).isNull();
-    assertThat(response.getResponse().getCookie("JSESSIONID")).isNull();
-    mvc.perform(get("/api/categories").secure(true)).andExpect(status().isNotFound());
-    mvc.perform(get("/api/categories/any").secure(true)).andExpect(status().isNotFound());
-    problem(authorizedPost("/api/categories"), 401, "unauthorized");
+  void should_require_authentication_when_auth_route_is_not_public() throws Exception {
     problem(get("/api/auth/login").secure(true), 401, "unauthorized");
     problem(authorizedPost("/api/auth/login/extra"), 401, "unauthorized");
   }
@@ -179,66 +160,6 @@ class ApiSecurityIT extends AuthHttpSupport {
     assertThat(jdbc.queryForList("select * from orders order by id")).isEqualTo(orders);
   }
 
-  @Test
-  @DisplayName("Escritura anónima no modifica catálogo")
-  void should_preserve_catalog_when_create_or_edit_has_no_jwt() throws Exception {
-    var browser = catalogManagerSession();
-    String sku = ("SEC-" + UUID.randomUUID()).toUpperCase(java.util.Locale.ROOT);
-    var created = mvc.perform(create(browser, sku)).andExpect(status().isCreated()).andReturn();
-    UUID id =
-        UUID.fromString(
-            json.readTree(created.getResponse().getContentAsString()).get("id").asString());
-    mvc.perform(get("/api/products/{sku}", sku).secure(true)).andExpect(status().isOk());
-    var cached = caches.getCache("products").get(sku).get();
-    var before = business();
-    var products = mongo.findAll(CatalogProduct.class);
-    problem(
-        authorizedPost("/api/products")
-            .content("{\"name\":\"Rejected\",\"sku\":\"REJECTED\",\"price\":100}"),
-        401,
-        "unauthorized");
-    problem(
-        put("/api/products/{id}", id)
-            .secure(true)
-            .contentType("application/json")
-            .content("{\"name\":\"Rejected\",\"price\":100,\"version\":0}"),
-        401,
-        "unauthorized");
-    assertThat(mongo.findAll(CatalogProduct.class)).containsExactlyElementsOf(products);
-    assertThat(caches.getCache("products").get(sku).get()).isEqualTo(cached);
-    assertThat(business()).isEqualTo(before);
-  }
-
-  @Test
-  @DisplayName("Edición autenticada conserva conflicto de versión")
-  void should_preserve_product_when_real_bearer_edits_stale_version() throws Exception {
-    var browser = catalogManagerSession();
-    String sku = ("SEC-" + UUID.randomUUID()).toUpperCase(java.util.Locale.ROOT);
-    var result = mvc.perform(create(browser, sku)).andExpect(status().isCreated()).andReturn();
-    UUID id =
-        UUID.fromString(
-            json.readTree(result.getResponse().getContentAsString()).get("id").asString());
-    mvc.perform(edit(browser, id, 0)).andExpect(status().isOk());
-    var before = business();
-    var productBefore = mongo.findById(id, CatalogProduct.class);
-    var detail =
-        mvc.perform(get("/api/products/{sku}", sku).secure(true))
-            .andReturn()
-            .getResponse()
-            .getContentAsString();
-    var cached = caches.getCache("products").get(sku).get();
-    problem(edit(browser, id, 0), 409, "concurrent-modification");
-    assertThat(caches.getCache("products").get(sku).get()).isEqualTo(cached);
-    assertThat(mongo.findById(id, CatalogProduct.class)).isEqualTo(productBefore);
-    assertThat(
-            mvc.perform(get("/api/products/{sku}", sku).secure(true))
-                .andReturn()
-                .getResponse()
-                .getContentAsString())
-        .isEqualTo(detail);
-    assertThat(business()).isEqualTo(before);
-  }
-
   private Browser catalogManagerSession() throws Exception {
     var browser = session();
     jdbc.update(
@@ -253,12 +174,8 @@ class ApiSecurityIT extends AuthHttpSupport {
   void should_preserve_business_state_when_customer_lacks_write_permissions() throws Exception {
     var browser = session();
     var before = business();
-    var products = mongo.findAll(CatalogProduct.class);
-    problem(create(browser, "FORBIDDEN-PRODUCT"), 403, "forbidden");
-    problem(edit(browser, UUID.randomUUID(), 0), 403, "forbidden");
     problem(reservation().header("Authorization", "Bearer " + browser.access()), 403, "forbidden");
     assertThat(business()).isEqualTo(before);
-    assertThat(mongo.findAll(CatalogProduct.class)).containsExactlyElementsOf(products);
   }
 
   @Test
@@ -269,22 +186,6 @@ class ApiSecurityIT extends AuthHttpSupport {
         get("/api/admin/users").secure(true).header("Authorization", "Bearer " + browser.access()),
         403,
         "forbidden");
-  }
-
-  private MockHttpServletRequestBuilder create(Browser browser, String sku) {
-    return authorizedPost("/api/products")
-        .header("Authorization", "Bearer " + browser.access())
-        .content(
-            json.writeValueAsString(Map.of("name", "Security product", "sku", sku, "price", 100)));
-  }
-
-  private MockHttpServletRequestBuilder edit(Browser browser, UUID id, int version) {
-    return put("/api/products/{id}", id)
-        .secure(true)
-        .contentType("application/json")
-        .header("Authorization", "Bearer " + browser.access())
-        .content(
-            json.writeValueAsString(Map.of("name", "Edited", "price", 200, "version", version)));
   }
 
   private MockHttpServletRequestBuilder reservation() {

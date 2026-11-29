@@ -18,7 +18,7 @@ El servicio SHALL permitir GET `/internal/catalog/prices?ids=...` a usuarios aut
 - **THEN** responde HTTP 401 con type `https://api.master-acdc.dev/problems/unauthorized`; pedido y stock no cambian
 
 ### Requirement: Publicación interna de disponibilidad
-El servicio SHALL aceptar PUT `/internal/catalog/stock` con lista de `{productId, available}` únicamente de un JWT con audiencia `catalog-service` y rol SERVICE y reflejar esos valores en la disponibilidad visible, invalidando las fichas afectadas. SHALL ignorar los ids de productos desconocidos.
+El servicio SHALL aceptar PUT `/internal/catalog/stock` con lista de `{productId, available}` únicamente de un JWT con audiencia `catalog-service` y rol SERVICE. SHALL actualizar e invalidar solo los productos cuyo stock cambió y conservar cacheadas las fichas cuyo stock no cambió. SHALL ignorar los ids de productos desconocidos.
 
 #### Scenario: Proyección de stock autenticada
 - **WHEN** SERVICE envía valores actuales de disponibilidad
@@ -35,6 +35,21 @@ El servicio SHALL aceptar PUT `/internal/catalog/stock` con lista de `{productId
 #### Scenario: Proyección ignora productos desconocidos
 - **WHEN** SERVICE publica stock para un producto conocido y otro desconocido
 - **THEN** responde HTTP 204, actualiza la disponibilidad del conocido e ignora el desconocido; pedido y stock de origen no cambian
+
+#### Scenario: Cambio de stock en la proyección
+- **WHEN** SERVICE publica stock cambiado para un producto y sin cambios para otro, con ambas fichas cacheadas
+- **THEN** invalida la ficha modificada y conserva la ficha sin cambios sin volver a MongoDB
+
+#### Scenario: Proyección repetida conserva la ficha cacheada
+- **WHEN** SERVICE repite una proyección con el mismo stock después de cachear la ficha
+- **THEN** conserva la ficha cacheada sin volver a MongoDB
+
+### Requirement: Publicación periódica de stock de inventario
+Inventario SHALL programar ciclos de publicación y enviar el stock actual a Catálogo en cada ciclo.
+
+#### Scenario: El job de inventario publica el stock en cada ciclo
+- **WHEN** se ejecutan ciclos programados de reconciliación con stock disponible
+- **THEN** cada ciclo envía la disponibilidad actual a Catálogo mediante PUT y conserva el stock de origen
 
 ### Requirement: Identidad de servicio aislada
 El sistema SHALL emitir tokens de servicio de vida corta mediante `inventory.api.ServiceTokens`, implementado por Identidad en infraestructura, con el emisor habitual, sujeto `ordering-service`, rol SERVICE y audiencia `catalog-service`, distinta de la audiencia de usuario. Las rutas de usuario protegidas SHALL rechazar esos tokens.

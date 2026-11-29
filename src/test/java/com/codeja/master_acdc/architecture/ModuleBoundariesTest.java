@@ -33,7 +33,6 @@ class ModuleBoundariesTest {
    */
   static final Map<String, String> PUBLISHED =
       Map.of(
-          "catalog", "catalog.api",
           "inventory", "inventory.api",
           "ordering", "ordering.api",
           "pricing", "pricing.domain.model");

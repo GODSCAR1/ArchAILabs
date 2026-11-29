@@ -54,3 +54,11 @@ catalog-service/src/test/java/com/codeja/master_acdc/architecture/ConventionsTes
 catalog-service/src/test/java/com/codeja/master_acdc/architecture/ContextMapTest.java
 catalog-service/src/test/java/com/codeja/master_acdc/arch/IntegrationTestRulesTest.java
 catalog-service/src/test/java/com/codeja/master_acdc/CatalogSecurityMatrixIT.java
+# Lab S23, punto de control 3: traslados al retirar catalog de la raíz
+catalog-service/src/test/java/com/codeja/master_acdc/CatalogInternalIT.java
+catalog-service/src/test/java/com/codeja/master_acdc/CatalogMethodAuthorizationIT.java
+catalog-service/src/test/java/com/codeja/master_acdc/CatalogIntegrationCleanupIT.java
+src/test/java/com/codeja/master_acdc/inventory/StockReconciliationIT.java
+src/test/java/com/codeja/master_acdc/migrations/CatalogContractMigrationIT.java
+src/test/java/com/codeja/master_acdc/migrations/ProductDetailMigrationIT.java
+src/test/java/com/codeja/master_acdc/migrations/ProductSearchMigrationIT.java

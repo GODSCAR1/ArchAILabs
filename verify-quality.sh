@@ -66,7 +66,8 @@ for home in "${CATALOG_HOMES[@]}"; do
   done
 done
 # Analiza cada @Cacheable completo (aunque el formateador lo parta en varias líneas).
-CACHEABLE_BAD=$(find . -path '*/src/main/java/*' -not -path '*/target/*' -name '*.java' -print0 | xargs -0 perl -0777 -ne '
+CACHEABLE_BAD=$(git ls-files -co --exclude-standard -z -- 'src/main/java/*.java' '*/src/main/java/*.java' \
+  | while IFS= read -r -d '' f; do [[ -f "$f" ]] && printf '%s\0' "$f"; done | xargs -0 -r perl -0777 -ne '
   while (/\@Cacheable(\((?:[^()]++|(?1))*\))/g) {
     my $a = $1;
     print "$ARGV: sin sync = true\n"            unless $a =~ /sync\s*=\s*true/;

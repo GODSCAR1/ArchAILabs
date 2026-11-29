@@ -10,3 +10,8 @@ Compose durante el paso 3 del lab.
   intervalo y habilitación. El antiguo y su IT se retiran con Catálogo en 3.2.
 - El relay publica fuera de la transacción: las publicaciones concurrentes pueden duplicarse y
   envían el stock actual; `processed_at` se marca condicionalmente (ADR 0017 §4).
+- El PUT de stock solo invalida fichas cuyo valor cambia. Desaparece la invalidación forzada
+  tras confirmar: una invalidación perdida se corrige por TTL, hasta 11 minutos en L2.
+- `PasswordResetControllerTest` falló una vez al arrancar Spring con
+  `CONSOLE_LOG_STRUCTURED_FORMAT_IS_UNDEFINED`; dos ejecuciones aisladas posteriores pasaron.
+  Fallo intermitente observado en la suite; causa aún no confirmada.

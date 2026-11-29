@@ -1,7 +1,5 @@
 package com.codeja.master_acdc;
 
-import com.codeja.master_acdc.catalog.domain.port.ProductEditingRepository;
-import com.codeja.master_acdc.catalog.domain.port.ProductRepository;
 import com.codeja.master_acdc.identity.SqlCapture;
 import com.codeja.master_acdc.identity.domain.port.UserAccounts;
 import com.codeja.master_acdc.identity.domain.port.UserSummaryQuery;
@@ -15,7 +13,6 @@ import com.codeja.master_acdc.ordering.domain.port.PaymentGateway;
 import com.codeja.master_acdc.ordering.domain.port.PublishOrderEvents;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import java.time.Clock;
-import org.bson.Document;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.parallel.ResourceLock;
@@ -23,9 +20,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.cache.CacheManager;
 import org.springframework.context.annotation.Import;
-import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -58,8 +53,6 @@ public abstract class IntegrationTest {
   @MockitoSpyBean protected RedisSessionVersions spiedSessionVersions;
   @MockitoSpyBean protected UserAccounts spiedAccounts;
   @MockitoSpyBean protected UserSummaryQuery spiedUserSummaries;
-  @MockitoSpyBean protected ProductRepository spiedProducts;
-  @MockitoSpyBean protected ProductEditingRepository spiedProductEditing;
   @MockitoSpyBean protected StockReservationRepository spiedStockReservations;
   @MockitoSpyBean protected CurrentOrderActor spiedOrderActor;
   @MockitoSpyBean protected OrderRepository spiedOrders;
@@ -71,9 +64,7 @@ public abstract class IntegrationTest {
   @MockitoSpyBean protected InventoryFacade spiedInventory;
 
   @Autowired private JdbcTemplate cleanupJdbc;
-  @Autowired private MongoTemplate cleanupMongo;
   @Autowired private StringRedisTemplate cleanupRedis;
-  @Autowired private CacheManager cleanupCaches;
 
   @Autowired
   @Qualifier("wiremock") private GenericContainer<?> wiremock;
@@ -81,23 +72,12 @@ public abstract class IntegrationTest {
   @BeforeEach
   void cleanStores() {
     cleanupJdbc.execute(TRUNCATE_DOMAIN);
-    for (String collection : cleanupMongo.getCollectionNames()) {
-      if (!collection.startsWith("system.")) {
-        cleanupMongo.getCollection(collection).deleteMany(new Document());
-      }
-    }
     cleanupRedis.execute(
         (RedisCallback<Void>)
             connection -> {
               connection.serverCommands().flushDb();
               return null;
             });
-    for (String name : cleanupCaches.getCacheNames()) {
-      var cache = cleanupCaches.getCache(name);
-      if (cache != null) {
-        cache.clear();
-      }
-    }
     wiremock().resetToDefaultMappings();
     wiremock().resetRequests();
   }

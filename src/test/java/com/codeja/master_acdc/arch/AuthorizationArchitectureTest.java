@@ -99,7 +99,6 @@ class AuthorizationArchitectureTest {
 
   static Stream<Arguments> commands() {
     return Map.of(
-            "catalog", Map.of("CreateProduct", "product:write", "EditProduct", "product:write"),
             "inventory", Map.of("ReserveProductStock", "stock:reserve"),
             "ordering",
                 Map.of(
@@ -149,7 +148,7 @@ class AuthorizationArchitectureTest {
 
   @Test
   void should_restrict_application_to_own_domain_when_modules_are_imported() {
-    for (String module : java.util.List.of("catalog", "inventory", "ordering", "identity")) {
+    for (String module : java.util.List.of("inventory", "ordering", "identity")) {
       String base = "com.codeja.master_acdc." + module;
       classes()
           .that()

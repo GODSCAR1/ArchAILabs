@@ -57,6 +57,39 @@ class SessionVersionRedisIT extends SessionIntegrationSupport {
   }
 
   @Test
+  @DisplayName("Redis inaccesible no autentica sin caché de catálogo")
+  void should_reject_session_when_redis_is_unreachable_without_catalog_cache() {
+    var builder =
+        org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration.builder()
+            .commandTimeout(java.time.Duration.ofMillis(200));
+    new com.codeja.master_acdc.identity.infrastructure.config.SessionVersionConfiguration()
+        .identityRejectDisconnectedCommands()
+        .customize(builder);
+    var factory =
+        new org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory(
+            new org.springframework.data.redis.connection.RedisStandaloneConfiguration(
+                "localhost", 1),
+            builder.build());
+    factory.afterPropertiesSet();
+    factory.start();
+    try {
+      var store = new RedisSessionVersions(new StringRedisTemplate(factory));
+      var validator =
+          new com.codeja.master_acdc.identity.infrastructure.adapters.out.security
+              .SessionVersionValidator(id -> store.find(id).orElseThrow());
+      var token =
+          org.springframework.security.oauth2.jwt.Jwt.withTokenValue("unit")
+              .header("alg", "RS256")
+              .subject(UUID.randomUUID().toString())
+              .claim("sv", 0)
+              .build();
+      assertThat(validator.validate(token).hasErrors()).isTrue();
+    } finally {
+      factory.destroy();
+    }
+  }
+
+  @Test
   void should_keep_bounded_redis_commands_when_catalog_cache_is_disabled() {
     var factory =
         (org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory)

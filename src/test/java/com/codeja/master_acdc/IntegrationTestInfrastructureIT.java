@@ -11,7 +11,6 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
-import org.bson.Document;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -19,7 +18,6 @@ import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.client.RestClient;
@@ -29,7 +27,6 @@ import org.testcontainers.containers.GenericContainer;
 class IntegrationTestInfrastructureIT extends IntegrationTest {
   private static final UUID ID = UUID.fromString("11111111-1111-1111-1111-111111111111");
   @Autowired private JdbcTemplate jdbc;
-  @Autowired private MongoTemplate mongo;
   @Autowired private StringRedisTemplate redis;
 
   @Autowired
@@ -63,7 +60,6 @@ class IntegrationTestInfrastructureIT extends IntegrationTest {
   @Order(1)
   void should_write_all_stores_when_test_starts_clean() {
     jdbc.update("insert into stock (product_id, available) values (?, ?)", ID, 1);
-    mongo.getCollection("integration_cleanup").insertOne(new Document("value", "present"));
     redis.opsForValue().set("integration-cleanup", "present");
     wiremock().register(get(urlEqualTo("/cleanup-test")).willReturn(aResponse().withStatus(200)));
     RestClient.create("http://" + wiremock.getHost() + ":" + wiremock.getMappedPort(8080))
@@ -72,7 +68,6 @@ class IntegrationTestInfrastructureIT extends IntegrationTest {
         .retrieve()
         .toBodilessEntity();
     assertThat(jdbc.queryForObject("select count(*) from stock", Long.class)).isEqualTo(1);
-    assertThat(mongo.getCollection("integration_cleanup").countDocuments()).isEqualTo(1);
     assertThat(redis.opsForValue().get("integration-cleanup")).isEqualTo("present");
     assertThat(wiremock().getServeEvents()).hasSize(1);
   }
@@ -81,7 +76,6 @@ class IntegrationTestInfrastructureIT extends IntegrationTest {
   @Order(2)
   void should_clean_all_stores_when_next_test_starts() {
     assertThat(jdbc.queryForObject("select count(*) from stock", Long.class)).isZero();
-    assertThat(mongo.getCollection("integration_cleanup").countDocuments()).isZero();
     assertThat(redis.hasKey("integration-cleanup")).isFalse();
     assertThat(wiremock().getServeEvents()).isEmpty();
     assertThat(wiremock().allStubMappings().getMappings()).isEmpty();

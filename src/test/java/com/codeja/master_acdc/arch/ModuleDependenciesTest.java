@@ -87,8 +87,7 @@ class ModuleDependenciesTest {
   static final ArchRule catalog_and_pricing_do_not_depend_on_ordering =
       noClasses()
           .that()
-          .resideInAnyPackage(
-              "com.codeja.master_acdc.catalog..", "com.codeja.master_acdc.pricing..")
+          .resideInAnyPackage("com.codeja.master_acdc.pricing..")
           .should()
           .dependOnClassesThat()
           .resideInAPackage("com.codeja.master_acdc.ordering..");

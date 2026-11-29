@@ -1,25 +1,4 @@
-# Lab S23 — ventana acotada de la zona protegida (tarea 3.1 de extract-catalog-service).
+# Lab S23 — ventana acotada de la zona protegida.
 # Rutas EXACTAS que el agente puede editar mientras esta lista no esté vacía. La abre y la cierra una
 # persona; verify-quality.sh --full falla mientras haya rutas. Cada diff se revisa antes del commit.
-pom.xml
-src/main/resources/application.properties
-src/main/java/com/codeja/master_acdc/identity/infrastructure/config/HttpSecurityConfiguration.java
-src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/CatalogSchemaValidator.java
-src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/CacheTtlPolicy.java
-src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/ProductDetailCache.java
-src/test/java/com/codeja/master_acdc/IntegrationTest.java
-src/test/java/com/codeja/master_acdc/IntegrationTestBeans.java
-src/test/java/com/codeja/master_acdc/TestcontainersConfiguration.java
-src/test/java/com/codeja/master_acdc/IntegrationTestInfrastructureIT.java
-src/test/java/com/codeja/master_acdc/CatalogArchitectureTest.java
-src/test/java/com/codeja/master_acdc/arch/CatalogMongoArchitectureTest.java
-src/test/java/com/codeja/master_acdc/arch/ModuleDependenciesTest.java
-src/test/java/com/codeja/master_acdc/arch/AuthorizationArchitectureTest.java
-src/test/java/com/codeja/master_acdc/architecture/ContextMapTest.java
-src/test/java/com/codeja/master_acdc/architecture/ModuleBoundariesTest.java
-src/test/java/com/codeja/master_acdc/architecture/TableOwnershipTest.java
-src/test/java/com/codeja/master_acdc/identity/SecurityMatrixIT.java
-src/test/java/com/codeja/master_acdc/identity/SecurityMatrixSupport.java
-src/test/java/com/codeja/master_acdc/identity/ApiSecurityIT.java
-src/test/java/com/codeja/master_acdc/ordering/CheckoutPaymentIT.java
-src/test/java/com/codeja/master_acdc/ordering/OrderApiCharacterizationIT.java
+# Cerrada el 2026-11-29 tras revisar los diffs de la tarea 3.1-3.2 de extract-catalog-service.

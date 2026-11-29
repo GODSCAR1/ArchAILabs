@@ -42,19 +42,6 @@ class ContextMapTest {
   }
 
   @ArchTest
-  static final ArchRule catalog_depends_on_no_other_context =
-      noClasses()
-          .that()
-          .resideInAPackage(ROOT + "catalog..")
-          .should()
-          .dependOnClassesThat()
-          .resideInAnyPackage(modules("ordering", "inventory", "pricing", "identity", "exports"))
-          .because(
-              "Catálogo es upstream de Pedidos: si necesita algo de otro contexto, reacciona a un"
-                  + " evento de ese contexto (ADR 0014)"
-                  + MAP);
-
-  @ArchTest
   static final ArchRule inventory_depends_on_no_other_context =
       noClasses()
           .that()
@@ -146,9 +133,6 @@ class ContextMapTest {
    */
   static final Set<String> CATALOGUED_PORTS =
       Set.of(
-          // Consultas síncronas
-          ROOT + "catalog.api.CatalogPrices",
-          ROOT + "catalog.api.CatalogPrices$ProductPrice",
           // Open host service de Pedidos que implementa Identidad
           ROOT + "ordering.api.CurrentOrderActor",
           ROOT + "ordering.api.CurrentOrderActor$Actor",
@@ -159,9 +143,6 @@ class ContextMapTest {
           // dominio
           ROOT + "inventory.domain.model.StockLine",
           ROOT + "inventory.domain.model.ReservationResult",
-          // Deuda ADR 0014 §4: Pedidos empuja la disponibilidad al catálogo; pasa a evento en la
-          // Sección 39
-          ROOT + "catalog.api.CatalogStockProjection",
           // ADR 0017: Inventario publica el stock a catalog-service (provisional hasta la Sección
           // 39) y pide el token de servicio a su propio puerto, que implementa Identidad
           ROOT + "inventory.api.StockProjection",

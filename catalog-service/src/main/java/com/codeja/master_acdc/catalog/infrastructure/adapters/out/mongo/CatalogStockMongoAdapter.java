@@ -38,12 +38,18 @@ public final class CatalogStockMongoAdapter implements ProjectStock {
     BulkOperations bulk = mongo.bulkOps(BulkOperations.BulkMode.UNORDERED, CatalogProduct.class);
     List<String> skus = new ArrayList<>();
     for (var product : products) {
+      int next = available.getOrDefault(product.id(), product.availableStock());
+      if (next == product.availableStock()) {
+        continue;
+      }
       bulk.updateOne(
           Query.query(Criteria.where("_id").is(product.id())),
-          new Update().set("availableStock", available.get(product.id())));
+          new Update().set("availableStock", next));
       skus.add(product.sku());
     }
-    bulk.execute();
+    if (!skus.isEmpty()) {
+      bulk.execute();
+    }
     return List.copyOf(skus);
   }
 }
