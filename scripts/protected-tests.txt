@@ -43,3 +43,25 @@ src/test/java/com/codeja/master_acdc/architecture/ConventionsTest.java
 # Lab S19: dependencias prohibidas del mapa de contextos (ADR 0013 y 0014)
 src/test/java/com/codeja/master_acdc/architecture/ContextMapTest.java
 src/test/java/com/codeja/master_acdc/architecture/TableOwnershipTest.java
+# Lab S23 (ADR 0017): copias de los guardianes en catalog-service
+catalog-service/src/test/java/com/codeja/master_acdc/arch/ArchitectureTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/CatalogArchitectureTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/arch/DomainSignatureRulesTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/ProductEditingMongoRepositoryAdapterTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/in/web/CatalogProductEditingMongoIT.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/CatalogSearchMongoQueryCountIT.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/ProductSearchPaginationMongoIT.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/ProductDetailQueryCountMongoIT.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/CatalogMongoStructureIT.java
+catalog-service/src/test/java/com/codeja/master_acdc/arch/CatalogMongoArchitectureTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/CacheTtlPolicyTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/ProductDetailCacheTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/ProductDetailCacheRedisIT.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/ProductCacheMultiInstanceIT.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/in/web/CatalogProductCacheEditingIT.java
+catalog-service/src/test/java/com/codeja/master_acdc/TestcontainersConfiguration.java
+catalog-service/src/test/java/com/codeja/master_acdc/IntegrationTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/architecture/HexagonalArchitectureTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/architecture/ConventionsTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/architecture/ContextMapTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/arch/IntegrationTestRulesTest.java

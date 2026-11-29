@@ -117,6 +117,9 @@ case "$REL" in
   src/test/java/com/codeja/master_acdc/arch/*|src/test/java/com/codeja/master_acdc/architecture/*|\
   src/test/resources/archunit.properties|src/test/resources/archunit_store/*|\
   catalog-service/src/test/resources/archunit.properties|catalog-service/src/test/resources/archunit_store/*|\
+  catalog-service/src/test/java/com/codeja/master_acdc/arch/*|catalog-service/src/test/java/com/codeja/master_acdc/architecture/*|\
+  catalog-service/src/test/java/com/codeja/master_acdc/IntegrationTest.java|catalog-service/src/test/java/com/codeja/master_acdc/IntegrationTestBeans.java|\
+  catalog-service/src/test/java/com/codeja/master_acdc/TestcontainersConfiguration.java|\
   docs/adr/*|docs/domain/context-map.md|\
   config/*|.mvn/*|*/pom.xml|*/.mvn/*|.claude/*|.opencode/*|.github/*|scripts/*|pom.xml|verify-quality.sh|lefthook.yml|openspec/config.yaml|src/main/resources/application*|*/src/main/resources/application*|.env|.env.*|\
   semgrep-rules/*|.semgrepignore|.gitleaks.toml|.gitleaksignore|gitleaks-baseline.json|.acdc/open-findings.md)
