@@ -14,7 +14,7 @@ const MAX_ATTEMPTS = 3
 // Herramientas que se permiten con el harness incompleto (no modifican nada).
 const READ_ONLY_TOOLS = new Set(["read", "glob", "grep", "list", "webfetch", "websearch", "skill", "todoread"])
 // Rutas RELATIVAS a la raíz del repo: config/ de la raíz, no infrastructure/config/
-const PROTECTED = /^(config|\.mvn|\.claude|\.opencode|\.github|scripts)\/|^pom\.xml$|^verify-quality\.sh$|^lefthook\.yml$|^openspec\/config\.yaml$|^src\/main\/resources\/application[^/]*$|^\.env(\..*)?$|^semgrep-rules\/|^\.semgrepignore$|^\.gitleaks(\.toml|ignore)$|^gitleaks-baseline\.json$|^\.acdc\/open-findings\.md$|^src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/mongo\/CatalogSchemaValidator\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/cache\/(CacheTtlPolicy|ProductDetailCache)\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/infrastructure\/config\/HttpSecurityConfiguration\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/infrastructure\/adapters\/out\/security\/(JwtTokenAdapter|JwtDecoderFactory|SessionVersionValidator)\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/domain\/model\/Role\.java$|^src\/test\/java\/com\/codeja\/master_acdc\/arch(itecture)?\/|^src\/test\/resources\/(archunit\.properties$|archunit_store\/)|^docs\/adr\/|^docs\/domain\/context-map\.md$/
+const PROTECTED = /^(config|\.mvn|\.claude|\.opencode|\.github|scripts)\/|^pom\.xml$|^verify-quality\.sh$|^lefthook\.yml$|^openspec\/config\.yaml$|^src\/main\/resources\/application[^/]*$|^\.env(\..*)?$|^semgrep-rules\/|^\.semgrepignore$|^\.gitleaks(\.toml|ignore)$|^gitleaks-baseline\.json$|^\.acdc\/open-findings\.md$|^src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/mongo\/CatalogSchemaValidator\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/cache\/(CacheTtlPolicy|ProductDetailCache)\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/infrastructure\/config\/HttpSecurityConfiguration\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/infrastructure\/adapters\/out\/security\/(JwtTokenAdapter|JwtDecoderFactory|SessionVersionValidator)\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/domain\/model\/Role\.java$|^src\/test\/java\/com\/codeja\/master_acdc\/arch(itecture)?\/|^src\/test\/resources\/(archunit\.properties$|archunit_store\/)|^docs\/adr\/|^docs\/domain\/context-map\.md$|^[^/]+\/pom\.xml$|^[^/]+\/\.mvn\/|^[^/]+\/src\/main\/resources\/application[^/]*$|^[^/]+\/src\/test\/java\/com\/codeja\/master_acdc\/(arch(itecture)?\/|IntegrationTest(Beans)?\.java$|TestcontainersConfiguration\.java$|[^/]*SecurityMatrixIT\.java$)|^[^/]+\/src\/test\/resources\/(archunit\.properties$|archunit_store\/)|^[^/]+\/src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/(mongo\/CatalogSchemaValidator|cache\/(CacheTtlPolicy|ProductDetailCache))\.java$|^\.acdc\/protected-window\.txt$/
 
 // Tests guardianes (lab S09, paso 8): misma lista que protect-verify.sh y verify-quality.sh
 const GUARDS_FILE = "scripts/protected-tests.txt"
@@ -52,13 +52,23 @@ function checkShell(cmd: string, guards: string[]): void {
     if (/CacheTtlPolicy|ProductDetailCache\.java/.test(cmd)) throw new Error("AC/DC: los TTL y la cache compuesta están en la zona protegida (ADR 0010, docs/caching.md). No se editan ni se sortean: explica el cambio a la persona y detente.")
     // Lab S16: las migraciones no se escriben desde la shell (las nuevas, con la herramienta de edición).
     if (/archunit|master_acdc[\\/]+arch(itecture)?[\\/]/i.test(cmd)) throw new Error("AC/DC: las reglas de ArchUnit (src/test/java/com/codeja/master_acdc/arch/ y architecture/), archunit.properties y archunit_store/ son zona protegida (lab S18, ADR 0012). No se relajan, no se congelan de nuevo ni se regenera la línea base: corrige el diseño como indica el because de la regla y, si crees que la regla está mal, explícalo a la persona y detente.")
+    if (/protected-window/.test(cmd)) throw new Error("AC/DC: .acdc/protected-window.txt la edita solo una persona: abre y cierra la ventana acotada de la zona protegida.")
     if (/docs[\\/]+(adr[\\/]|domain[\\/]+context-map)/.test(cmd)) throw new Error("AC/DC: docs/adr/ y docs/domain/context-map.md son zona protegida (lab S19): registran decisiones de arquitectura y de negocio. No se editan desde la shell. Si crees que una decisión debe cambiar, explícalo a la persona y detente.")
     if (/db[\\/]+migration/.test(cmd)) throw new Error("AC/DC: las migraciones de Flyway no se escriben, mueven ni borran desde la shell. Crea las nuevas con la herramienta de edición; las existentes no se tocan (expandir-contraer).")
   }
 }
 
+function loadWindow(directory: string): string[] {
+  const file = path.join(directory, ".acdc", "protected-window.txt")
+  if (!fs.existsSync(file)) return []
+  return fs.readFileSync(file, "utf8").split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith("#"))
+}
+
 function checkEdit(directory: string, raw: string, guards: string[]): void {
   const rel = path.relative(directory, path.resolve(directory, raw)).replace(/\\/g, "/")
+  // Lab S23: ventana acotada. Una persona lista en .acdc/protected-window.txt las rutas exactas que el
+  // agente puede editar durante una tarea; fuera de ella el fichero queda vacío.
+  if (loadWindow(directory).includes(rel)) return
   if (guards.includes(rel)) throw new Error(guardMessage(rel))
   // Lab S16: una migración que ya existe no se edita (Flyway guarda su checksum); el cambio va en una nueva.
   if (rel.startsWith("src/main/resources/db/migration/") && fs.existsSync(path.join(directory, rel))) {
@@ -86,7 +96,9 @@ export default {
       checkHarness(event)
       const guards = loadGuards(directory)
       if (isShell(event.tool)) {
-        checkShell(String(event.input?.command ?? ""), guards)
+        // Lab S23: un guardián de la ventana acotada se puede borrar o mover desde la shell
+        const window = loadWindow(directory)
+        checkShell(String(event.input?.command ?? ""), guards.filter(g => !window.includes(g)))
         return
       }
       for (const raw of editedPaths(event.tool, event.input)) checkEdit(directory, raw, guards)

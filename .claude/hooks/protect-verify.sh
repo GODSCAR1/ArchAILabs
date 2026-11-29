@@ -91,6 +91,11 @@ command -v cygpath >/dev/null && F=$(cygpath -u "$F")
 F="${F//\\//}"
 REL="${F#"$ROOT"/}"          # ruta relativa a la raíz del proyecto
 
+# Lab S23: ventana acotada (.acdc/protected-window.txt, rutas exactas que abre una persona).
+WINDOW="$ROOT/.acdc/protected-window.txt"
+if [[ -f "$WINDOW" ]] && tr -d '\r' < "$WINDOW" | grep -vE '^[[:space:]]*(#|$)' | grep -qxF "$REL"; then
+  exit 0
+fi
 for g in "${GUARDS[@]}"; do
   if [[ "$REL" == "$g" ]]; then guard_msg "$g"; exit 2; fi
 done
@@ -122,7 +127,7 @@ case "$REL" in
   src/test/resources/archunit.properties|src/test/resources/archunit_store/*|\
   docs/adr/*|docs/domain/context-map.md|\
   config/*|.mvn/*|*/pom.xml|*/.mvn/*|.claude/*|.opencode/*|.github/*|scripts/*|pom.xml|verify-quality.sh|lefthook.yml|openspec/config.yaml|src/main/resources/application*|*/src/main/resources/application*|.env|.env.*|\
-  semgrep-rules/*|.semgrepignore|.gitleaks.toml|.gitleaksignore|gitleaks-baseline.json|.acdc/open-findings.md)
+  .acdc/protected-window.txt|semgrep-rules/*|.semgrepignore|.gitleaks.toml|.gitleaksignore|gitleaks-baseline.json|.acdc/open-findings.md)
     echo "AC/DC: $REL está en la zona protegida: solo la edita una persona. No la modifiques por ninguna otra vía (shell, scripts, renombrados). Explica el cambio que propones y detente." >&2
     exit 2 ;;
 esac

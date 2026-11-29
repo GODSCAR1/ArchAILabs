@@ -6,6 +6,17 @@ case "${1:---fast}" in
   *) echo "uso: verify-quality.sh --fast | --full" >&2; exit 64 ;;
 esac
 export OPENSPEC_TELEMETRY=0
+echo "▶ Ventana de la zona protegida (lab S23)"
+WINDOW_OPEN=$(tr -d '\r' < .acdc/protected-window.txt 2>/dev/null | grep -vE '^[[:space:]]*(#|$)' || true)
+if [[ -n "$WINDOW_OPEN" ]]; then
+  if [[ "${1:---fast}" == "--full" ]]; then
+    echo "AC/DC: .acdc/protected-window.txt tiene rutas abiertas. La persona revisa sus diffs y la cierra (la vacía) antes del --full del PR:" >&2
+    echo "$WINDOW_OPEN" >&2; exit 1
+  fi
+  echo "  ABIERTA ($(wc -l <<<"$WINDOW_OPEN") rutas): el agente puede editarlas; ciérrala antes del --full"
+else
+  echo "  cerrada"
+fi
 echo "▶ Specs"
 openspec validate --all --strict --no-interactive
 openspec validate --archived --no-interactive
@@ -22,25 +33,40 @@ if grep -rqs 'enable_lazy_load_no_trans' src/main/resources; then
 fi
 echo "▶ Catálogo Mongo (ADR docs/adr/0009-catalogo-en-mongodb.md)"
 # Segunda capa (lab S10, paso 8): no depende de que el guard de la zona protegida haya funcionado.
-tr -d '\r' < "$JPA_PROPS" | grep -qx 'spring.data.mongodb.auto-index-creation=false' \
-  || { echo "AC/DC: spring.data.mongodb.auto-index-creation debe ser false: todo índice se declara en CatalogIndexInitializer." >&2; exit 1; }
-SCHEMA_VALIDATOR=src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/CatalogSchemaValidator.java
-[[ -f "$SCHEMA_VALIDATOR" ]] \
-  || { echo "AC/DC: falta $SCHEMA_VALIDATOR (validador \$jsonSchema). Restáuralo; solo una persona puede retirarlo." >&2; exit 1; }
-MONGO_BAD=$(grep -rnE 'Document\.class|getCollection\(|,[[:space:]]*"(catalog_products|reviews)"' src/main/java/com/codeja/master_acdc/catalog --include=*.java | grep -v 'CatalogSchemaValidator.java' || true)
-if [[ -n "$MONGO_BAD" ]]; then
-  echo "AC/DC: consultas o agregaciones del catálogo con el nombre de la colección o Document.class. Usa la clase de entrada (CatalogProduct.class, CatalogReview.class) y una proyección si solo necesitas campos:" >&2
-  echo "$MONGO_BAD" >&2; exit 1
-fi
+# Lab S23 (ADR 0017): el catálogo vive en catalog-service; se comprueba allí donde exista el módulo.
+CATALOG_HOMES=()
+for home in . */; do
+  home=${home%/}
+  [[ -d "$home/src/main/java/com/codeja/master_acdc/catalog" ]] && CATALOG_HOMES+=("$home")
+done
+(( ${#CATALOG_HOMES[@]} > 0 )) \
+  || { echo "AC/DC: no encuentro el módulo catalog en la raíz ni en ningún servicio." >&2; exit 1; }
+for home in "${CATALOG_HOMES[@]}"; do
+  CAT_PROPS="$home/src/main/resources/application.properties"
+  tr -d '\r' < "$CAT_PROPS" | grep -qx 'spring.data.mongodb.auto-index-creation=false' \
+    || { echo "AC/DC: spring.data.mongodb.auto-index-creation debe ser false en $CAT_PROPS: todo índice se declara en CatalogIndexInitializer." >&2; exit 1; }
+  CAT_SRC="$home/src/main/java/com/codeja/master_acdc/catalog"
+  SCHEMA_VALIDATOR="$CAT_SRC/infrastructure/adapters/out/mongo/CatalogSchemaValidator.java"
+  [[ -f "$SCHEMA_VALIDATOR" ]] \
+    || { echo "AC/DC: falta $SCHEMA_VALIDATOR (validador \$jsonSchema). Restáuralo; solo una persona puede retirarlo." >&2; exit 1; }
+  MONGO_BAD=$(grep -rnE 'Document\.class|getCollection\(|,[[:space:]]*"(catalog_products|reviews)"' "$CAT_SRC" --include=*.java | grep -v 'CatalogSchemaValidator.java' || true)
+  if [[ -n "$MONGO_BAD" ]]; then
+    echo "AC/DC: consultas o agregaciones del catálogo con el nombre de la colección o Document.class. Usa la clase de entrada (CatalogProduct.class, CatalogReview.class) y una proyección si solo necesitas campos:" >&2
+    echo "$MONGO_BAD" >&2; exit 1
+  fi
+  echo "  catalog en $home"
+done
 echo "▶ Cache multinivel (ADR docs/adr/0010-cache-multinivel.md)"
 # Segunda capa (lab S11, paso 8): no depende de que el guard de la zona protegida haya funcionado.
-CACHE_DIR=src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache
-for f in CacheTtlPolicy.java ProductDetailCache.java; do
-  [[ -f "$CACHE_DIR/$f" ]] \
-    || { echo "AC/DC: falta $CACHE_DIR/$f (ADR 0010, docs/caching.md). Restáuralo; solo una persona lo retira." >&2; exit 1; }
+for home in "${CATALOG_HOMES[@]}"; do
+  CACHE_DIR="$home/src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache"
+  for f in CacheTtlPolicy.java ProductDetailCache.java; do
+    [[ -f "$CACHE_DIR/$f" ]] \
+      || { echo "AC/DC: falta $CACHE_DIR/$f (ADR 0010, docs/caching.md). Restáuralo; solo una persona lo retira." >&2; exit 1; }
+  done
 done
 # Analiza cada @Cacheable completo (aunque el formateador lo parta en varias líneas).
-CACHEABLE_BAD=$(find src/main/java -name '*.java' -print0 | xargs -0 perl -0777 -ne '
+CACHEABLE_BAD=$(find . -path '*/src/main/java/*' -not -path '*/target/*' -name '*.java' -print0 | xargs -0 perl -0777 -ne '
   while (/\@Cacheable(\((?:[^()]++|(?1))*\))/g) {
     my $a = $1;
     print "$ARGV: sin sync = true\n"            unless $a =~ /sync\s*=\s*true/;

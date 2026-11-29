@@ -9,20 +9,8 @@ src/test/java/com/codeja/master_acdc/CatalogArchitectureTest.java
 src/test/java/com/codeja/master_acdc/arch/PersistenceRulesTest.java
 src/test/java/com/codeja/master_acdc/arch/DomainSignatureRulesTest.java
 # Lab S10: guardianes Mongo (sustituyen a los JPA cuando catalog.store=mongo)
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/ProductEditingMongoRepositoryAdapterTest.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/in/web/CatalogProductEditingMongoIT.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/CatalogSearchMongoQueryCountIT.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/ProductSearchPaginationMongoIT.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/ProductDetailQueryCountMongoIT.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/CatalogMongoStructureIT.java
 # Lab S11: guardianes de la cache multinivel
 src/test/java/com/codeja/master_acdc/arch/CatalogMongoArchitectureTest.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/CacheTtlPolicyTest.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/ProductDetailCacheTest.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/ProductDetailCacheRedisIT.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/ProductCacheMultiInstanceIT.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/in/web/CatalogProductCacheEditingIT.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/CatalogStockProjectionCacheInvalidationIT.java
 # Lab S12: matriz de seguridad y fronteras de autorización (ADR 0011). Si un agente pudiera editar la
 # matriz, podría "arreglar" un fallo cambiando el 404 esperado por un 200.
 src/test/java/com/codeja/master_acdc/identity/SecurityMatrixIT.java

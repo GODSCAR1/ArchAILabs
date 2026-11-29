@@ -2,6 +2,11 @@
 
 No modifiques código fuera de este directorio.
 
+Esta regla vale cuando la tarea es de catalog-service. Si la tarea es de la raíz u otro servicio (por
+ejemplo, retirar catalog de la raíz o cambiar un cliente que llama a este servicio), manda el
+`AGENTS.md` de ese directorio, y entonces lo que no se toca es este directorio salvo que la persona
+lo autorice expresamente.
+
 Catálogo es dueño de sus productos en MongoDB y usa Redis para la caché de fichas. No accede a
 persistencia de otros servicios ni usa JPA, Flyway o PostgreSQL.
 

@@ -17,7 +17,7 @@
 - [x] 2.4 Implementar `inventory.api.StockProjection`, cliente autenticado en `inventory.infrastructure.adapters.out.http` con el grupo `catalog-stock` y lectura por lotes; verificar con WireMock payload, bearer, errores y ceros para ids sin saldo, más invalidación de caché en Catálogo.
 - [x] 2.5 Trasladar job a Inventario manteniendo intervalo y habilitación; publicar todas sus filas de stock por lotes y verificar `@DisplayName("Reconciliación periódica recupera fallo")`. En Catálogo, comprobar con `@DisplayName("Producto nuevo comienza sin stock")` que un producto nuevo empieza con `availableStock` cero.
 - [x] 2.6 Sacar HTTP de la transacción del relay, marcar condicionalmente y probar concurrencia, duplicados, fallos y recuperación con `@DisplayName("Reintento de disponibilidad")` y `OutboxRelayIdempotencyIT`. Mantener el módulo Catálogo de raíz sin consumidores; adaptar fixtures sin cambiar aserciones y ejecutar pruebas existentes de pago y proyección y cada IT modificado.
-- [ ] 2.7 Con Docker disponible, ejecutar `bash ./verify-quality.sh --full` en raíz y la orden equivalente documentada en `catalog-service/`; ambos deben pasar antes de avanzar.
+- [x] 2.7 Con Docker disponible, ejecutar `bash ./verify-quality.sh --full` en raíz y la orden equivalente documentada en `catalog-service/`; ambos deben pasar antes de avanzar.
 
 ## 3. Punto de control: retirar catálogo de raíz
 
