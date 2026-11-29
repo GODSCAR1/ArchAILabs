@@ -36,6 +36,14 @@
     <Method name="~lambda\$(actuatorSecurity|jwksSecurity)\$\d+"/>
   </Match>
 
+  <!-- Lab S23 (ADR 0017): catalog-service solo autentica con bearer JWT; no usa cookies ni sesión,
+       así que no hay credencial ambiente que un sitio ajeno pueda reutilizar (CSRF). -->
+  <Match>
+    <Bug pattern="SPRING_CSRF_PROTECTION_DISABLED"/>
+    <Class name="com.codeja.master_acdc.catalog.infrastructure.config.CatalogSecurityConfiguration"/>
+    <Method name="~lambda\$catalogSecurity\$\d+"/>
+  </Match>
+
   <!-- ThreadLocalRandom para el jitter del TTL de cache (ADR 0010): no es un secreto ni un token. -->
   <Match>
     <Bug pattern="PREDICTABLE_RANDOM"/>
