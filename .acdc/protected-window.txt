@@ -1,4 +1,16 @@
 # Lab S23 — ventana acotada de la zona protegida.
 # Rutas EXACTAS que el agente puede editar mientras esta lista no esté vacía. La abre y la cierra una
 # persona; verify-quality.sh --full falla mientras haya rutas. Cada diff se revisa antes del commit.
-# Cerrada el 2026-11-29 tras revisar los diffs de la tarea 3.1-3.2 de extract-catalog-service.
+# Abierta para el change add-payments-service: crear la base de tests, la matriz y las copias de ArchUnit
+# de payments-service (las copias de ArchUnit, literales salvo las reglas sin sujeto, como en catalog-service).
+payments-service/src/test/java/com/codeja/master_acdc/IntegrationTest.java
+payments-service/src/test/java/com/codeja/master_acdc/IntegrationTestBeans.java
+payments-service/src/test/java/com/codeja/master_acdc/TestcontainersConfiguration.java
+payments-service/src/test/java/com/codeja/master_acdc/PaymentsSecurityMatrixIT.java
+payments-service/src/test/java/com/codeja/master_acdc/architecture/HexagonalArchitectureTest.java
+payments-service/src/test/java/com/codeja/master_acdc/architecture/ConventionsTest.java
+payments-service/src/test/java/com/codeja/master_acdc/architecture/ContextMapTest.java
+payments-service/src/test/java/com/codeja/master_acdc/arch/ArchitectureTest.java
+payments-service/src/test/java/com/codeja/master_acdc/arch/DomainSignatureRulesTest.java
+payments-service/src/test/java/com/codeja/master_acdc/arch/IntegrationTestRulesTest.java
+payments-service/src/test/java/com/codeja/master_acdc/arch/PersistenceRulesTest.java
