@@ -37,7 +37,7 @@ Una persona debe realizar y revisar los siguientes cambios en el punto de contro
 
 - `pom.xml` de raíz: añadir configuración del cliente HTTP y retirar dependencias exclusivas de Catálogo al retirarlo; conservar versiones y umbrales de calidad.
 - `src/main/resources/application*`: configurar URL y timeouts del cliente catalog y mantener la propiedad de intervalo del job.
-- `src/test/java/com/codeja/master_acdc/architecture/ContextMapTest.java`: catalogar los nuevos puertos autorizados por ADR 0017, permitir únicamente `identity.api` desde Inventario y retirar excepciones obsoletas de Catálogo.
+- `src/test/java/com/codeja/master_acdc/architecture/ContextMapTest.java`: catalogar los nuevos puertos `inventory.api.StockProjection` y `inventory.api.ServiceTokens` autorizados por ADR 0017, permitir a Identidad implementar `inventory.api` desde infraestructura y retirar excepciones obsoletas de Catálogo.
 - `src/test/java/com/codeja/master_acdc/architecture/TableOwnershipTest.java`: retirar exclusivamente la excepción de lectura de stock desde Catálogo cuando desaparezca el código.
 - Reglas protegidas de ArchUnit de raíz y `src/test/resources/archunit_store/`: una persona decide los ajustes mínimos inevitables por la extracción, sin debilitar reglas ni introducir deuda en la línea base.
 - `verify-quality.sh` y `scripts/`: adaptar rutas, inventarios y verificaciones estrictamente necesarias para comprobar ambos proyectos y los tres puntos de control, sin reducir cobertura ni análisis.

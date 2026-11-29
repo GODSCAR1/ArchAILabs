@@ -37,7 +37,7 @@ El servicio SHALL aceptar PUT `/internal/catalog/stock` con lista de `{productId
 - **THEN** responde HTTP 204, actualiza la disponibilidad del conocido e ignora el desconocido; pedido y stock de origen no cambian
 
 ### Requirement: Identidad de servicio aislada
-El sistema SHALL emitir tokens de servicio de vida corta, firmados por Identidad, con el emisor habitual, sujeto `ordering-service`, rol SERVICE y audiencia `catalog-service`, distinta de la audiencia de usuario. Las rutas de usuario protegidas SHALL rechazar esos tokens.
+El sistema SHALL emitir tokens de servicio de vida corta mediante `inventory.api.ServiceTokens`, implementado por Identidad en infraestructura, con el emisor habitual, sujeto `ordering-service`, rol SERVICE y audiencia `catalog-service`, distinta de la audiencia de usuario. Las rutas de usuario protegidas SHALL rechazar esos tokens.
 
 #### Scenario: Token de servicio no accede a pedidos
 - **WHEN** SERVICE solicita una ruta protegida de pedidos

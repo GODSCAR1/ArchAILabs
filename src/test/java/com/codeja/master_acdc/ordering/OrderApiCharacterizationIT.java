@@ -322,6 +322,13 @@ class OrderApiCharacterizationIT extends IntegrationTest {
   @DisplayName("Precio ausente impide confirmar el pedido")
   void should_return_price_problem_when_catalog_product_is_missing() {
     jdbc.update("update orders set payment_amount = null where id = ?", order);
+    // Lab S23 (ADR 0017): el precio viene de catalog-service; un producto que no conoce no aparece.
+    wiremock()
+        .register(
+            com.github.tomakehurst.wiremock.client.WireMock.get(
+                    com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo(
+                        "/internal/catalog/prices"))
+                .willReturn(com.github.tomakehurst.wiremock.client.WireMock.okJson("[]")));
     String path = "/api/orders/" + order + "/confirmation";
     assertProblem(
         request("POST", path, customerToken, null),

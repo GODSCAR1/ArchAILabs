@@ -2,6 +2,7 @@ package com.codeja.master_acdc.catalog.infrastructure.adapters.in.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.matchesPattern;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -14,6 +15,7 @@ import com.codeja.master_acdc.TestTokens;
 import com.codeja.master_acdc.catalog.domain.model.ProductStatus;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CatalogProduct;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -32,6 +34,16 @@ class CreateProductIT extends IntegrationTest {
   @BeforeEach
   void cleanDatabase() {
     mongoTemplate.remove(new Query(), CatalogProduct.class);
+  }
+
+  @Test
+  @DisplayName("Producto nuevo comienza sin stock")
+  void should_show_zero_stock_when_product_is_created() throws Exception {
+    postProduct(body("Cafe", "100", "NEW-STOCK")).andExpect(status().isCreated());
+    mockMvc
+        .perform(get("/api/products/NEW-STOCK"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.stock").value(0));
   }
 
   @Test

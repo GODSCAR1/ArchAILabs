@@ -1,5 +1,6 @@
 package com.codeja.master_acdc.catalog.infrastructure.config;
 
+import com.codeja.master_acdc.catalog.infrastructure.adapters.in.web.CatalogSecurityProblems;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -7,9 +8,11 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
@@ -20,16 +23,31 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
+import tools.jackson.databind.ObjectMapper;
 
 @Configuration(proxyBeanMethods = false)
 @EnableMethodSecurity
 public class CatalogSecurityConfiguration {
   @Bean
-  SecurityFilterChain catalogSecurity(HttpSecurity http, NimbusJwtDecoder decoder)
+  CatalogSecurityProblems catalogSecurityProblems(ObjectMapper json) {
+    return new CatalogSecurityProblems(json);
+  }
+
+  @Bean
+  SecurityFilterChain catalogSecurity(
+      HttpSecurity http,
+      NimbusJwtDecoder decoder,
+      CatalogSecurityProblems problems,
+      @Value("${shop.jwt.audience}") String userAudience,
+      @Value("${shop.jwt.service-audience}") String serviceAudience)
       throws Exception {
     JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
     converter.setJwtGrantedAuthoritiesConverter(CatalogSecurityConfiguration::authorities);
+    var entryPoint = problems.entryPoint(new BearerTokenAuthenticationEntryPoint());
+    var denied = problems.deniedHandler();
     http.csrf(csrf -> csrf.disable())
         .sessionManagement(
             session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -41,11 +59,26 @@ public class CatalogSecurityConfiguration {
                         "/api/categories/**",
                         "/actuator/health")
                     .permitAll()
+                    .requestMatchers(HttpMethod.PUT, "/internal/catalog/stock")
+                    .access(
+                        (authentication, context) ->
+                            new AuthorizationDecision(
+                                hasAudience(authentication.get(), serviceAudience)
+                                    && authentication.get().getAuthorities().stream()
+                                        .anyMatch(a -> "ROLE_SERVICE".equals(a.getAuthority()))))
                     .anyRequest()
-                    .authenticated())
+                    .access(
+                        (authentication, context) ->
+                            new AuthorizationDecision(
+                                hasAudience(authentication.get(), userAudience))))
+        .exceptionHandling(
+            errors -> errors.authenticationEntryPoint(entryPoint).accessDeniedHandler(denied))
         .oauth2ResourceServer(
             resource ->
-                resource.jwt(jwt -> jwt.decoder(decoder).jwtAuthenticationConverter(converter)));
+                resource
+                    .jwt(jwt -> jwt.decoder(decoder).jwtAuthenticationConverter(converter))
+                    .authenticationEntryPoint(entryPoint)
+                    .accessDeniedHandler(denied));
     return http.build();
   }
 
@@ -53,22 +86,33 @@ public class CatalogSecurityConfiguration {
   NimbusJwtDecoder catalogJwtDecoder(
       @Value("${shop.services.ordering}") String ordering,
       @Value("${shop.jwt.issuer}") String issuer,
-      @Value("${shop.jwt.audience}") String audience) {
+      @Value("${shop.jwt.audience}") String audience,
+      @Value("${shop.jwt.service-audience}") String serviceAudience) {
     NimbusJwtDecoder decoder =
         NimbusJwtDecoder.withJwkSetUri(ordering + "/.well-known/jwks.json").build();
     decoder.setJwtValidator(
         new DelegatingOAuth2TokenValidator<>(
-            JwtValidators.createDefaultWithIssuer(issuer), audienceValidator(audience)));
+            JwtValidators.createDefaultWithIssuer(issuer),
+            audienceValidator(audience, serviceAudience)));
     return decoder;
   }
 
-  static OAuth2TokenValidator<Jwt> audienceValidator(String audience) {
+  static OAuth2TokenValidator<Jwt> audienceValidator(String... audiencesAllowed) {
     return jwt -> {
       List<String> audiences = jwt.getAudience();
-      return audiences != null && audiences.contains(audience)
+      return audiences != null
+              && java.util.Arrays.stream(audiencesAllowed).anyMatch(audiences::contains)
           ? OAuth2TokenValidatorResult.success()
           : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token"));
     };
+  }
+
+  private static boolean hasAudience(Authentication authentication, String audience) {
+    if (authentication instanceof JwtAuthenticationToken jwt) {
+      List<String> audiences = jwt.getToken().getAudience();
+      return audiences != null && audiences.contains(audience);
+    }
+    return false;
   }
 
   private static Collection<GrantedAuthority> authorities(Jwt jwt) {
@@ -78,6 +122,9 @@ public class CatalogSecurityConfiguration {
       return authorities;
     }
     for (String role : roles) {
+      if ("SERVICE".equals(role)) {
+        authorities.add(new SimpleGrantedAuthority("ROLE_SERVICE"));
+      }
       if ("CATALOG_MANAGER".equals(role) || "ADMIN".equals(role)) {
         authorities.add(new SimpleGrantedAuthority("product:write"));
       }

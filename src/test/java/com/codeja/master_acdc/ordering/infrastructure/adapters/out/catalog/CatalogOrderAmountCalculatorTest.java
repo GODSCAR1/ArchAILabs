@@ -3,9 +3,9 @@ package com.codeja.master_acdc.ordering.infrastructure.adapters.out.catalog;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.codeja.master_acdc.catalog.api.CatalogPrices.ProductPrice;
 import com.codeja.master_acdc.ordering.domain.exception.PaymentPriceUnavailableException;
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.out.catalog.CatalogClient.ProductPrice;
 import com.codeja.master_acdc.pricing.domain.model.OrderPricing;
 import java.math.BigDecimal;
 import java.time.Clock;

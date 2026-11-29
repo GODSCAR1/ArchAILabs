@@ -1,6 +1,6 @@
 package com.codeja.master_acdc.ordering.infrastructure.config;
 
-import com.codeja.master_acdc.catalog.api.CatalogStockProjection;
+import com.codeja.master_acdc.inventory.api.StockProjection;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.events.ScheduledConfirmationRelay;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.OrderConfirmationRelay;
 import org.springframework.context.annotation.Bean;
@@ -13,15 +13,12 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class ConfirmationRelayConfiguration {
   @Bean
   public OrderConfirmationRelay orderConfirmationRelay(
-      JdbcTemplate jdbc, CatalogStockProjection projection) {
-    return new OrderConfirmationRelay(jdbc, projection);
+      JdbcTemplate jdbc, StockProjection projection, PlatformTransactionManager manager) {
+    return new OrderConfirmationRelay(jdbc, projection, new TransactionTemplate(manager));
   }
 
   @Bean
-  public ScheduledConfirmationRelay scheduledConfirmationRelay(
-      OrderConfirmationRelay relay, PlatformTransactionManager manager) {
-    var transaction = new TransactionTemplate(manager);
-    return new ScheduledConfirmationRelay(
-        () -> transaction.executeWithoutResult(status -> relay.processOne()));
+  public ScheduledConfirmationRelay scheduledConfirmationRelay(OrderConfirmationRelay relay) {
+    return new ScheduledConfirmationRelay(relay::processOne);
   }
 }

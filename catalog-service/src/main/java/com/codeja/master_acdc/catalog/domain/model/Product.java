@@ -1,5 +1,6 @@
 package com.codeja.master_acdc.catalog.domain.model;
 
+import com.codeja.master_acdc.catalog.domain.event.ProductChanged;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -28,5 +29,9 @@ public record Product(
 
   public Product edit(ProductName newName, Price newPrice) {
     return new Product(id, newName, sku, newPrice, categoryId, status, createdAt, version);
+  }
+
+  public static ProductChanged stockProjected(String sku) {
+    return new ProductChanged(sku);
   }
 }

@@ -1,5 +1,6 @@
 package com.codeja.master_acdc.ordering.infrastructure.adapters.in.web;
 
+import com.codeja.master_acdc.ordering.domain.exception.CatalogUnavailableException;
 import com.codeja.master_acdc.ordering.domain.exception.DuplicateProductException;
 import com.codeja.master_acdc.ordering.domain.exception.EmptyOrderException;
 import com.codeja.master_acdc.ordering.domain.exception.InsufficientStockException;
@@ -20,6 +21,7 @@ import com.codeja.master_acdc.ordering.domain.exception.UnknownProductException;
 import java.net.URI;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -28,6 +30,14 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 class OrderExceptionHandler {
 
   private static final String TYPE_BASE = "https://api.master-acdc.dev/problems/";
+
+  @ExceptionHandler(CatalogUnavailableException.class)
+  ResponseEntity<ProblemDetail> handleCatalogUnavailable(CatalogUnavailableException exception) {
+    return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+        .header("Retry-After", "1")
+        .body(
+            problem(HttpStatus.SERVICE_UNAVAILABLE, "catalog-unavailable", exception.getMessage()));
+  }
 
   @ExceptionHandler(OrderNotConfirmableException.class)
   ProblemDetail handleOrderNotConfirmable(OrderNotConfirmableException exception) {

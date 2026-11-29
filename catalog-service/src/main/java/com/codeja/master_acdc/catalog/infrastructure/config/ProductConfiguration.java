@@ -2,25 +2,33 @@ package com.codeja.master_acdc.catalog.infrastructure.config;
 
 import com.codeja.master_acdc.catalog.application.CreateProductService;
 import com.codeja.master_acdc.catalog.application.EditProductService;
+import com.codeja.master_acdc.catalog.application.FindCatalogPricesService;
 import com.codeja.master_acdc.catalog.application.ProductDetailService;
 import com.codeja.master_acdc.catalog.application.ProductSearchService;
+import com.codeja.master_acdc.catalog.application.ProjectCatalogStockService;
 import com.codeja.master_acdc.catalog.application.port.CreateProductUseCase;
 import com.codeja.master_acdc.catalog.application.port.EditProductUseCase;
+import com.codeja.master_acdc.catalog.application.port.FindCatalogPricesUseCase;
 import com.codeja.master_acdc.catalog.application.port.ProductDetailUseCase;
 import com.codeja.master_acdc.catalog.application.port.ProductReviewsUseCase;
 import com.codeja.master_acdc.catalog.application.port.ProductSearchUseCase;
+import com.codeja.master_acdc.catalog.application.port.ProjectCatalogStockUseCase;
+import com.codeja.master_acdc.catalog.domain.port.CatalogPrices;
 import com.codeja.master_acdc.catalog.domain.port.ProductChangedPublisher;
 import com.codeja.master_acdc.catalog.domain.port.ProductDetailRepository;
 import com.codeja.master_acdc.catalog.domain.port.ProductEditingRepository;
 import com.codeja.master_acdc.catalog.domain.port.ProductRepository;
 import com.codeja.master_acdc.catalog.domain.port.ProductSearchRepository;
+import com.codeja.master_acdc.catalog.domain.port.ProjectStock;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.in.web.AuthorizedCreateProductUseCase;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.in.web.AuthorizedEditProductUseCase;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.out.cache.CachedProductDetailUseCase;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.out.events.SpringProductChangedPublisher;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CatalogDetailMongoRepositoryAdapter;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CatalogIndexInitializer;
+import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CatalogPricesMongoAdapter;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CatalogSchemaValidator;
+import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CatalogStockMongoAdapter;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.ProductEditingMongoRepositoryAdapter;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.ProductMongoRepositoryAdapter;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.ProductSearchMongoRepositoryAdapter;
@@ -39,6 +47,23 @@ public class ProductConfiguration {
   @Bean
   public MongoTransactionManager mongoTransactionManager(MongoDatabaseFactory factory) {
     return new MongoTransactionManager(factory);
+  }
+
+  @Bean
+  public FindCatalogPricesUseCase findCatalogPricesUseCase(MongoTemplate mongo) {
+    CatalogPrices prices = new CatalogPricesMongoAdapter(mongo);
+    return new FindCatalogPricesService(prices);
+  }
+
+  @Bean
+  public ProjectCatalogStockUseCase projectCatalogStockUseCase(
+      MongoTemplate mongo,
+      ProductChangedPublisher publisher,
+      PlatformTransactionManager transactionManager) {
+    ProjectStock stock = new CatalogStockMongoAdapter(mongo);
+    ProjectCatalogStockService service = new ProjectCatalogStockService(stock, publisher);
+    TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+    return levels -> transaction.executeWithoutResult(status -> service.project(levels));
   }
 
   @Bean(initMethod = "initialize")

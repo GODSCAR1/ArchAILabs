@@ -1,6 +1,5 @@
 package com.codeja.master_acdc.ordering.infrastructure.config;
 
-import com.codeja.master_acdc.catalog.api.CatalogPrices;
 import com.codeja.master_acdc.inventory.api.InventoryFacade;
 import com.codeja.master_acdc.ordering.api.CurrentOrderActor;
 import com.codeja.master_acdc.ordering.application.CancelOrderService;
@@ -25,6 +24,7 @@ import com.codeja.master_acdc.ordering.infrastructure.adapters.in.web.Authorized
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.web.AuthorizedListOrdersByStatusUseCase;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.web.AuthorizedRefundOrderUseCase;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.web.OrderActorResolver;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.out.catalog.CatalogClient;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.catalog.CatalogOrderAmountCalculator;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.events.OrderEventsAdapter;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.inventory.OrderCancelledListener;
@@ -40,11 +40,36 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.client.support.RestClientHttpServiceGroupConfigurer;
+import org.springframework.web.service.registry.ImportHttpServices;
 
 @Configuration
+@ImportHttpServices(group = "catalog", types = CatalogClient.class)
 public class OrderingConfiguration {
+  @Bean
+  RestClientHttpServiceGroupConfigurer catalogBearerConfigurer() {
+    return groups ->
+        groups
+            .filterByName("catalog")
+            .forEachClient(
+                (group, client) ->
+                    client.requestInterceptor(
+                        (request, body, execution) -> {
+                          var authentication =
+                              SecurityContextHolder.getContext().getAuthentication();
+                          if (!(authentication instanceof JwtAuthenticationToken jwt)
+                              || !jwt.isAuthenticated()) {
+                            throw new IllegalStateException("Authenticated user JWT is required");
+                          }
+                          request.getHeaders().setBearerAuth(jwt.getToken().getTokenValue());
+                          return execution.execute(request, body);
+                        }));
+  }
+
   @Bean
   public OrderPayments orderPayments(
       JdbcTemplate jdbc, PlatformTransactionManager manager, PublishOrderEvents events) {
@@ -52,7 +77,7 @@ public class OrderingConfiguration {
   }
 
   @Bean
-  public OrderAmountCalculator orderAmountCalculator(CatalogPrices prices, Clock clock) {
+  public OrderAmountCalculator orderAmountCalculator(CatalogClient prices, Clock clock) {
     return new CatalogOrderAmountCalculator(prices, new OrderPricing(clock, BigDecimal.ZERO));
   }
 
