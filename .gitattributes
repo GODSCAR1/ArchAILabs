@@ -13,3 +13,4 @@ src/test/resources/archunit_store/** text eol=lf
 # Lab S23: wrappers y jvm.config de cada servicio
 */mvnw text eol=lf
 */.mvn/jvm.config text eol=lf
+*/src/test/resources/archunit_store/** text eol=lf
