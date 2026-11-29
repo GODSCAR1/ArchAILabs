@@ -35,6 +35,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.web.servlet.MockMvc;
 
 class CheckoutPaymentIT extends IntegrationTest {
@@ -46,6 +49,7 @@ class CheckoutPaymentIT extends IntegrationTest {
   @Autowired private AccessTokenIssuer issuer;
   @Autowired private PaymentGateway gateway;
   @Autowired private CatalogClient catalogClient;
+  @Autowired private JwtDecoder decoder;
   private String bearer;
 
   @BeforeEach
@@ -431,6 +435,12 @@ class CheckoutPaymentIT extends IntegrationTest {
                         .withStatus(200)
                         .withHeader("Content-Type", "application/json")
                         .withBody("{\"status\":\"AUTHORIZED\"}")));
-    assertThat(gateway.authorize(id, new PaymentAttempt(BigDecimal.ONE, 0))).isNotNull();
+    SecurityContextHolder.getContext()
+        .setAuthentication(new JwtAuthenticationToken(decoder.decode(bearer), List.of()));
+    try {
+      assertThat(gateway.authorize(id, new PaymentAttempt(BigDecimal.ONE, 0))).isNotNull();
+    } finally {
+      SecurityContextHolder.clearContext();
+    }
   }
 }

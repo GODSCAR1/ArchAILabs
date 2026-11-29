@@ -62,3 +62,7 @@ src/test/java/com/codeja/master_acdc/inventory/StockReconciliationIT.java
 src/test/java/com/codeja/master_acdc/migrations/CatalogContractMigrationIT.java
 src/test/java/com/codeja/master_acdc/migrations/ProductDetailMigrationIT.java
 src/test/java/com/codeja/master_acdc/migrations/ProductSearchMigrationIT.java
+# Lab S23, add-payments-service: idempotencia, reinicio y traducción de errores del cliente de pagos
+payments-service/src/test/java/com/codeja/master_acdc/PaymentAuthorizationIT.java
+payments-service/src/test/java/com/codeja/master_acdc/PaymentRestartIT.java
+src/test/java/com/codeja/master_acdc/ordering/PaymentsAdapterIT.java

@@ -18,3 +18,6 @@ Compose durante el paso 3 del lab.
 - `PasswordResetControllerTest` falló una vez al arrancar Spring con
   `CONSOLE_LOG_STRUCTURED_FORMAT_IS_UNDEFINED`; dos ejecuciones aisladas posteriores pasaron.
   Fallo intermitente observado en la suite; causa aún no confirmada.
+- En pagos, el enunciado pide «declined con el motivo», pero el puerto conserva `PaymentResult` como
+  enum: el adaptador devuelve `DECLINED` y registra solo el estado HTTP y el `type` controlado del
+  problema, si existe; nunca registra el `detail`, el cuerpo ni las cabeceras.

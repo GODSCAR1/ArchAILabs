@@ -19,7 +19,6 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         agente = person "Agente de atención" "Atiende incidencias y devoluciones de clientes."
         administrador = person "Administrador" "Gestiona cuentas de usuario y descarga exportaciones."
 
-        pasarela = softwareSystem "Pasarela de pagos" "Autoriza pagos de pedidos; la notificación de contracargos está pendiente de integración." "External"
         transportista = softwareSystem "Transportista" "Recoge y entrega envíos y devoluciones." "External,Futuro"
         fabricante = softwareSystem "Fabricante o proveedor" "Comunica alertas de seguridad sobre productos." "External,Futuro"
         correo = softwareSystem "Proveedor de correo y SMS" "Envía comunicaciones a clientes." "External,Futuro"
@@ -34,7 +33,8 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
                 exportaciones = component "Exportaciones" "Descarga de archivos; módulo técnico, no bounded context." "Java / Spring"
             }
             catalogo = container "Servicio de catálogo" "Productos, precios de venta y disponibilidad visible." "Spring Boot 4.1.1, Java 25"
-            postgres = container "PostgreSQL" "Guarda pedidos, clientes, intentos de pago y outbox de Pedidos; saldos de stock de Inventario; cuentas de usuario y tokens de Identidad." "PostgreSQL 17" "Database"
+            pagos = container "Servicio de pagos" "Simula la autorización de la pasarela y conserva sus resultados idempotentes." "Spring Boot 4.1.1, Java 25"
+            postgres = container "PostgreSQL" "Guarda pedidos, intentos, saldos, cuentas y autorizaciones de la pasarela en esquemas propios." "PostgreSQL 17" "Database"
             mongo = container "MongoDB" "Guarda productos, reseñas y disponibilidad visible de Catálogo." "MongoDB 7" "Database"
             redis = container "Redis" "Guarda la caché de fichas de Catálogo y las versiones de sesión de Identidad; distribuye invalidaciones de caché entre instancias mediante pub/sub." "Redis 7" "Database"
             archivos = container "Archivos locales" "Contiene archivos de exportación que lee exports." "Sistema de archivos local" "Database"
@@ -80,7 +80,12 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         tienda.api.identidad -> tienda.postgres "Lee y escribe cuentas y tokens" "JPA / JDBC"
         tienda.api.identidad -> tienda.redis "Lee y publica versiones de sesión" "RESP"
         tienda.api.exportaciones -> tienda.archivos "Lee archivos de exportación" "Sistema de archivos"
-        tienda.api.pedidos -> pasarela "Solicita autorización de pago" "HTTP/JSON"
+        // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/payment/PaymentsFeignClient.java
+        tienda.api.pedidos -> tienda.pagos "Solicita autorización de pago con JWT del usuario" "HTTP/JSON"
+        // payments-service/src/main/java/com/codeja/master_acdc/payments/infrastructure/adapters/out/persistence/AuthorizationPersistenceAdapter.java
+        tienda.pagos -> tienda.postgres "Registra autorizaciones en su esquema" "JPA / JDBC"
+        // payments-service/src/main/java/com/codeja/master_acdc/payments/infrastructure/config/PaymentsSecurityConfiguration.java
+        tienda.pagos -> tienda.api.identidad "Obtiene claves públicas JWKS" "HTTP/JSON"
     }
 
     views {
@@ -102,7 +107,7 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
             consultaPrecios "Si no hay importe fijado, consulta precios"
             tienda.api.pedidos -> tienda.api.precios "Calcula el subtotal"
             tienda.api.pedidos -> tienda.postgres "Fija el importe e inicia el intento"
-            tienda.api.pedidos -> pasarela "Solicita autorización; la pasarela responde autorizado"
+            tienda.api.pedidos -> tienda.pagos "Solicita autorización; la pasarela responde autorizado"
             tienda.api.pedidos -> tienda.postgres "Registra PAID y OrderConfirmed en el outbox, en una transacción"
             tienda.api.pedidos -> tienda.postgres "El relay programado lee el outbox"
             relayStock "El relay solicita publicar la disponibilidad"
@@ -118,7 +123,7 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
             consultaPrecios "Si no hay importe fijado, consulta precios"
             tienda.api.pedidos -> tienda.api.precios "Calcula el subtotal"
             tienda.api.pedidos -> tienda.postgres "Fija el importe e inicia el intento"
-            tienda.api.pedidos -> pasarela "Solicita autorización; la pasarela responde rechazado"
+            tienda.api.pedidos -> tienda.pagos "Solicita autorización; la pasarela responde rechazado"
             tienda.api.pedidos -> tienda.postgres "Abandona el intento, vuelve a PENDING y conserva el importe"
             autoLayout lr
         }
