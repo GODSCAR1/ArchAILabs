@@ -24,4 +24,4 @@
 - [x] 3.1 Detenerse y pedir a la persona los cambios protegidos restantes de `pom.xml`, configuración, guardianes y scripts según la propuesta; comprobar diffs y ejecutar guardianes sin reducir reglas o umbrales antes de continuar.
 - [x] 3.2 Retirar de raíz Catálogo y solo sus dependencias exclusivas, adaptar fixtures sin cambiar lo que comprueban y ejecutar los tests de caracterización y todos los IT modificados.
 - [x] 3.3 Actualizar `docs/architecture/workspace.dsl` con contenedor, relaciones y ficheros justificativos; verificar Structurizr validate y coherencia con ADR 0017 y mapa de contextos.
-- [ ] 3.4 Con Docker disponible, ejecutar `bash ./verify-quality.sh --full` en raíz y la orden equivalente documentada en `catalog-service/`; ambos deben pasar, junto con cada IT nuevo o modificado.
+- [x] 3.4 Con Docker disponible, ejecutar `bash ./verify-quality.sh --full` en raíz y la orden equivalente documentada en `catalog-service/`; ambos deben pasar, junto con cada IT nuevo o modificado.
