@@ -24,12 +24,21 @@ public final class TestTokens {
   }
 
   public static String issue(String... roles) {
+    return sign("master-acdc-api", UUID.randomUUID().toString(), roles);
+  }
+
+  /** Token de servicio del ADR 0017 §7: audiencia catalog-service, sujeto ordering-service. */
+  public static String issueService() {
+    return sign("catalog-service", "ordering-service", "SERVICE");
+  }
+
+  private static String sign(String audience, String subject, String... roles) {
     Instant now = Instant.now();
     JWTClaimsSet claims =
         new JWTClaimsSet.Builder()
             .issuer("https://api.master-acdc.dev")
-            .audience("master-acdc-api")
-            .subject(UUID.randomUUID().toString())
+            .audience(audience)
+            .subject(subject)
             .issueTime(Date.from(now))
             .expirationTime(Date.from(now.plusSeconds(900)))
             .jwtID(UUID.randomUUID().toString())

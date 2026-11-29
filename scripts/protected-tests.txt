@@ -65,3 +65,4 @@ catalog-service/src/test/java/com/codeja/master_acdc/architecture/HexagonalArchi
 catalog-service/src/test/java/com/codeja/master_acdc/architecture/ConventionsTest.java
 catalog-service/src/test/java/com/codeja/master_acdc/architecture/ContextMapTest.java
 catalog-service/src/test/java/com/codeja/master_acdc/arch/IntegrationTestRulesTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/CatalogSecurityMatrixIT.java

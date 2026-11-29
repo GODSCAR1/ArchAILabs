@@ -120,6 +120,7 @@ case "$REL" in
   catalog-service/src/test/java/com/codeja/master_acdc/arch/*|catalog-service/src/test/java/com/codeja/master_acdc/architecture/*|\
   catalog-service/src/test/java/com/codeja/master_acdc/IntegrationTest.java|catalog-service/src/test/java/com/codeja/master_acdc/IntegrationTestBeans.java|\
   catalog-service/src/test/java/com/codeja/master_acdc/TestcontainersConfiguration.java|\
+  catalog-service/src/test/java/com/codeja/master_acdc/CatalogSecurityMatrixIT.java|\
   docs/adr/*|docs/domain/context-map.md|\
   config/*|.mvn/*|*/pom.xml|*/.mvn/*|.claude/*|.opencode/*|.github/*|scripts/*|pom.xml|verify-quality.sh|lefthook.yml|openspec/config.yaml|src/main/resources/application*|*/src/main/resources/application*|.env|.env.*|\
   semgrep-rules/*|.semgrepignore|.gitleaks.toml|.gitleaksignore|gitleaks-baseline.json|.acdc/open-findings.md)
