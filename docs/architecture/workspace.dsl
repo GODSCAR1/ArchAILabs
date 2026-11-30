@@ -37,7 +37,9 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
             pagos = container "Servicio de pagos" "Simula la autorización de la pasarela y conserva sus resultados idempotentes." "Spring Boot 4.1.1, Java 25"
             postgres = container "PostgreSQL" "Guarda pedidos, intentos, saldos, cuentas y autorizaciones de la pasarela en esquemas propios." "PostgreSQL 17" "Database"
             mongo = container "MongoDB" "Guarda productos, reseñas y disponibilidad visible de Catálogo." "MongoDB 7" "Database"
-            redis = container "Redis" "Guarda la caché de fichas de Catálogo y las versiones de sesión de Identidad; distribuye invalidaciones de caché entre instancias mediante pub/sub." "Redis 7" "Database"
+            // compose.yaml: redis-catalog y redis-ordering
+            redis = container "Redis de catálogo" "Guarda la caché de fichas y distribuye invalidaciones mediante pub/sub." "Redis 7" "Database"
+            redisSesiones = container "Redis de sesiones" "Guarda las versiones de sesión de Identidad." "Redis 7" "Database"
             archivos = container "Archivos locales" "Contiene archivos de exportación que lee exports." "Sistema de archivos local" "Database"
         }
 
@@ -95,7 +97,7 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         tienda.api.inventario -> tienda.postgres "Lee y escribe saldos y reservas" "JPA / JDBC"
         tienda.api.pedidos -> tienda.postgres "Lee y escribe pedidos, intentos y outbox; el relay procesa confirmaciones" "JPA / JDBC"
         tienda.api.identidad -> tienda.postgres "Lee y escribe cuentas y tokens" "JPA / JDBC"
-        tienda.api.identidad -> tienda.redis "Lee y publica versiones de sesión" "RESP"
+        tienda.api.identidad -> tienda.redisSesiones "Lee y publica versiones de sesión" "RESP"
         tienda.api.exportaciones -> tienda.archivos "Lee archivos de exportación" "Sistema de archivos"
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/payment/PaymentsClient.java
         tienda.api.pedidos -> tienda.pagos "Solicita autorización de pago con JWT del usuario" "HTTP/JSON"

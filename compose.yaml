@@ -1,5 +1,6 @@
-# Lab S11 paso 7: infraestructura local para la prueba de carga de la ficha.
-# docker compose up -d
+# Lab S23 paso 3 (ADR 0017): stack completo. Solo el gateway publica puerto (8000).
+# Secretos por entorno, sin .env: COMPOSE_DISABLE_ENV_FILE=1 docker compose up -d --build --wait
+# Infraestructura en loopback para desarrollo local: compose.local.yaml (docs/lab-s23.md, Compose).
 services:
   postgres:
     image: postgres:17
@@ -7,20 +8,158 @@ services:
     environment:
       POSTGRES_DB: acdc
       POSTGRES_USER: acdc
-      POSTGRES_PASSWORD: acdc
-    ports:
-      - "5432:5432"
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD requerido}
+      ORDERING_DB_PASSWORD: ${ORDERING_DB_PASSWORD:?ORDERING_DB_PASSWORD requerido}
+      PAYMENTS_DB_PASSWORD: ${PAYMENTS_DB_PASSWORD:?PAYMENTS_DB_PASSWORD requerido}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$$ORDERING_DB_PASSWORD" psql -h 127.0.0.1 -U ordering -d acdc -tAc
+          "SELECT has_schema_privilege(current_user, 'public', 'USAGE,CREATE')" | grep -qx t &&
+          PGPASSWORD="$$PAYMENTS_DB_PASSWORD" psql -h 127.0.0.1 -U payments -d acdc -tAc
+          "SELECT has_schema_privilege(current_user, 'payments', 'USAGE,CREATE')" | grep -qx t
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
 
   mongo:
     image: mongo:7
     container_name: acdc-mongo
-    ports:
-      - "27017:27017"
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    volumes:
+      - mongo-data:/data/db
+      - ./docker/mongo/healthcheck.js:/healthcheck.js:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--file", "/healthcheck.js"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
 
-  redis:
+  # Sesiones: persistencia y sin expulsión; nunca vaciar durante las comprobaciones.
+  redis-ordering:
+    image: redis:7
+    container_name: acdc-redis-ordering
+    command: ["redis-server", "--maxmemory-policy", "noeviction", "--appendonly", "yes"]
+    volumes:
+      - redis-ordering-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # Caché descartable de Catálogo, independiente del Redis de sesiones.
+  redis-catalog:
     image: redis:7
     container_name: acdc-redis
-    # Lab S12: las claves de versión de sesión no pueden expulsarse (fail closed, sin TTL).
-    command: ["redis-server", "--maxmemory-policy", "noeviction"]
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  catalog-service:
+    build: ./catalog-service
+    environment:
+      SERVER_PORT: 8080
+      SPRING_MONGODB_URI: mongodb://mongo:27017/acdc?replicaSet=rs0
+      SPRING_DATA_REDIS_HOST: redis-catalog
+      SHOP_SERVICES_ORDERING: http://ordering-service:8080
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis-catalog:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 90s
+
+  payments-service:
+    build: ./payments-service
+    environment:
+      SERVER_PORT: 8080
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/acdc
+      SPRING_DATASOURCE_USERNAME: payments
+      SPRING_DATASOURCE_PASSWORD: ${PAYMENTS_DB_PASSWORD:?PAYMENTS_DB_PASSWORD requerido}
+      SHOP_SERVICES_ORDERING: http://ordering-service:8080
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 90s
+
+  ordering-service:
+    build: .
+    environment:
+      SERVER_PORT: 8080
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/acdc
+      SPRING_DATASOURCE_USERNAME: ordering
+      SPRING_DATASOURCE_PASSWORD: ${ORDERING_DB_PASSWORD:?ORDERING_DB_PASSWORD requerido}
+      SPRING_DATA_REDIS_HOST: redis-ordering
+      SHOP_SERVICES_CATALOG: http://catalog-service:8080
+      SHOP_SERVICES_PAYMENTS: http://payments-service:8080
+      SHOP_JWT_PRIVATE_KEY: /run/secrets/shop-jwt-private-key.pem
+      SHOP_OPS_USER: ${SHOP_OPS_USER:?SHOP_OPS_USER requerido}
+      SHOP_OPS_PASSWORD_HASH: ${SHOP_OPS_PASSWORD_HASH:?SHOP_OPS_PASSWORD_HASH requerido}
+    volumes:
+      - type: bind
+        source: ${SHOP_JWT_PRIVATE_KEY:?SHOP_JWT_PRIVATE_KEY requerido}
+        target: /run/secrets/shop-jwt-private-key.pem
+        read_only: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis-ordering:
+        condition: service_healthy
+      catalog-service:
+        condition: service_healthy
+      payments-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 90s
+
+  gateway:
+    build: ./gateway
+    environment:
+      SERVER_PORT: 8080
+      SHOP_SERVICES_ORDERING: http://ordering-service:8080
+      SHOP_SERVICES_CATALOG: http://catalog-service:8080
+      SHOP_SERVICES_PAYMENTS: http://payments-service:8080
     ports:
-      - "6379:6379"
+      - "8000:8080"
+    depends_on:
+      ordering-service:
+        condition: service_healthy
+      catalog-service:
+        condition: service_healthy
+      payments-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 90s
+
+volumes:
+  postgres-data:
+  mongo-data:
+  redis-ordering-data:

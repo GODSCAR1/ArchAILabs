@@ -115,3 +115,118 @@ Verificación del gateway: `GatewayProxyIT` 17 casos, `GatewaySecurityMatrixIT` 
 y unitarios 12, sin fallos ni omisiones. JaCoCo informó 33/34 ramas cubiertas. El delta pasó
 `openspec validate add-gateway --strict` y `bash ./verify-quality.sh --fast` terminó en verde;
 la ventana protegida seguía abierta y `--fast` no validó Structurizr ni ejecutó Verify completo.
+
+## Compose: preparación
+
+Antes de construir las imágenes, la persona operadora empaqueta los cuatro proyectos desde la raíz
+del repositorio, con Java 25 y sus respectivos wrappers:
+
+```bash
+bash ./mvnw -DskipTests package
+(cd catalog-service && bash ./mvnw -DskipTests package)
+(cd payments-service && bash ./mvnw -DskipTests package)
+(cd gateway && bash ./mvnw -DskipTests package)
+```
+
+Cada proyecto debe dejar su JAR ejecutable en su propio `target/`. La persona genera fuera del
+repositorio una clave privada RSA de 2048 bits en formato PKCS#8, por ejemplo, tras elegir una ruta
+absoluta externa en `SHOP_JWT_PRIVATE_KEY`:
+
+```bash
+umask 077
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$SHOP_JWT_PRIVATE_KEY"
+```
+
+La ruta debe apuntar a un archivo accesible para Docker, con permisos restringidos y lectura para
+el UID no privilegiado de Ordering; en Windows hay que configurar también las ACL y el acceso
+compartido de Docker. Compose montará el archivo en solo lectura como
+`/run/secrets/shop-jwt-private-key.pem`; no se incluye en la imagen.
+
+La persona exporta en el entorno que ejecutará Compose `POSTGRES_PASSWORD`,
+`ORDERING_DB_PASSWORD`, `PAYMENTS_DB_PASSWORD`, `SHOP_JWT_PRIVATE_KEY`, `SHOP_OPS_USER` y
+`SHOP_OPS_PASSWORD_HASH`. Este último es un hash delegado compatible con
+`PasswordEncoderFactories.createDelegatingPasswordEncoder()` de Spring Security, no una
+contraseña en claro. Generarlo con una herramienta de confianza y preservarlo literalmente al
+exportarlo, incluidos sus caracteres `$`; no pegar secretos en comandos registrados ni compartirlos.
+La variable de la clave contiene la ruta, no el PEM.
+
+Usar `COMPOSE_DISABLE_ENV_FILE=1` en todos los comandos Compose para impedir la carga implícita
+de archivos de entorno. No crear ni leer `.env`, ni versionar claves o credenciales. La preparación
+es un punto de control humano: no se construyen imágenes hasta que la persona confirme que ha
+empaquetado los cuatro JAR, generado la clave y exportado las seis variables.
+
+Con el punto de control cumplido, construir y comprobar las imágenes:
+
+```bash
+docker build -t acdc-ordering:local .
+docker build -t acdc-catalog:local catalog-service
+docker build -t acdc-payments:local payments-service
+docker build -t acdc-gateway:local gateway
+for image in acdc-ordering:local acdc-catalog:local acdc-payments:local acdc-gateway:local; do
+  docker run --rm --entrypoint sh "$image" -c 'java -version && curl --version'
+done
+docker run --rm --mount "type=bind,src=$SHOP_JWT_PRIVATE_KEY,dst=/run/key,readonly" \
+  --entrypoint sh acdc-ordering:local -c 'test -r /run/key'
+```
+
+El 30-11-2026 se construyeron las cuatro imágenes con Temurin 25.0.5.1 y curl 8.5.0;
+el UID 10001 de Ordering pudo leer la clave montada sin mostrarla. Los `.dockerignore`
+limitan cada contexto de construcción al JAR necesario.
+
+PostgreSQL inicializa los roles y esquemas solo al crear un volumen nuevo. Un volumen ya
+existente requiere intervención humana: no se elimina ni se modifica automáticamente para
+adaptarlo. El 30-11-2026 se inició PostgreSQL con un volumen dedicado nuevo y se comprobaron
+propietarios, atributos y aislamiento de roles, además de lecturas y escrituras propias dentro
+de transacciones revertidas. El healthcheck autentica por TCP con ambos roles.
+
+Mongo usa el replica set `rs0`: URI interna
+`mongodb://mongo:27017/acdc?replicaSet=rs0`; desde el host con el override local, usar
+`mongodb://localhost:27017/acdc?directConnection=true&replicaSet=rs0`. El 30-11-2026 se
+comprobaron el anuncio `mongo:27017`, dos healthchecks repetidos sin cambiar la configuración
+y una transacción confirmada.
+
+Redis de sesiones (`acdc-redis-ordering`) usa `noeviction`, AOF y volumen exclusivo; no se
+vacía durante las comprobaciones. Redis de Catálogo (`acdc-redis`) es una caché descartable
+de 128 MiB con `allkeys-lru`. El 30-11-2026 ambos respondieron PONG y se verificaron sus
+políticas, límite de caché, AOF y separación del volumen de sesiones.
+El modelo `docs/architecture/workspace.dsl` refleja ambos Redis; `structurizr validate` pasó
+el 30-11-2026 con la imagen de validación del proyecto.
+
+Con Spring Boot 4.1.1 la propiedad Mongo es `spring.mongodb.uri`, configurada mediante
+`SPRING_MONGODB_URI` (no `spring.data.mongodb.uri`). El 30-11-2026 `docker compose config
+--quiet` pasó con `COMPOSE_DISABLE_ENV_FILE=1` y falló al omitir cada variable obligatoria;
+cada imagen respondió al healthcheck y rechazó una ruta de health incorrecta.
+
+El modo completo usa `COMPOSE_DISABLE_ENV_FILE=1 docker compose up -d --build --wait` y
+publica únicamente el gateway en el puerto 8000. Para ejecutar las aplicaciones desde el
+host, levantar solo la infraestructura con el override explícito, que no se carga por defecto:
+
+```bash
+COMPOSE_DISABLE_ENV_FILE=1 docker compose -f compose.yaml -f compose.local.yaml \
+  up -d --wait postgres mongo redis-ordering redis-catalog
+```
+
+El 30-11-2026 se comprobó que este modo liga a loopback los puertos 5432, 27017, 6379
+(sesiones) y 6380 (caché), acepta conexiones TCP y no arranca aplicaciones.
+
+El benchmark S11 queda pendiente: desde `extract-catalog-service` su runner ejecuta el JAR
+raíz, que ya no contiene Catálogo. No es criterio de aceptación del lab S23; este cambio no
+lo repara ni lo ejecuta.
+
+Aceptación Compose del 30-11-2026: `COMPOSE_DISABLE_ENV_FILE=1 bash docker/verify-compose.sh`
+arrancó ocho servicios saludables, comprobó GET products 200, registro 201, login 200,
+pedido 201, confirmación 200 `PAID` y lectura del pedido. Comprobó la reserva, la autorización
+persistida y la convergencia de la proyección; repitió el arranque sin borrar volúmenes.
+La prueba genera dos cuentas sintéticas y un producto por ejecución; retira el rol temporal
+de administración después de crear el producto. Son datos persistentes de laboratorio.
+
+El 30-11-2026, en el Compose base, no había bindings de aplicaciones ni infraestructura
+distintos del gateway; las conexiones host a 8080, 8081, 8082, 5432, 27017, 6379 y 6380
+fallaron sin conflictos de puertos observados. Con las tablas existentes y las consultas
+propias exitosas, PostgreSQL rechazó por TCP los accesos cruzados: `permission denied for
+schema public` para payments y `permission denied for schema payments` para ordering.
+
+Verificación independiente del 30-11-2026: `openspec validate add-compose-stack --strict`
+y `bash ./verify-quality.sh --fast` terminaron correctamente. El Verify cubrió specs, capas
+de calidad y pipelines de los servicios; la validación Structurizr y la aceptación Compose
+descritas arriba se ejecutaron por separado. No se añadieron ni modificaron tests `*IT`.
