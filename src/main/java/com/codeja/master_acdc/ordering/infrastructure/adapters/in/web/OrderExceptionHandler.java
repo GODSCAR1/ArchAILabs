@@ -1,5 +1,6 @@
 package com.codeja.master_acdc.ordering.infrastructure.adapters.in.web;
 
+import com.codeja.master_acdc.ordering.domain.exception.CatalogCallFailedException;
 import com.codeja.master_acdc.ordering.domain.exception.CatalogUnavailableException;
 import com.codeja.master_acdc.ordering.domain.exception.DuplicateProductException;
 import com.codeja.master_acdc.ordering.domain.exception.EmptyOrderException;
@@ -38,6 +39,11 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 class OrderExceptionHandler {
 
   private static final String TYPE_BASE = "https://api.master-acdc.dev/problems/";
+
+  @ExceptionHandler(CatalogCallFailedException.class)
+  ProblemDetail handleCatalogCallFailed(CatalogCallFailedException exception) {
+    return problem(HttpStatus.INTERNAL_SERVER_ERROR, "catalog-call-failed", exception.getMessage());
+  }
 
   @ExceptionHandler(MethodArgumentNotValidException.class)
   ProblemDetail handleMethodArgumentNotValid(MethodArgumentNotValidException exception) {

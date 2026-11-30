@@ -22,6 +22,75 @@ Compose durante el paso 3 del lab.
   enum: el adaptador devuelve `DECLINED` y registra solo el estado HTTP y el `type` controlado del
   problema, si existe; nunca registra el `detail`, el cuerpo ni las cabeceras.
 
+En la confirmación, un producto omitido por el catálogo conserva el 422
+`payment-price-unavailable`: es el «UnknownProduct» de la tabla del lab, sin cambiar el contrato
+existente protegido por `OrderApiCharacterizationIT`.
+
+| Respuesta de catálogo al consultar precios | Confirmación de Pedidos |
+|---|---|
+| 200 con todos los precios | 200 PAID si pagos autoriza |
+| 200 con producto omitido o 404 con type `product-not-found` | 422 `payment-price-unavailable` |
+| Otro 4xx, incluido 404 con type desconocido o ilegible | 500 `catalog-call-failed`, sin `Retry-After` |
+| 5xx, timeout o conexión reiniciada | 503 `catalog-unavailable`, `Retry-After: 1` |
+
+El rechazo por precio ausente conserva el contrato 422 anterior; no se renombra. El 4xx inesperado
+es un fallo de integración no reintentable, no una indisponibilidad del catálogo.
+
+`PaymentsAdapterIT` pasó sus cinco casos intactos: autorización con importe y clave; rechazos y
+logs seguros; 5xx y conexión reiniciada sin reintentos; timeout sin reintento; respuesta sin
+estado. `PaymentsHttpInterceptorTest` también pasó.
+
+La decisión humana «declined con el motivo» limita el diagnóstico interno al estado HTTP y al
+`type` permitido en logs seguros, nunca al `detail` ni al cuerpo. No cambia la API ni la
+persistencia. Exponer el motivo cambiaría el contrato y podría revelar reglas antifraude: exige
+otro change, un ADR y revisión de seguridad.
+
+Como evidencia complementaria del relay, `OutboxRelayIdempotencyIT` pasó sus cuatro casos,
+incluida la comprobación de ausencia de transacción al publicar concurrentemente; cubre también
+idempotencia y recuperación. `OrderConfirmationOutboxIT` pasó sus dos casos. Estos guardianes
+no sustituyen la traza de los escenarios del delta.
+
+La revisión estática de reconciliación muestra que `StockReconciliationJob` consulta lotes y
+publica sin envoltura transaccional; `StockProjectionAdapter` consulta disponibilidad antes del
+HTTP y `StockProjectionConfiguration` no añade transacción. Es inspección de código, no una
+comprobación automática del estado transaccional; la continuidad y recuperación operativas se
+verificarán mediante Compose.
+
+`ConfirmationTransactionBoundaryIT` pasó su caso con aserciones en el hilo llamante antes de
+precios y pagos; `OrderConfirmationAtomicIT` pasó sus dos casos. No se ha refactorizado el relay
+ni el job como parte de esta comprobación.
+
+La ficha obtiene `rating` y hasta cinco reseñas recientes del mismo documento `CatalogProduct`:
+`CatalogProductMongoMapper` los convierte directamente a `ProductDetail`. No hay llamada síncrona
+a reseñas ni fallback que implementar aquí; `ProductDetailMongoIT` comprueba el resumen de la
+ficha, no un fallback. La degradación del paso 8 contemplará `productName: null` y
+`catalogAvailable: false`.
+
+### Aceptación de fallos síncronos en Compose
+
+Tras reconstruir la imagen de Pedidos y comprobar los ocho servicios, la aceptación por gateway
+pasó: con Catálogo parado, confirmar devolvió 503 `catalog-unavailable` con `Retry-After: 1`;
+crear, consultar detalle y listar siguieron operativos tras observar una pasada fallida de
+`StockReconciliationJob`. El contenedor de Pedidos no cambió ni se reinició. Tras recuperar
+Catálogo, la confirmación alcanzó PAID con una autorización y sin repetir la reserva, y una
+pasada posterior proyectó el stock actual de un producto de control sin confirmación pendiente.
+Es evidencia operativa, no una comprobación del estado transaccional de reconciliación.
+
+El fallo controlado tras parar Catálogo salió con error y el `finally` lo restauró healthy;
+también quedó healthy tras la aceptación. Los fixtures persistentes de la ejecución exitosa
+usan el sufijo `8dd30cc0a01449e8926c9b8ec987a893`; las ejecuciones previas y el diagnóstico
+también crearon fixtures sintéticos persistentes con prefijo `sync-`. Un primer intento obtuvo
+401 al crear el pedido, no reproducido en la comprobación aislada ni en los siguientes intentos.
+Otro detectó una excepción de transporte en el job que el script aún no reconocía; tras ajustar
+la detección se repitió toda la aceptación. La diferencia con el enunciado es que el 503 ocurre
+al **confirmar**, no al crear el pedido.
+
+Para el cierre, una persona ejecutó `bash ./verify-quality.sh --full` y comunicó resultado en
+verde. La validación estricta de `harden-sync-call-failures` también pasó. Los informes Failsafe
+disponibles muestran los siete IT que trazan los escenarios del delta sin fallos ni omisiones.
+El intento del agente de ejecutar Verify fast fue bloqueado por el harness al redirigir su salida;
+no se presenta ese intento como una ejecución satisfactoria.
+
 ## Migración de Feign a @HttpExchange
 
 El cliente y el adaptador de pagos, su configuración y el tratamiento técnico de errores se han

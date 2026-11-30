@@ -33,13 +33,17 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.web.servlet.MockMvc;
 
+@ExtendWith(OutputCaptureExtension.class)
 class CheckoutPaymentIT extends IntegrationTest {
   private final UUID id = UUID.randomUUID();
   private final UUID customer = UUID.randomUUID();
@@ -404,6 +408,52 @@ class CheckoutPaymentIT extends IntegrationTest {
             jsonPath("$.type").value("https://api.master-acdc.dev/problems/catalog-unavailable"));
     assertPendingAndStock();
     wiremock().verifyThat(0, postRequestedFor(urlEqualTo("/authorizations")));
+  }
+
+  @Test
+  @DisplayName("El detalle remoto no decide la traducción")
+  void should_ignore_detail_when_catalog_reports_errors(CapturedOutput output) throws Exception {
+    for (String detail : List.of("private-marker-one", "private-marker-two")) {
+      catalogError(404, "https://api.master-acdc.dev/problems/product-not-found", detail);
+      confirm()
+          .andExpect(status().isUnprocessableEntity())
+          .andExpect(
+              jsonPath("$.type")
+                  .value("https://api.master-acdc.dev/problems/payment-price-unavailable"));
+      catalogError(403, "unknown", detail);
+      confirm()
+          .andExpect(status().isInternalServerError())
+          .andExpect(
+              jsonPath("$.type").value("https://api.master-acdc.dev/problems/catalog-call-failed"))
+          .andExpect(
+              org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                  .doesNotExist("Retry-After"));
+    }
+    assertPendingAndStock();
+    assertThat(
+            jdbc.queryForObject(
+                "select payment_attempt from orders where id = ?", Integer.class, id))
+        .isZero();
+    assertThat(
+            jdbc.queryForObject(
+                "select payment_amount from orders where id = ?", BigDecimal.class, id))
+        .isNull();
+    wiremock().verifyThat(0, postRequestedFor(urlEqualTo("/authorizations")));
+    assertThat(output).contains("Catalog prices request failed: HTTP 403");
+    assertThat(output).doesNotContain("private-marker-one", "private-marker-two");
+  }
+
+  private void catalogError(int code, String type, String detail) {
+    wiremock()
+        .register(
+            com.github.tomakehurst.wiremock.client.WireMock.get(
+                    urlPathEqualTo("/internal/catalog/prices"))
+                .atPriority(1)
+                .willReturn(
+                    aResponse()
+                        .withStatus(code)
+                        .withHeader("Content-Type", "application/problem+json")
+                        .withBody("{\"type\":\"" + type + "\",\"detail\":\"" + detail + "\"}")));
   }
 
   @Test

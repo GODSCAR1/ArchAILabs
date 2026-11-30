@@ -5,4 +5,8 @@ public class PaymentPriceUnavailableException extends RuntimeException {
   public PaymentPriceUnavailableException() {
     super("payment price unavailable");
   }
+
+  public PaymentPriceUnavailableException(Throwable cause) {
+    super("payment price unavailable", cause);
+  }
 }
