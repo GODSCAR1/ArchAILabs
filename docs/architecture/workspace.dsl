@@ -80,7 +80,7 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         tienda.api.identidad -> tienda.postgres "Lee y escribe cuentas y tokens" "JPA / JDBC"
         tienda.api.identidad -> tienda.redis "Lee y publica versiones de sesión" "RESP"
         tienda.api.exportaciones -> tienda.archivos "Lee archivos de exportación" "Sistema de archivos"
-        // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/payment/PaymentsFeignClient.java
+        // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/payment/PaymentsClient.java
         tienda.api.pedidos -> tienda.pagos "Solicita autorización de pago con JWT del usuario" "HTTP/JSON"
         // payments-service/src/main/java/com/codeja/master_acdc/payments/infrastructure/adapters/out/persistence/AuthorizationPersistenceAdapter.java
         tienda.pagos -> tienda.postgres "Registra autorizaciones en su esquema" "JPA / JDBC"

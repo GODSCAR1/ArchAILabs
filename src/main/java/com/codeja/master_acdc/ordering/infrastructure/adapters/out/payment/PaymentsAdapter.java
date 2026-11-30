@@ -5,18 +5,16 @@ import com.codeja.master_acdc.ordering.domain.exception.PaymentUnavailableExcept
 import com.codeja.master_acdc.ordering.domain.model.PaymentAttempt;
 import com.codeja.master_acdc.ordering.domain.model.PaymentResult;
 import com.codeja.master_acdc.ordering.domain.port.PaymentGateway;
-import feign.FeignException;
 import java.net.SocketTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.util.UUID;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClientException;
 
 public final class PaymentsAdapter implements PaymentGateway {
-  private static final Logger LOG = LoggerFactory.getLogger(PaymentsAdapter.class);
-  private final PaymentsFeignClient client;
+  private final PaymentsClient client;
 
-  public PaymentsAdapter(PaymentsFeignClient client) {
+  public PaymentsAdapter(PaymentsClient client) {
     this.client = client;
   }
 
@@ -26,26 +24,30 @@ public final class PaymentsAdapter implements PaymentGateway {
       var response =
           client.authorize(
               "order-" + orderId + "-" + attempt.number(),
-              new PaymentsFeignClient.Request(attempt.amount(), "COP"));
+              new PaymentsClient.Request(attempt.amount(), "COP"));
       if (response == null || response.status() == null) {
         throw new PaymentUnavailableException(
             new IllegalStateException("payment response has no status"));
       }
       return response.status();
     } catch (PaymentDeclinedResponse failure) {
-      if (failure.type().isEmpty()) {
-        LOG.warn("Payment authorization rejected: HTTP {}", failure.status());
-      } else {
-        LOG.warn(
-            "Payment authorization rejected: HTTP {}, type {}", failure.status(), failure.type());
-      }
       return PaymentResult.DECLINED;
-    } catch (FeignException failure) {
-      if (failure.getCause() instanceof SocketTimeoutException
-          || failure.getCause() instanceof HttpTimeoutException) {
+    } catch (ResourceAccessException failure) {
+      if (isTimeout(failure)) {
         throw new PaymentTimeoutException(failure);
       }
       throw new PaymentUnavailableException(failure);
+    } catch (RestClientException failure) {
+      throw new PaymentUnavailableException(failure);
     }
+  }
+
+  private boolean isTimeout(Throwable failure) {
+    for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+      if (cause instanceof SocketTimeoutException || cause instanceof HttpTimeoutException) {
+        return true;
+      }
+    }
+    return false;
   }
 }

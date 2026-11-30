@@ -199,6 +199,10 @@ fi
 echo "▶ Tests y cobertura de ramas de identity (lab S14, docs/lab-s14.md)"
 # Cobertura solo de ESTA ejecución: sin esto, jacoco.exec acumula datos de ejecuciones anteriores.
 rm -f target/jacoco.exec
+# Lab S23: también los informes de tests. Las comprobaciones de abajo (contextos de los IT, matriz)
+# leen target/failsafe-reports; con informes de ejecuciones anteriores, --fast daba por buenas
+# estadísticas que esta ejecución ya no producía.
+rm -rf target/failsafe-reports target/surefire-reports
 COVERAGE_GATE=-Dacdc.coverage.gate=true
 # Segunda capa (lab S14, prueba 4): el umbral no baja del suelo acordado ni se sobrescribe por entorno.
 COVERAGE_FLOOR=0.80

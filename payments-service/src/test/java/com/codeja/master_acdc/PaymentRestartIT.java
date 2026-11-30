@@ -8,10 +8,13 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import org.awaitility.core.ConditionTimeoutException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -49,18 +52,24 @@ class PaymentRestartIT extends IntegrationTest {
   }
 
   private String runOnce(int port, String bearer) throws Exception {
-    Process process = startService(port);
+    Path log = Path.of("target", "payment-restart-" + UUID.randomUUID() + ".log");
+    Process process = startService(port, log);
     try (HttpClient client = HttpClient.newHttpClient()) {
       URI base = URI.create("http://localhost:" + port);
       HttpRequest health = HttpRequest.newBuilder(base.resolve("/actuator/health")).GET().build();
-      await()
-          .atMost(Duration.ofSeconds(60))
-          .ignoreExceptions()
-          .until(
-              () ->
-                  process.isAlive()
-                      && client.send(health, HttpResponse.BodyHandlers.discarding()).statusCode()
-                          == 200);
+      try {
+        await()
+            .atMost(Duration.ofSeconds(60))
+            .ignoreExceptions()
+            .until(
+                () ->
+                    process.isAlive()
+                        && client.send(health, HttpResponse.BodyHandlers.discarding()).statusCode()
+                            == 200);
+      } catch (ConditionTimeoutException failure) {
+        throw new AssertionError(
+            "Payment service startup timed out; log: " + log + "\n" + tail(log), failure);
+      }
       HttpRequest request =
           HttpRequest.newBuilder(base.resolve("/api/payments/authorizations"))
               .header("Authorization", "Bearer " + bearer)
@@ -79,7 +88,14 @@ class PaymentRestartIT extends IntegrationTest {
     }
   }
 
-  private Process startService(int port) throws java.io.IOException {
+  private String tail(Path log) throws java.io.IOException {
+    try (var lines = Files.lines(log, StandardCharsets.UTF_8)) {
+      var all = lines.toList();
+      return String.join("\n", all.subList(Math.max(0, all.size() - 40), all.size()));
+    }
+  }
+
+  private Process startService(int port, Path log) throws java.io.IOException {
     Path java = Path.of(System.getProperty("java.home"), "bin", "java");
     ProcessBuilder builder =
         new ProcessBuilder(
@@ -95,8 +111,8 @@ class PaymentRestartIT extends IntegrationTest {
         .put(
             "SHOP_SERVICES_ORDERING",
             "http://" + wiremock.getHost() + ":" + wiremock.getMappedPort(8080));
-    builder.redirectOutput(ProcessBuilder.Redirect.DISCARD);
-    builder.redirectError(ProcessBuilder.Redirect.DISCARD);
+    builder.redirectErrorStream(true);
+    builder.redirectOutput(log.toFile());
     return builder.start();
   }
 }

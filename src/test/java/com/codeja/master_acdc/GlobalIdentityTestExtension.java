@@ -12,6 +12,7 @@ import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 
 public final class GlobalIdentityTestExtension implements Extension {
   static {
+    System.setProperty("org.springframework.boot.logging.LoggingSystem", "none");
     initialize();
   }
 
