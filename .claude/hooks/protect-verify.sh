@@ -52,6 +52,10 @@ if [[ "$TOOL" == "Bash" || "$TOOL" == "PowerShell" ]]; then
     if grep -qE 'semgrep-rules|\.semgrepignore|\.gitleaks(\.toml|ignore)|gitleaks-baseline|open-findings\.md' <<<"$CMD"; then
       echo "AC/DC: la configuración de la capa 2 (semgrep-rules/, .semgrepignore, .gitleaks.toml, baseline, open-findings.md) es zona protegida. No se edita ni se sortea desde la shell: explica el cambio a la persona y detente." >&2; exit 2
     fi
+    # Lab S23 paso 7: reglas de diseño de los contratos OpenAPI.
+    if grep -qF '.spectral.yaml' <<<"$CMD"; then
+      echo "AC/DC: .spectral.yaml (reglas de diseño de los contratos) es zona protegida. No se edita ni se sortea desde la shell: arregla el controlador o el DTO según el mensaje de Spectral, o explica a la persona por qué la regla no aplica y detente." >&2; exit 2
+    fi
     # Lab S16b: capa 1 (filtro de SpotBugs, ruleset de PMD, Checkstyle, flags de Error Prone).
     if grep -qE 'spotbugs-exclude|pmd[\\/]+ruleset|checkstyle[^[:space:]]*\.xml|jvm\.config' <<<"$CMD"; then
       echo "AC/DC: la configuración de la capa 1 (config/spotbugs-exclude.xml, config/pmd/ruleset.xml, config/checkstyle*.xml, .mvn/jvm.config) es zona protegida. No se edita ni se sortea desde la shell: corrige el código o explica a la persona por qué la regla no aplica y detente." >&2; exit 2
@@ -127,7 +131,7 @@ case "$REL" in
   src/test/resources/archunit.properties|src/test/resources/archunit_store/*|\
   docs/adr/*|docs/domain/context-map.md|\
   config/*|.mvn/*|*/pom.xml|*/.mvn/*|.claude/*|.opencode/*|.github/*|scripts/*|pom.xml|verify-quality.sh|lefthook.yml|openspec/config.yaml|src/main/resources/application*|*/src/main/resources/application*|.env|.env.*|\
-  .acdc/protected-window.txt|semgrep-rules/*|.semgrepignore|.gitleaks.toml|.gitleaksignore|gitleaks-baseline.json|.acdc/open-findings.md)
+  .acdc/protected-window.txt|semgrep-rules/*|.semgrepignore|.gitleaks.toml|.gitleaksignore|gitleaks-baseline.json|.acdc/open-findings.md|.spectral.yaml)
     echo "AC/DC: $REL está en la zona protegida: solo la edita una persona. No la modifiques por ninguna otra vía (shell, scripts, renombrados). Explica el cambio que propones y detente." >&2
     exit 2 ;;
 esac

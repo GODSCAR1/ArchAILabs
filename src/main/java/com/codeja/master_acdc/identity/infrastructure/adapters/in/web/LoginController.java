@@ -1,6 +1,9 @@
 package com.codeja.master_acdc.identity.infrastructure.adapters.in.web;
 
 import com.codeja.master_acdc.identity.application.port.LoginUseCase;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.util.Map;
@@ -18,7 +21,11 @@ public class LoginController {
     this.cookies = cookies;
   }
 
-  @PostMapping("/api/auth/login")
+  @PostMapping(value = "/api/auth/login", produces = "application/json")
+  @ApiResponse(
+      responseCode = "200",
+      description = "Sesión iniciada",
+      content = @Content(schema = @Schema(implementation = TokenResponseSchema.class)))
   public Map<String, Object> login(
       @RequestBody LoginRequest request,
       HttpServletRequest servletRequest,

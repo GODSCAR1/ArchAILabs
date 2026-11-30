@@ -1,5 +1,65 @@
 # Lab S23
 
+## Contratos
+
+Deuda de API: la misma ruta de producto usa dos claves según el método: PUT recibe el UUID y
+GET el SKU. OpenAPI usa el nombre común `{product}` y describe cada clave por operación.
+Unificar las claves cambiaría URL públicas y requiere otro change.
+
+Caracterización anterior a los cambios de mappings:
+
+- `OrderApiCharacterizationIT`: 25 casos en verde; respuestas JSON estrictas, creación 201,
+  consultas y transiciones 200, y errores ProblemDetail 400, 401, 403, 404, 409, 422, 402,
+  502 y 504 con `type`, `title`, `status`, `detail` e `instance`.
+- `CatalogInternalIT`: 13 casos en verde; precios 200 con lista de `id`, `sku` y `amount`,
+  proyección 204, conflictos 409 y acceso denegado 401/403.
+- `PaymentAuthorizationIT`: 7 casos en verde; autorización 200 con `status: AUTHORIZED`,
+  rechazo 402, conflicto 409 y entrada inválida 400.
+- `AdminExportDownloadIT`: 4 casos en verde; descarga 200 `application/octet-stream` con
+  bytes originales y rutas inválidas 400 `application/problem+json`. Los cinco tests restantes
+  de exports suman 7 casos en verde.
+
+Los informes están en `target/failsafe-reports/`, `target/surefire-reports/` y los directorios
+`target/failsafe-reports/` de cada servicio. No se modificaron las aserciones existentes.
+
+Primera publicación: se ejecutó únicamente
+`-Dit.test=OpenApiExportIT#should_export_contract_when_documentation_is_enabled` en cada
+proyecto y se copiaron los archivos generados, sin edición manual. Después se ejecutó dos
+veces, secuencialmente desde cada proyecto:
+
+```bash
+bash ./mvnw -B verify -Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=OpenApiExportIT -Dspotbugs.skip -Dpmd.skip
+```
+
+Ambas ejecuciones afirmaron igualdad byte a byte con el contrato publicado. Pedidos ejecutó
+2/2 tests con puertos 63429 y 63696; Catálogo 3/3 con 63496 y 64833; Pagos 3/3 con
+63582 y 64918. Sin fallos ni omisiones. Los logs son `target/contracts-complete-1.log` y
+`target/contracts-complete-2.log` en cada proyecto; los informes Failsafe reflejan la última
+ejecución. Esta primera publicación no demuestra compatibilidad con una base en HEAD.
+
+El 30-11-2026 se regeneró y copió el contrato de Catálogo tras unificar el nombre del
+parámetro. Spectral 6.15.1 terminó sin errores en los tres contratos, con 20, 8 y 2
+advertencias para Pedidos, Catálogo y Pagos respectivamente. En el Verify completo los
+tres archivos generados coinciden con sus publicados; los pipelines de servicios pasaron.
+El gate aceptó Pedidos y Catálogo sin base para oasdiff, pero se detuvo antes de Pagos:
+detectó el `@RestControllerAdvice` del gateway como si fuera un `@RestController` y
+exigió un contrato al proxy. Por ello «Contratos actuales aceptados» queda pendiente.
+
+**Contratos actuales aceptados:** tras la corrección humana del gate, `bash ./verify-quality.sh
+--full` terminó con código 0 el 30-11-2026. El gate confirmó los tres diff vacíos y Spectral
+sin errores, omitió el gateway sin controladores y señaló que ninguno de los tres contratos
+tenía base para oasdiff. Las advertencias indicadas arriba permanecen; esta primera publicación
+no acredita compatibilidad con HEAD.
+
+La regla de evolución compatible se añadió a `AGENTS.md`; el test
+`OpenApiExportIT#should_require_numeric_amount_when_price_schema_is_inspected` de Catálogo
+pasó de nuevo y los tres diff siguieron vacíos.
+
+Checkpoint 3.1: `git cat-file -e HEAD:catalog-service/api/openapi.yaml` terminó con código
+128 en el HEAD `c07e3fc040df457456772675b68a7e8c806fd140`: el contrato no existe en ese
+commit. Se requiere revisión e incorporación humana antes de comprobar el schema base y
+comparar contra HEAD.
+
 ## Hallazgos de la extracción
 
 En la raíz, las transacciones del catálogo usaban el gestor JPA y no cubrían MongoDB. En

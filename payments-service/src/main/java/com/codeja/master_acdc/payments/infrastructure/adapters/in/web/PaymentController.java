@@ -4,6 +4,10 @@ import com.codeja.master_acdc.payments.application.port.AuthorizePaymentUseCase;
 import com.codeja.master_acdc.payments.domain.model.AuthorizationResult;
 import com.codeja.master_acdc.payments.infrastructure.adapters.in.web.PaymentWebMapper.PaymentRequest;
 import com.codeja.master_acdc.payments.infrastructure.adapters.in.web.PaymentWebMapper.PaymentResponse;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import jakarta.validation.Valid;
 import java.net.URI;
 import org.springframework.http.HttpStatus;
@@ -26,7 +30,36 @@ class PaymentController {
     this.authorizations = authorizations;
   }
 
-  @PostMapping
+  @PostMapping(produces = "application/json")
+  @ApiResponses({
+    @ApiResponse(
+        responseCode = "200",
+        content =
+            @Content(
+                mediaType = "application/json",
+                schema = @Schema(implementation = PaymentResponse.class))),
+    @ApiResponse(
+        responseCode = "400",
+        description = "Solicitud inválida",
+        content =
+            @Content(
+                mediaType = "application/problem+json",
+                schema = @Schema(implementation = ProblemDetail.class))),
+    @ApiResponse(
+        responseCode = "402",
+        description = "Pago rechazado",
+        content =
+            @Content(
+                mediaType = "application/problem+json",
+                schema = @Schema(implementation = ProblemDetail.class))),
+    @ApiResponse(
+        responseCode = "409",
+        description = "Conflicto de idempotencia",
+        content =
+            @Content(
+                mediaType = "application/problem+json",
+                schema = @Schema(implementation = ProblemDetail.class)))
+  })
   ResponseEntity<?> authorize(
       @AuthenticationPrincipal Jwt jwt,
       @RequestHeader("Idempotency-Key") String key,

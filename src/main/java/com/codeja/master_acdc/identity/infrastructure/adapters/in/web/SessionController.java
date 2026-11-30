@@ -4,6 +4,9 @@ import com.codeja.master_acdc.identity.application.port.ChangePasswordUseCase;
 import com.codeja.master_acdc.identity.application.port.LogoutUseCase;
 import com.codeja.master_acdc.identity.application.port.RefreshUseCase;
 import com.codeja.master_acdc.identity.domain.model.IdentityException;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.util.Map;
@@ -35,7 +38,11 @@ public class SessionController {
     this.cookies = cookies;
   }
 
-  @PostMapping("/api/auth/refresh")
+  @PostMapping(value = "/api/auth/refresh", produces = "application/json")
+  @ApiResponse(
+      responseCode = "200",
+      description = "Sesión renovada",
+      content = @Content(schema = @Schema(implementation = TokenResponseSchema.class)))
   public Map<String, Object> refresh(
       @CookieValue(name = "refresh_token", required = false) String secret,
       HttpServletRequest request,

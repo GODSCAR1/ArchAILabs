@@ -2,6 +2,7 @@ package com.codeja.master_acdc.catalog.infrastructure.adapters.in.web;
 
 import com.codeja.master_acdc.catalog.domain.model.CatalogPrice;
 import com.codeja.master_acdc.catalog.domain.model.StockLevel;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 import java.util.UUID;
 
@@ -20,7 +21,10 @@ final class CatalogInternalWebMapper {
         .toList();
   }
 
-  record PriceResponse(UUID id, String sku, long amount) {}
+  record PriceResponse(
+      @Schema(requiredMode = Schema.RequiredMode.REQUIRED) UUID id,
+      @Schema(requiredMode = Schema.RequiredMode.REQUIRED) String sku,
+      @Schema(requiredMode = Schema.RequiredMode.REQUIRED) long amount) {}
 
   record StockRequest(
       @jakarta.validation.constraints.NotNull UUID productId,

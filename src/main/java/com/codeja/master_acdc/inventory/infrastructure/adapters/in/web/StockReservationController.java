@@ -2,6 +2,7 @@ package com.codeja.master_acdc.inventory.infrastructure.adapters.in.web;
 
 import com.codeja.master_acdc.inventory.application.port.ReserveProductStockUseCase;
 import com.codeja.master_acdc.inventory.domain.model.ProductReservation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.validation.Valid;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -20,7 +21,8 @@ public class StockReservationController {
     this.reserveProductStockUseCase = reserveProductStockUseCase;
   }
 
-  @PostMapping("/api/products/{id}/reservations")
+  @PostMapping(value = "/api/products/{id}/reservations", produces = "application/json")
+  @ApiResponse(responseCode = "201", description = "Reserva creada")
   public ResponseEntity<StockReservationResponse> reserve(
       @PathVariable UUID id, @Valid @RequestBody StockReservationRequest request) {
     ProductReservation reservation = reserveProductStockUseCase.reserve(id, request.units());

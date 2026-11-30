@@ -1,0 +1,524 @@
+openapi: 3.1.0
+info:
+  title: OpenAPI definition
+  version: v0
+servers:
+- description: Generated server url
+  url: http://localhost
+paths:
+  /.well-known/jwks.json:
+    get:
+      operationId: keys
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: OK
+      tags:
+      - jwks-controller
+  /api/admin/exports:
+    get:
+      operationId: download
+      parameters:
+      - in: query
+        name: name
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: byte
+          description: OK
+      tags:
+      - admin-export-controller
+  /api/admin/users:
+    get:
+      operationId: list_1
+      parameters:
+      - in: query
+        name: params
+        required: true
+        schema:
+          $ref: "#/components/schemas/MultiValueMapStringString"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUsersResponse"
+          description: OK
+      tags:
+      - admin-users-controller
+  /api/admin/users/{id}/block:
+    post:
+      operationId: block
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "204":
+          description: No Content
+      tags:
+      - admin-user-management-controller
+  /api/admin/users/{id}/unblock:
+    post:
+      operationId: unblock
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "204":
+          description: No Content
+      tags:
+      - admin-user-management-controller
+  /api/auth/login:
+    post:
+      operationId: login
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenResponseSchema"
+          description: Sesión iniciada
+      tags:
+      - login-controller
+  /api/auth/logout:
+    post:
+      operationId: logout
+      parameters:
+      - in: cookie
+        name: refresh_token
+        required: false
+        schema:
+          type: string
+      responses:
+        "204":
+          description: No Content
+      tags:
+      - session-controller
+  /api/auth/password-reset/confirm:
+    post:
+      operationId: confirm_1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordResetConfirmBody"
+        required: true
+      responses:
+        "204":
+          description: Contraseña actualizada
+      tags:
+      - password-reset-controller
+  /api/auth/password-reset/request:
+    post:
+      operationId: request
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordResetRequestBody"
+        required: true
+      responses:
+        "202":
+          description: Solicitud aceptada
+      tags:
+      - password-reset-controller
+  /api/auth/refresh:
+    post:
+      operationId: refresh
+      parameters:
+      - in: cookie
+        name: refresh_token
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenResponseSchema"
+          description: Sesión renovada
+      tags:
+      - session-controller
+  /api/auth/register:
+    post:
+      operationId: register
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationResponseSchema"
+          description: Cuenta registrada
+      tags:
+      - auth-controller
+  /api/orders:
+    get:
+      operationId: list
+      parameters:
+      - in: query
+        name: status
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: sort
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/OrderSummaryResponse"
+          description: OK
+      tags:
+      - order-controller
+    post:
+      operationId: create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOrderRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrderResponse"
+          description: Pedido creado
+      tags:
+      - order-controller
+  /api/orders/{id}:
+    get:
+      operationId: detail
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrderResponse"
+          description: OK
+      tags:
+      - order-controller
+  /api/orders/{id}/cancellation:
+    post:
+      operationId: cancel
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrderResponse"
+          description: OK
+      tags:
+      - order-controller
+  /api/orders/{id}/confirmation:
+    post:
+      operationId: confirm
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrderResponse"
+          description: OK
+      tags:
+      - order-confirmation-controller
+  /api/orders/{id}/refund:
+    post:
+      operationId: refund
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrderResponse"
+          description: OK
+      tags:
+      - order-refund-controller
+  /api/products/{id}/reservations:
+    post:
+      operationId: reserve
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StockReservationRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StockReservationResponse"
+          description: Reserva creada
+      tags:
+      - stock-reservation-controller
+  /api/users/me/password:
+    post:
+      operationId: changePassword
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordChangeRequest"
+        required: true
+      responses:
+        "204":
+          description: No Content
+      tags:
+      - session-controller
+components:
+  schemas:
+    AdminUsersResponse:
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/User"
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int64
+    CreateOrderRequest:
+      type: object
+      properties:
+        lines:
+          type: array
+          items:
+            $ref: "#/components/schemas/Line"
+    Line:
+      type: object
+      properties:
+        productId:
+          type: string
+          format: uuid
+        quantity:
+          type: integer
+          format: int32
+    LoginRequest:
+      type: object
+      properties:
+        email:
+          type: string
+        password:
+          type: string
+    MultiValueMapStringString:
+      type: object
+      additionalProperties:
+        type: array
+        items:
+          type: string
+      properties:
+        all:
+          type: object
+          additionalProperties:
+            type: string
+          writeOnly: true
+        empty:
+          type: boolean
+    OrderResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        lines:
+          type: array
+          items:
+            $ref: "#/components/schemas/Line"
+        status:
+          type: string
+          enum:
+          - PENDING
+          - PAYING
+          - PAID
+          - SHIPPED
+          - CANCELLED
+          - REFUNDED
+      required:
+      - id
+      - lines
+      - status
+    OrderSummaryResponse:
+      type: object
+      properties:
+        customerName:
+          type: string
+        id:
+          type: string
+          format: uuid
+        lineCount:
+          type: integer
+          format: int32
+        totalUnits:
+          type: integer
+          format: int32
+      required:
+      - customerName
+      - id
+      - lineCount
+      - totalUnits
+    PasswordChangeRequest:
+      type: object
+      properties:
+        currentPassword:
+          type: string
+        newPassword:
+          type: string
+    PasswordResetConfirmBody:
+      type: object
+      properties:
+        email:
+          type: string
+        newPassword:
+          type: string
+        token:
+          type: string
+    PasswordResetRequestBody:
+      type: object
+      properties:
+        email:
+          type: string
+    RegisterRequest:
+      type: object
+      properties:
+        email:
+          type: string
+        name:
+          type: string
+        password:
+          type: string
+    RegistrationResponseSchema:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+      required:
+      - id
+    StockReservationRequest:
+      type: object
+      properties:
+        units:
+          type: integer
+          format: int32
+          minimum: 1
+      required:
+      - units
+    StockReservationResponse:
+      type: object
+      properties:
+        available:
+          type: integer
+          format: int32
+        productId:
+          type: string
+          format: uuid
+        units:
+          type: integer
+          format: int32
+      required:
+      - available
+      - productId
+      - units
+    TokenResponseSchema:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        expiresIn:
+          type: integer
+          format: int64
+      required:
+      - accessToken
+      - expiresIn
+    User:
+      type: object
+      properties:
+        email:
+          type: string
+        enabled:
+          type: boolean
+        id:
+          type: string
+          format: uuid
+        roles:
+          type: array
+          items:
+            type: string
+          uniqueItems: true

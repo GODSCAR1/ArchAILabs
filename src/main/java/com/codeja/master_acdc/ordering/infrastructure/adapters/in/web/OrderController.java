@@ -8,6 +8,7 @@ import com.codeja.master_acdc.ordering.application.port.ListOrdersByStatusUseCas
 import com.codeja.master_acdc.ordering.application.port.OrderDetail;
 import com.codeja.master_acdc.ordering.application.port.PlaceOrderCommand;
 import com.codeja.master_acdc.ordering.domain.model.OrderReadScope;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -37,7 +38,7 @@ class OrderController {
     this.getOrderUseCase = getOrderUseCase;
   }
 
-  @GetMapping("/api/orders")
+  @GetMapping(value = "/api/orders", produces = "application/json")
   @org.springframework.security.access.prepost.PreAuthorize(
       "hasAnyAuthority('order:read-own','order:read-any')")
   public List<OrderSummaryResponse> list(
@@ -50,20 +51,21 @@ class OrderController {
         .toList();
   }
 
-  @GetMapping("/api/orders/{id}")
+  @GetMapping(value = "/api/orders/{id}", produces = "application/json")
   public OrderResponse detail(@PathVariable("id") String id) {
     return OrderWebMapper.response(
         getOrderUseCase.get(OrderWebMapper.orderId(id), OrderReadScope.None.INSTANCE));
   }
 
-  @PostMapping("/api/orders")
+  @PostMapping(value = "/api/orders", produces = "application/json")
+  @ApiResponse(responseCode = "201", description = "Pedido creado")
   public ResponseEntity<OrderResponse> create(@RequestBody CreateOrderRequest request) {
     OrderDetail order =
         createOrderUseCase.create(new PlaceOrderCommand(null, OrderWebMapper.toLines(request)));
     return ResponseEntity.status(HttpStatus.CREATED).body(OrderWebMapper.response(order));
   }
 
-  @PostMapping("/api/orders/{id}/cancellation")
+  @PostMapping(value = "/api/orders/{id}/cancellation", produces = "application/json")
   public ResponseEntity<OrderResponse> cancel(@PathVariable("id") String orderId) {
     OrderDetail order =
         cancelOrderUseCase.cancel(new CancelOrderCommand(OrderWebMapper.orderId(orderId), null));

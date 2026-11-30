@@ -235,6 +235,10 @@ Spring Security 7 — APIs eliminadas (no las uses aunque aparezcan en ejemplos 
 - Las aristas `INFERRED`/`AMBIGUOUS` son hipótesis, y un nodo sin aristas no prueba que no se use (inyección por tipo, YAML): confírmalo en el código antes de borrar nada.
 - Tras modificar código, o si no encuentras algo recién creado, ejecuta `graphify update .` (sin coste de modelo).
 
+## Contratos HTTP
+- En los tres servicios, no quites ni renombres campos de respuesta, no quites `REQUIRED` ni hagas obligatorios parámetros existentes. Para cambios incompatibles, propón una v2 o expandir-contraer con deprecación y revisión humana.
+- Nunca edites a mano `api/openapi.yaml`: cambia el controlador o DTO, genera el contrato, compruébalo y copia el generado.
+
 ## Especificaciones (OpenSpec)
 - Todo cambio con comportamiento observable nuevo empieza con `/opsx:propose` (OpenCode: `/opsx-propose`). No implementes hasta que una persona haya revisado la propuesta.
 - `openspec/specs/` y `openspec/changes/archive/` están protegidos: el comportamiento cambia con un delta en `openspec/changes/<nombre>/`.

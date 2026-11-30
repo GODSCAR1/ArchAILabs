@@ -15,7 +15,7 @@ public class AdminUsersController {
     this.users = users;
   }
 
-  @GetMapping("/api/admin/users")
+  @GetMapping(value = "/api/admin/users", produces = "application/json")
   @PreAuthorize("hasAuthority('user:read')")
   public AdminUsersResponse list(@RequestParam MultiValueMap<String, String> params) {
     return AdminUserWebMapper.response(users.list(AdminUserWebMapper.request(params)));

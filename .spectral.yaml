@@ -1,0 +1,44 @@
+# Lab S23 paso 7 (nota 97): reglas de diseño de los contratos OpenAPI de todos los servicios.
+# Zona protegida: si una regla molesta, se arregla el controlador, no la regla.
+# Los mensajes dicen cómo arreglarlo en Spring, no qué falta en el YAML: el contrato se genera, no se edita.
+extends: ["spectral:oas"]
+rules:
+  info-contact: off
+  operation-tag-defined: off   # springdoc genera los tags a partir de los controladores
+
+  paths-kebab-case:
+    description: Las rutas usan kebab-case
+    message: "{{property}} debe estar en kebab-case: corrige el @RequestMapping"
+    severity: error
+    given: $.paths[*]~
+    then:
+      function: pattern
+      functionOptions:
+        match: "^(/[a-z0-9.-]+|/\\{[a-zA-Z]+\\})+$"
+
+  no-wildcard-media-type:
+    description: Las respuestas declaran un media type concreto, no */*
+    message: "Declara produces = application/json en el controlador (encontrado {{property}})"
+    severity: error
+    given: $.paths[*][*].responses[*].content
+    then:
+      field: "*/*"
+      function: falsy
+
+  operation-id-required:
+    description: Toda operación declara operationId
+    message: "Falta operationId: usa @Operation(operationId = ...) o deja que springdoc lo derive de un nombre de método único"
+    severity: error
+    given: $.paths[*][get,post,put,patch,delete]
+    then:
+      field: operationId
+      function: truthy
+
+  problem-details-for-errors:
+    description: Los errores 4xx/5xx se devuelven como application/problem+json (Sección 5)
+    message: "Devuelve ProblemDetail desde el @RestControllerAdvice para este error"
+    severity: warn
+    given: $.paths[*][*].responses[?(@property >= '400')].content
+    then:
+      field: application/problem+json
+      function: truthy

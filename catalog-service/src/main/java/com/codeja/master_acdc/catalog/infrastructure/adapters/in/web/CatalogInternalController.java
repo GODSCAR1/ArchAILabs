@@ -27,7 +27,7 @@ class CatalogInternalController {
     this.stock = stock;
   }
 
-  @GetMapping("/prices")
+  @GetMapping(value = "/prices", produces = "application/json")
   List<PriceResponse> prices(@RequestParam List<UUID> ids) {
     return CatalogInternalWebMapper.prices(prices.findByIds(ids));
   }

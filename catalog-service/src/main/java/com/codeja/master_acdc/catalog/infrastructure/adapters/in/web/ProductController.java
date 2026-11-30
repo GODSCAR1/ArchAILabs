@@ -5,6 +5,8 @@ import com.codeja.master_acdc.catalog.application.port.EditProductUseCase;
 import com.codeja.master_acdc.catalog.application.port.ProductSearchUseCase;
 import com.codeja.master_acdc.catalog.domain.model.Product;
 import com.codeja.master_acdc.catalog.domain.model.ProductSearchPage;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.validation.Valid;
 import java.net.URI;
 import java.util.UUID;
@@ -34,7 +36,8 @@ public class ProductController {
     this.productSearchUseCase = productSearchUseCase;
   }
 
-  @PostMapping("/api/products")
+  @PostMapping(value = "/api/products", produces = "application/json")
+  @ApiResponse(responseCode = "201", description = "Producto creado")
   public ResponseEntity<CreateProductResponse> create(
       @Valid @RequestBody CreateProductRequest request) {
     Product product = createProductUseCase.create(request.name(), request.sku(), request.price());
@@ -42,9 +45,10 @@ public class ProductController {
     return ResponseEntity.created(location).body(ProductWebMapper.toCreateResponse(product));
   }
 
-  @PutMapping("/api/products/{id}")
+  @PutMapping(value = "/api/products/{product}", produces = "application/json")
   public EditProductResponse edit(
-      @PathVariable UUID id, @Valid @RequestBody EditProductRequest request) {
+      @Parameter(description = "UUID del producto") @PathVariable("product") UUID id,
+      @Valid @RequestBody EditProductRequest request) {
     ProductWebMapper.EditProductArguments arguments = ProductWebMapper.toEditArguments(id, request);
     Product product =
         editProductUseCase.edit(
@@ -52,7 +56,7 @@ public class ProductController {
     return ProductWebMapper.toEditResponse(product);
   }
 
-  @GetMapping("/api/products")
+  @GetMapping(value = "/api/products", produces = "application/json")
   public ProductSearchResponse search(@RequestParam MultiValueMap<String, String> parameters) {
     ProductSearchPage result = productSearchUseCase.search(ProductWebMapper.toCriteria(parameters));
     return ProductWebMapper.toResponse(result);

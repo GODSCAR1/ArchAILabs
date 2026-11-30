@@ -203,6 +203,8 @@ rm -f target/jacoco.exec
 # leen target/failsafe-reports; con informes de ejecuciones anteriores, --fast daba por buenas
 # estadísticas que esta ejecución ya no producía.
 rm -rf target/failsafe-reports target/surefire-reports
+# Lab S23 paso 7: el contrato generado también debe ser de esta ejecución.
+rm -f target/openapi.yaml ./*/target/openapi.yaml
 COVERAGE_GATE=-Dacdc.coverage.gate=true
 # Segunda capa (lab S14, prueba 4): el umbral no baja del suelo acordado ni se sobrescribe por entorno.
 COVERAGE_FLOOR=0.80
@@ -277,6 +279,55 @@ for svc_pom in */pom.xml; do
   echo "  $svc en verde (matriz: $SVC_MATRIX casos)"
 done
 (( SERVICES > 0 )) || echo "  (sin servicios)"
+echo "▶ Contratos OpenAPI (lab S23 paso 7, docs/lab-s23.md)"
+# Cada servicio con controladores versiona su contrato en <servicio>/api/openapi.yaml (la raíz, en api/) y
+# su build lo regenera en target/openapi.yaml. Tres preguntas: ¿el versionado coincide con el generado?
+# (diff), ¿está bien diseñado? (Spectral, .spectral.yaml protegido) y ¿rompe a los consumidores? (oasdiff
+# contra origin/main; mientras main no tenga el contrato, contra el último commit). Solo en --full: arrancar
+# contenedores es lento para el inner loop. En CI corre dentro de verify-quality.sh --full (job quality).
+if [[ "${1:---fast}" == "--full" ]]; then
+  command -v docker >/dev/null || { echo "AC/DC: falta docker; no puedo validar los contratos OpenAPI." >&2; exit 1; }
+  ROOT_W=$(pwd -W 2>/dev/null || pwd)
+  CONTRACTS=0
+  for svc in . ./*/; do
+    svc=${svc%/}
+    if [[ "$svc" != "." ]]; then
+      [[ -f "$svc/mvnw" ]] || continue
+      # Sin controladores (el gateway solo enruta) no hay contrato propio.
+      # @RestController y no @RestControllerAdvice: el gateway solo tiene advice de errores.
+      grep -rqsE '@RestController([^A-Za-z]|$)' "$svc/src/main/java" || { echo "  ${svc#./}: sin controladores, sin contrato"; continue; }
+    fi
+    name=${svc#./}; [[ "$svc" == "." ]] && name="raíz (ordering-service)"
+    contract="$svc/api/openapi.yaml"; contract=${contract#./}
+    generated="$svc/target/openapi.yaml"; generated=${generated#./}
+    [[ -f "$contract" ]] \
+      || { echo "AC/DC: $name no versiona su contrato en $contract. Genera target/openapi.yaml con el test de exportación y cópialo." >&2; exit 1; }
+    [[ -f "$generated" ]] \
+      || { echo "AC/DC: $name no generó $generated en este Verify: el test de exportación del contrato no se ejecutó." >&2; exit 1; }
+    diff -u --strip-trailing-cr "$contract" "$generated" \
+      || { echo "AC/DC: el contrato versionado de $name no coincide con el generado. Si el cambio de API es intencionado, copia $generated a $contract en el mismo cambio; si no, deshaz el cambio en el código." >&2; exit 1; }
+    MSYS_NO_PATHCONV=1 docker run --rm -e DO_NOT_TRACK=1 -v "$ROOT_W:/work" -w /work stoplight/spectral:6.15.1 \
+      lint "$contract" --ruleset .spectral.yaml --fail-severity error \
+      || { echo "AC/DC: Spectral rechaza el contrato de $name. Arregla el controlador o el DTO según el mensaje; .spectral.yaml no se toca." >&2; exit 1; }
+    base_ref=HEAD
+    git cat-file -e "origin/main:$contract" 2>/dev/null && base_ref=origin/main
+    if git cat-file -e "$base_ref:$contract" 2>/dev/null; then
+      mkdir -p target
+      base_file="target/openapi-base-$(echo "$name" | tr -c 'a-z0-9-' '_').yaml"
+      git show "$base_ref:$contract" > "$base_file"
+      MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT_W:/work" -w /work tufin/oasdiff:v1.12.2 \
+        breaking "$base_file" "$contract" --fail-on ERR \
+        || { echo "AC/DC: oasdiff detecta un cambio incompatible en el contrato de $name respecto a $base_ref. No quites campos requeridos ni hagas obligatorio un parámetro: versiona (v2 o campo nuevo + deprecated). Esa decisión es de una persona." >&2; exit 1; }
+      echo "  $name: contrato al día, Spectral y oasdiff (base $base_ref) en verde"
+    else
+      echo "  $name: contrato al día y Spectral en verde (sin base para oasdiff: primer contrato)"
+    fi
+    CONTRACTS=$((CONTRACTS + 1))
+  done
+  (( CONTRACTS > 0 )) || { echo "AC/DC: no hay ningún contrato OpenAPI que validar." >&2; exit 1; }
+else
+  echo "  (modo --fast: se omite)"
+fi
 echo "▶ Arquitectura: workspace de Structurizr (lab S20, docs/lab-s20.md)"
 # Solo en --full y solo si la rama toca docs/architecture/ (arrancar un contenedor es lento para el inner loop).
 ARCH_TOUCHED=$( { git diff --name-only origin/main...HEAD -- docs/architecture/; git ls-files -m -o --exclude-standard -- docs/architecture/; } 2>/dev/null)

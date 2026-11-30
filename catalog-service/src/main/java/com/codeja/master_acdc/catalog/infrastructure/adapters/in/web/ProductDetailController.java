@@ -2,6 +2,7 @@ package com.codeja.master_acdc.catalog.infrastructure.adapters.in.web;
 
 import com.codeja.master_acdc.catalog.application.port.ProductDetailUseCase;
 import com.codeja.master_acdc.catalog.application.port.ProductReviewsUseCase;
+import io.swagger.v3.oas.annotations.Parameter;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -19,12 +20,13 @@ public class ProductDetailController {
     this.productReviewsUseCase = productReviewsUseCase;
   }
 
-  @GetMapping("/api/products/{sku}")
-  public ProductDetailResponse detail(@PathVariable String sku) {
+  @GetMapping(value = "/api/products/{product}", produces = "application/json")
+  public ProductDetailResponse detail(
+      @Parameter(description = "SKU del producto") @PathVariable("product") String sku) {
     return ProductDetailWebMapper.toResponse(productDetailUseCase.findBySku(sku));
   }
 
-  @GetMapping("/api/products/{sku}/reviews")
+  @GetMapping(value = "/api/products/{sku}/reviews", produces = "application/json")
   public ProductReviewPageResponse reviews(
       @PathVariable String sku,
       @RequestParam(defaultValue = "0") int page,
