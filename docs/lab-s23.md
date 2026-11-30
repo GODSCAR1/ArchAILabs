@@ -132,6 +132,16 @@ sin errores (20, 8 y 2 advertencias); los `OpenApiExportIT` y las caracterizacio
 Se espera el commit humano de esta base 3.0 antes de repetir `verify-quality.sh --full`;
 la prueba negativa anterior no se repitió.
 
+Tras el commit humano `5b0a3e824f05323c91bc545071d110d5b3c357b9`, la persona ejecutó
+`bash ./verify-quality.sh --full` y comunicó resultado en verde: diff, Spectral y oasdiff
+contra HEAD pasaron para los tres servicios; el gateway se omitió por no tener controladores.
+Esta ejecución es evidencia comunicada por la persona, distinta del `--fast` ejecutado antes.
+En la revisión final, los tres diff contra los generados están vacíos. El cambio sin commit
+en `verify-quality.sh` es intervención humana previa para reintentar la limpieza de informes;
+se conserva sin modificar. Los POM, propiedades de producción y cambios previos del gate
+que aparecen en los commits de base son infraestructura humana, no ediciones del agente.
+No quedan mutaciones temporales en el mapper ni cambios locales de los contratos publicados.
+
 ## Hallazgos de la extracción
 
 En la raíz, las transacciones del catálogo usaban el gestor JPA y no cubrían MongoDB. En

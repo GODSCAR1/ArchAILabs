@@ -202,7 +202,14 @@ rm -f target/jacoco.exec
 # Lab S23: también los informes de tests. Las comprobaciones de abajo (contextos de los IT, matriz)
 # leen target/failsafe-reports; con informes de ejecuciones anteriores, --fast daba por buenas
 # estadísticas que esta ejecución ya no producía.
-rm -rf target/failsafe-reports target/surefire-reports
+# En Windows otro proceso (un Verify de fin de turno, el IDE indexando target/, el antivirus) puede tener
+# abierto un informe un momento: se reintenta y, si sigue ocupado, se para con un mensaje claro.
+for _ in 1 2 3 4 5 6; do
+  rm -rf target/failsafe-reports target/surefire-reports 2>/dev/null && break
+  sleep 5
+done
+[[ ! -e target/failsafe-reports && ! -e target/surefire-reports ]] \
+  || { echo "AC/DC: no puedo limpiar target/failsafe-reports: otro proceso lo tiene abierto (¿otro Verify en marcha, el IDE indexando target/?). Espera a que termine y vuelve a lanzar." >&2; exit 1; }
 # Lab S23 paso 7: el contrato generado también debe ser de esta ejecución.
 rm -f target/openapi.yaml ./*/target/openapi.yaml
 COVERAGE_GATE=-Dacdc.coverage.gate=true
