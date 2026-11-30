@@ -60,6 +60,78 @@ Checkpoint 3.1: `git cat-file -e HEAD:catalog-service/api/openapi.yaml` terminó
 commit. Se requiere revisión e incorporación humana antes de comprobar el schema base y
 comparar contra HEAD.
 
+Checkpoint 3.1 completado el 30-11-2026: tras la incorporación humana,
+`git cat-file -e HEAD:catalog-service/api/openapi.yaml` terminó con código 0 en el commit
+`380181191ae9f29592a8e8365aa94eed82be631f`. `git show HEAD:catalog-service/api/openapi.yaml`
+confirma que la respuesta 200 de `/internal/catalog/prices` referencia `PriceResponse`, cuyo
+`required` contiene `amount` de tipo `integer`.
+
+**Deriva del contrato rechazada:** el 30-11-2026 se cambió temporalmente la descripción web
+`Producto creado` por `Producto temporal` y se ejecutó en Catálogo el exportador
+`bash ./mvnw -B verify -Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false
+-Dit.test=OpenApiExportIT#should_export_contract_when_documentation_is_enabled
+-Dspotbugs.skip -Dpmd.skip` (código 0). El comando
+`diff -u --strip-trailing-cr catalog-service/api/openapi.yaml catalog-service/target/openapi.yaml`
+salió con código 1 y mostró:
+
+```diff
+-          description: Producto creado
++          description: Producto temporal
+```
+
+Tras restaurar el controlador y repetir el exportador (código 0), el mismo diff terminó con
+código 0 y salida vacía. No se copió el contrato publicado ni se modificaron pedidos o stock.
+
+**Renombrado del importe requerido bloqueado:** el 30-11-2026, con base
+`380181191ae9f29592a8e8365aa94eed82be631f`, se cambió temporalmente `amount` por `value`
+en `PriceResponse`, conservando `REQUIRED`. El método exportador indicado arriba compiló y
+generó el contrato (código 0). Con la base extraída de HEAD y el generado copiado se ejecutó:
+
+```bash
+MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT_W:/work" -w /work tufin/oasdiff:v1.12.2 \
+  breaking target/openapi-base-catalog-head.yaml catalog-service/api/openapi.yaml --fail-on ERR
+```
+
+El código fue 1 y la salida real:
+
+```text
+1 changes: 1 error, 0 warning, 0 info
+error	[response-required-property-removed] at catalog-service/api/openapi.yaml
+	in API GET /internal/catalog/prices
+		removed the required property '/items/amount' from the response with the '200' status
+```
+
+**Restauración tras la prueba negativa:** se restauraron los archivos originales y se ejecutó
+`OpenApiExportIT,CatalogInternalIT` en Catálogo (código 0). El diff del contrato publicado
+contra el regenerado terminó con código 0 y salida vacía; el mismo comando oasdiff anterior
+terminó con código 0 y salida vacía.
+También pasaron, con el mismo selector Maven de integración, `OpenApiExportIT`,
+`OrderApiCharacterizationIT` y `AdminExportDownloadIT` en la raíz, y `OpenApiExportIT` y
+`PaymentAuthorizationIT` en Pagos. No se hizo commit de la mutación.
+
+Verificación del 30-11-2026: los pipelines completos de los tres proyectos y
+`bash ./verify-quality.sh --fast` terminaron con código 0. El modo fast omite el gate de
+contratos. `bash ./verify-quality.sh --full` pasó los pipelines y comparó Pedidos y Catálogo
+con HEAD, pero terminó con código 1 al comparar Pagos: oasdiff 1.12.2 no pudo interpretar
+`exclusiveMinimum: 0` del contrato base OpenAPI 3.1 de HEAD. El error real fue
+`cannot unmarshal number into field Schema.exclusiveMinimum of type bool`; no demuestra
+una incompatibilidad de API. El gate completo queda pendiente de una decisión humana.
+
+Por decisión humana, los tres servicios generan ahora OpenAPI 3.0 mediante
+`springdoc.api-docs.version=openapi_3_0`: los contratos resultantes declaran `3.0.1`.
+Oasdiff 1.12.2 no pudo leer en la base 3.1 de Pagos el `exclusiveMinimum: 0` numérico,
+válido en 3.1, porque esperaba el booleano de 3.0. El fallo impidió comparar contratos;
+no probó una rotura de la API. Para volver a 3.1 haría falta adoptar y validar en el gate
+una versión estable de la herramienta que soporte OpenAPI 3.1, revisar las diferencias
+de esquema y actualizar de forma coordinada los contratos base y consumidores.
+
+El 30-11-2026 se regeneraron y copiaron los tres contratos 3.0.1. Spectral 6.15.1 terminó
+sin errores (20, 8 y 2 advertencias); los `OpenApiExportIT` y las caracterizaciones
+`OrderApiCharacterizationIT`, `AdminExportDownloadIT`, `CatalogInternalIT` y
+`PaymentAuthorizationIT` pasaron. Los tres diff frente al generado quedaron vacíos.
+Se espera el commit humano de esta base 3.0 antes de repetir `verify-quality.sh --full`;
+la prueba negativa anterior no se repitió.
+
 ## Hallazgos de la extracción
 
 En la raíz, las transacciones del catálogo usaban el gestor JPA y no cubrían MongoDB. En
