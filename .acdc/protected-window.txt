@@ -1,4 +1,6 @@
 # Lab S23 — ventana acotada de la zona protegida.
 # Rutas EXACTAS que el agente puede editar mientras esta lista no esté vacía. La abre y la cierra una
 # persona; verify-quality.sh --full falla mientras haya rutas. Cada diff se revisa antes del commit.
-# Cerrada el 2026-11-29 tras revisar add-payments-service (base de tests, matriz y ArchUnit del servicio).
+# Abierta para la migración del cliente de pagos de OpenFeign a @HttpExchange (paso 5 del lab): solo
+# para retirar de pom.xml las dependencias que dejen de usarse.
+pom.xml
