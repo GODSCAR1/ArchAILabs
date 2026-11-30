@@ -79,3 +79,39 @@ El test unitario nuevo pasó sus cinco casos; en integración pasaron `PaymentsA
   misma razón (ya está en `logback-test.xml`).
 - `bash ./verify-quality.sh --fast` terminó en verde después de estos cambios, incluidos los
   pipelines de ambos servicios; el Verify completo queda para después del cierre humano de la ventana.
+
+## Gateway
+
+El gateway valida el bearer de usuario en el borde; no decide permisos ni propiedad y no comprueba
+la revocación. Cada servicio conserva su autorización y ordering-service comprueba la versión de
+sesión. El CSRF de refresh y logout lo aplica ordering-service, dueño de la cookie; el gateway
+reenvía las cookies y la cabecera CSRF. La verificación extremo a extremo de estas cabeceras queda
+probada para refresh y logout, incluidas varias cabeceras `Set-Cookie`.
+
+Se eliminan sin distinguir mayúsculas `X-Customer-Id`, `X-User-Id`, `X-User`, `X-Username`,
+`X-Authenticated-User`, `X-Principal`, `X-Role`, `X-Roles`, `X-Authorities`, `X-Permissions`,
+`X-Forwarded-User`, `X-Forwarded-Email`, `X-Forwarded-Roles` y la familia `X-Auth-Request-*`:
+no son fuentes fiables de identidad o permisos. Se conservan `Authorization`, `Cookie` y
+`X-XSRF-TOKEN`.
+
+El YAML enruta reservas a ordering antes que productos a catálogo, y enruta pagos y administración
+a sus destinos. `GatewayRoutes` añade pedidos y autenticación, con login separado por método y ruta.
+No se publican categorías, operaciones Basic, exports ni rutas internas o JWKS.
+
+Pedidos comparte 60 solicitudes por minuto y sujeto; login admite 10 por minuto y dirección del
+socket, ignorando `X-Forwarded-For`. Ambos buckets empiezan llenos y reponen el cupo por intervalo
+de un minuto. El estado es local a una instancia y se pierde al reiniciarla; las direcciones detrás
+de un NAT comparten el cupo de login. La retención de buckets inactivos es de dos minutos.
+Por decisión humana, la reposición se prueba con la misma `intervalBucket` y tiempo controlado en unitario; los 429 se prueban atravesando el gateway, sin añadir una costura temporal a producción.
+
+Las respuestas HTTP del servicio, incluso errores 4xx y 5xx, se conservan; un fallo de transporte
+sin respuesta se traduce a 503 y un timeout a 504. En la prueba con conexión cortada se observaron
+dos GET recibidos por WireMock: el HttpClient del JDK puede repetir una lectura idempotente ante
+una conexión interrumpida. En la prueba equivalente el POST llegó una sola vez. El gateway no añade
+reintentos propios y se mantiene el transporte existente por decisión humana. Una interrupción o
+timeout después de una escritura no demuestra que el servicio haya deshecho o evitado el cambio.
+
+Verificación del gateway: `GatewayProxyIT` 17 casos, `GatewaySecurityMatrixIT` 4, arquitectura 1
+y unitarios 12, sin fallos ni omisiones. JaCoCo informó 33/34 ramas cubiertas. El delta pasó
+`openspec validate add-gateway --strict` y `bash ./verify-quality.sh --fast` terminó en verde;
+la ventana protegida seguía abierta y `--fast` no validó Structurizr ni ejecutó Verify completo.

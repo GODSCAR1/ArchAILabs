@@ -32,6 +32,7 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
                 identidad = component "Identidad y acceso" "Cuentas, autenticación y autorización." "Java / Spring Security"
                 exportaciones = component "Exportaciones" "Descarga de archivos; módulo técnico, no bounded context." "Java / Spring"
             }
+            gateway = container "Gateway" "Punto de entrada HTTP sin dominio." "Spring Cloud Gateway, Java 25"
             catalogo = container "Servicio de catálogo" "Productos, precios de venta y disponibilidad visible." "Spring Boot 4.1.1, Java 25"
             pagos = container "Servicio de pagos" "Simula la autorización de la pasarela y conserva sus resultados idempotentes." "Spring Boot 4.1.1, Java 25"
             postgres = container "PostgreSQL" "Guarda pedidos, intentos, saldos, cuentas y autorizaciones de la pasarela en esquemas propios." "PostgreSQL 17" "Database"
@@ -48,6 +49,22 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         fabricante -> tienda.api "Comunica alertas de seguridad" "Protocolo por definir" "Futuro"
         tienda.api -> correo "Solicita comunicaciones a clientes" "Protocolo por definir" "Futuro"
 
+        // gateway/src/main/resources/application.yaml
+        cliente -> tienda.gateway "Accede a la tienda" "HTTP/JSON"
+        // gateway/src/main/resources/application.yaml
+        gestor -> tienda.gateway "Gestiona el catálogo" "HTTP/JSON"
+        // gateway/src/main/resources/application.yaml
+        agente -> tienda.gateway "Atiende pedidos" "HTTP/JSON"
+        // gateway/src/main/resources/application.yaml
+        administrador -> tienda.gateway "Gestiona cuentas" "HTTP/JSON"
+        // gateway/src/main/java/com/codeja/master_acdc/gateway/GatewayRoutes.java
+        tienda.gateway -> tienda.api "Reenvía pedidos, autenticación, reservas y gestión de usuarios" "HTTP/JSON"
+        // gateway/src/main/resources/application.yaml
+        tienda.gateway -> tienda.catalogo "Reenvía consultas y cambios de productos" "HTTP/JSON"
+        // gateway/src/main/resources/application.yaml
+        tienda.gateway -> tienda.pagos "Reenvía peticiones de pago" "HTTP/JSON"
+        // gateway/src/main/resources/application.yaml
+        tienda.gateway -> tienda.api.identidad "Obtiene claves públicas JWKS" "HTTP/JSON"
         // catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/in/web/ProductController.java
         cliente -> tienda.catalogo "Busca productos y consulta fichas" "HTTP/JSON"
         cliente -> tienda.api.identidad "Se registra, inicia sesión y renueva su sesión" "HTTP/JSON"

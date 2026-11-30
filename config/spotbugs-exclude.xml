@@ -44,6 +44,16 @@
     <Method name="~lambda\$catalogSecurity\$\d+"/>
   </Match>
 
+  <!-- Lab S23 (ADR 0017 §8): el gateway autentica solo con bearer JWT y no tiene sesión. Las rutas con
+       cookie (refresh y logout) son públicas en el gateway y el CSRF lo valida ordering-service, dueño de
+       la cookie; el gateway reenvía intactas Cookie y X-XSRF-TOKEN (AGENTS.md, regla de CSRF). Solo esta
+       cadena: si cambia de clase o de método, el hallazgo vuelve a aparecer y se revisa de nuevo. -->
+  <Match>
+    <Bug pattern="SPRING_CSRF_PROTECTION_DISABLED"/>
+    <Class name="com.codeja.master_acdc.gateway.GatewaySecurity"/>
+    <Method name="~lambda\$gatewaySecurityFilterChain\$\d+"/>
+  </Match>
+
   <!-- ThreadLocalRandom para el jitter del TTL de cache (ADR 0010): no es un secreto ni un token. -->
   <Match>
     <Bug pattern="PREDICTABLE_RANDOM"/>

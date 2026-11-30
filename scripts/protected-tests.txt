@@ -66,3 +66,7 @@ src/test/java/com/codeja/master_acdc/migrations/ProductSearchMigrationIT.java
 payments-service/src/test/java/com/codeja/master_acdc/PaymentAuthorizationIT.java
 payments-service/src/test/java/com/codeja/master_acdc/PaymentRestartIT.java
 src/test/java/com/codeja/master_acdc/ordering/PaymentsAdapterIT.java
+# Lab S23, add-gateway: rutas, 401, 429, cabeceras de identidad y fallos de transporte del gateway
+gateway/src/test/java/com/codeja/master_acdc/GatewayProxyIT.java
+gateway/src/test/java/com/codeja/master_acdc/gateway/GatewayRateLimitTest.java
+gateway/src/test/java/com/codeja/master_acdc/gateway/GatewayIdentityHeadersFilterTest.java
