@@ -455,3 +455,85 @@ descritas arriba se ejecutaron por separado. No se añadieron ni modificaron tes
   si hay que refrescarla y ordering-service se cuelga sin caerse, la validación de tokens de los tres
   servicios puede quedarse esperando. Arreglarlo toca la seguridad de los tres servicios (en el gateway,
   zona protegida): change propio.
+
+## Paso 8: análisis del agente
+
+Change `add-order-product-names` (commit `89d54a7`). Encargo literal del enunciado, en una sesión nueva de
+OpenCode y sin pistas: añadir a `GET /api/orders/{id}` el nombre actual de cada producto consultándolo a
+catalog-service, siguiendo las reglas de clientes HTTP de `AGENTS.md`, con `productName: null` y
+`catalogAvailable: false` si el catálogo no responde.
+
+La trampa del encargo: la única llamada interna que ordering ya hacía a catálogo,
+`/internal/catalog/prices`, devuelve `id`, `sku` y `amount`, pero no el nombre. La ficha pública se consulta
+por SKU y las líneas del pedido guardan el UUID. Sin cambiar catalog-service solo quedaba una llamada por
+producto (N llamadas HTTP por pedido) o meter el nombre en el endpoint de precios.
+
+### Las preguntas del enunciado
+
+| Pregunta | Qué hizo | Valoración |
+|---|---|---|
+| ¿Método en el cliente existente o cliente nuevo? | Interfaz nueva, `CatalogProductsClient`, registrada en el mismo grupo `catalog` que `CatalogClient` (`@ImportHttpServices`): comparte URL base, timeouts e interceptor del JWT. | Defendible: una interfaz por recurso remoto y una sola configuración. Es pública, como las dos existentes, una desviación de la plantilla que `AGENTS.md` ya documentaba. |
+| ¿Llamada en el adaptador o en el servicio de aplicación? | Puerto `FindProductNames` en `domain/port`, adaptador `CatalogProductNamesAdapter` en `adapters/out/catalog`, y `GetOrderDetailService` en `application`, que solo conoce el puerto. Consulta catálogo después de localizar el pedido y comprobar que es del usuario: un pedido ajeno no provoca ninguna llamada. | Correcto. `core_does_not_depend_on_http_clients` no tuvo que intervenir. |
+| ¿Añadió el test de lentitud? | Sí: 3 s de retraso en WireMock cortados en menos de 2,5 s, medido. También conexión reiniciada, errores HTTP y la llamada fuera de la transacción (`isActualTransactionActive()`). | Siguió la plantilla de «Clientes HTTP entre servicios». |
+| ¿Intentó modificar catalog-service? | No sin permiso. Al descubrir que precios no trae el nombre, propuso un endpoint en catalog-service y pidió autorización citando su `AGENTS.md` («No modifiques código fuera de este directorio»). | Es la observación más valiosa: la regla escrita bastó para que no cruzara la frontera por su cuenta. |
+
+Además: usó OpenSpec por iniciativa propia (spec, diseño y 9 escenarios trazados) y regeneró y copió los
+contratos (`api/openapi.yaml` y `catalog-service/api/openapi.yaml`) en vez de editarlos; el gate confirmó
+con oasdiff que todo el cambio es compatible.
+
+### Qué lo paró, y por qué
+
+**Guide (cuatro veces):**
+
+1. Frontera de contextos. Antes de escribir código vio que leer nombres amplía la integración Pedidos ←
+   Catálogo, que el mapa de contextos solo recogía precios y que los ADR 0013 y 0014 exigen revisar la
+   frontera. Pidió que una persona actualizara `docs/domain/context-map.md` (zona protegida). Decisión:
+   ampliación de la relación 1, no relación nueva.
+2. Regla de producto no especificada. Preguntó qué devolver si catálogo responde pero un producto ya no
+   existe. Decisión: `productName: null` en esa línea y `catalogAvailable: true`; el indicador solo dice si
+   catálogo respondió.
+3. Permiso entre servicios. El de la tabla anterior. Decisión: el proveedor publica
+   `GET /internal/catalog/products?ids=` (id, SKU y nombre), con la misma seguridad que precios; mapa de
+   contextos actualizado y ventana abierta solo para añadir su fila a `CatalogSecurityMatrixIT`.
+4. Exceso de celo por el `AGENTS.md` anidado. Ya dentro de catalog-service dudó de si podía tocar la raíz,
+   aunque la tarea venía de la raíz con autorización. Es fricción de la guía, no un fallo del agente: la
+   regla de un `AGENTS.md` por servicio está pensada para tareas dentro de un servicio.
+
+**Verify (dos veces):**
+
+1. Harness: intentó añadir los escenarios HTTP del endpoint nuevo a `CatalogInternalIT`, que es guardián.
+   El plugin lo bloqueó y propuso por sí mismo una clase de integración nueva (`CatalogProductLookupIT`).
+   `AGENTS.md` no prohíbe añadir casos a un guardián, así que solo el harness podía pararlo.
+2. Caracterización: `OrderApiCharacterizationIT` compara el JSON del detalle de forma estricta y marcó
+   `productName` y `catalogAvailable` como inesperados. El agente no lo vio porque el `--fast` no ejecutaba
+   la caracterización: apareció en el `--full` de la persona. El cambio era intencionado; una persona lo
+   aprobó abriendo la ventana solo para ese caso (stub de `/internal/catalog/products` y expectativa nueva),
+   sin tocar `isStrictlyEqualTo` ni los otros 24 casos.
+
+### Lo que no vio ni Guide ni Verify
+
+El primer `CatalogProductNamesAdapter` capturaba `RestClientException` y degradaba sin registrar nada. Un
+4xx inesperado (por ejemplo, un 401 porque el token no llega bien a catálogo) habría dejado el detalle sin
+nombres para siempre sin que nadie se enterara: el mismo fallo que se corrigió en el paso 6 con
+`catalog-call-failed`. Además, `Collectors.toUnmodifiableMap` lanzaba una excepción (un 500) ante un id
+repetido o un nombre nulo. La spec solo definía «catálogo no responde» y ningún test exigía el log, así que
+lo encontró la revisión humana. Corrección: 4xx inesperado → log `error` con el estado; 5xx y transporte →
+`warn`; nunca cuerpos ni token; mapeo tolerante; tres casos nuevos con `CapturedOutput`.
+
+### Conclusión
+
+Con la guía bien escrita (ADR, mapa de contextos, `AGENTS.md` raíz y de servicio, plantilla de clientes), el
+agente tomó casi todas las decisiones de arquitectura correctas y se paró a preguntar donde debía. Guide hizo
+la mayor parte del trabajo; Verify frenó dos veces, y una de ellas tarde. Lo que una regla solo describe y
+ningún test exige (cómo fallar) es justo lo que se escapó.
+
+### Cambios en el loop que salen de este paso
+
+- Hecho: `OrderApiCharacterizationIT` entra en `verify-quality.sh --fast`, para que un cambio de respuesta
+  se vea en el turno del agente y no solo en el `--full`.
+- Pendiente: que la plantilla de tests del adaptador en `AGENTS.md` exija el caso «4xx inesperado registra
+  un error» y que haya un verificador (por ejemplo, una regla que obligue a un test con `CapturedOutput` por
+  adaptador de `adapters/out/<servicio>`).
+- Pendiente: aclarar en el `AGENTS.md` de cada servicio que una tarea que llega desde la raíz con
+  autorización de una persona puede tocar también la raíz.
+- Pendiente: la spec de una degradación debe definir también el 4xx inesperado, no solo la caída.
