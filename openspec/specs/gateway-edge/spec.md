@@ -1,0 +1,135 @@
+# gateway-edge Specification
+
+## Purpose
+Definir la frontera HTTP externa de la tienda: autentica y limita peticiones, elimina identidad no fiable y conserva los contratos HTTP de los servicios sin decidir reglas de negocio.
+
+## Requirements
+
+### Requirement: Enrutamiento externo explícito
+
+El gateway SHALL enviar pedidos y autenticación a Pedidos; reservas, administración y usuarios a Pedidos; productos a Catálogo y pagos a Pagos. La ruta de reservas SHALL tener prioridad sobre productos. SHALL conservar método, ruta, consulta y cuerpo. SHALL no enrutar `/internal/**`, `/.well-known/**` ni rutas no declaradas.
+
+#### Scenario: Producto público llega a Catálogo
+- **WHEN** se solicita GET `/api/products/SKU-1?locale=es` sin token y Catálogo responde HTTP 200
+- **THEN** el cliente recibe HTTP 200 con el cuerpo original y solo Catálogo recibe esa petición con su consulta intacta
+
+#### Scenario: Reserva llega a Pedidos y no a Catálogo
+- **WHEN** se solicita POST `/api/products/SKU-1/reservations` con token válido y Pedidos responde HTTP 201
+- **THEN** el cliente recibe HTTP 201 y solo Pedidos recibe el método, ruta y cuerpo originales
+
+#### Scenario: Rutas declaradas alcanzan su servicio
+- **WHEN** se solicitan con token válido GET `/api/orders`, POST `/api/auth/login`, GET `/api/admin/users`, GET `/api/users/me`, GET `/api/products` y POST `/api/payments/authorizations`, con destinos simulados que responden HTTP 200
+- **THEN** todas responden HTTP 200, llegan exclusivamente al destino declarado y cada petición se reenvía una sola vez
+
+#### Scenario: Contratos internos no se exponen
+- **WHEN** se solicita con token válido PUT `/internal/catalog/stock` o GET `/.well-known/jwks.json`
+- **THEN** el gateway responde HTTP 404 con type `about:blank` y ningún servicio recibe la petición; pedidos y stock permanecen sin cambios
+
+### Requirement: Autenticación stateless en el borde
+
+El gateway SHALL admitir anónimos solo en GET `/api/products/**`, GET `/actuator/health` y POST `/api/auth/register`, `/api/auth/login`, `/api/auth/refresh`, `/api/auth/logout`, `/api/auth/password-reset/request`, `/api/auth/password-reset/confirm`. El resto SHALL requerir JWT válido de usuario. SHALL no crear sesión HTTP ni decidir roles, permisos o propiedad.
+
+#### Scenario: Pedido anónimo se rechaza antes del proxy
+- **WHEN** se solicita POST `/api/orders` sin bearer, incluso aportando cookies o cabeceras de identidad
+- **THEN** responde HTTP 401 en `application/problem+json`, type `https://api.master-acdc.dev/problems/unauthorized` y challenge `WWW-Authenticate: Bearer`
+- **AND** ningún servicio recibe la petición; pedidos y stock permanecen sin cambios
+
+#### Scenario: Pedido autenticado conserva Authorization
+- **WHEN** se solicita POST `/api/orders` con token válido y el servicio responde HTTP 201
+- **THEN** responde HTTP 201 con el cuerpo original y Pedidos recibe exactamente el valor original de `Authorization`, sin sesión HTTP del gateway
+
+#### Scenario: Matriz de rutas públicas
+- **WHEN** se consulta cada combinación pública de método y ruta sin token o con token válido
+- **THEN** health responde HTTP 200 localmente y las demás conservan los HTTP 200 de los destinos simulados; no se exige un rol ni se crea sesión HTTP
+
+#### Scenario: Matriz de rutas privadas
+- **WHEN** se solicita POST `/api/orders`, POST `/api/products`, POST `/api/products/SKU-1/reservations`, POST `/api/payments/authorizations`, GET `/api/admin/users`, GET `/api/users/me`, GET `/api/auth/private` o GET `/api/categories` sin token
+- **THEN** cada petición responde HTTP 401 con type `https://api.master-acdc.dev/problems/unauthorized`, `application/problem+json` y challenge Bearer, sin llamadas a servicios ni cambios en pedidos o stock
+- **AND** con un token válido sin roles las rutas declaradas conservan HTTP 200 del destino simulado y `/api/categories` responde HTTP 404 con type `about:blank`, sin reenviarse ni modificar pedidos o stock
+
+### Requirement: Validación completa del JWT
+
+El gateway SHALL validar firma RS256 contra las claves públicas de Identidad, vigencia, emisor configurado y pertenencia de la audiencia de usuario configurada. SHALL rechazar bearer inválido incluso en rutas públicas. Todo rechazo SHALL ser HTTP 401 con `application/problem+json`, type `https://api.master-acdc.dev/problems/unauthorized`, campos de problema y challenge Bearer, sin reenviar la petición.
+
+#### Scenario: Matriz de tokens inválidos en cada ruta
+- **WHEN** se solicita cada ruta pública y privada de la matriz con token caducado, firma ajena, otro emisor o sin la audiencia de usuario esperada
+- **THEN** cada combinación responde HTTP 401 con type `https://api.master-acdc.dev/problems/unauthorized`, los campos `type`, `title`, `status`, `detail`, `instance` y challenge Bearer
+- **AND** ningún servicio de negocio recibe la petición; pedidos y stock permanecen sin cambios; solo se permite obtener las claves públicas para validar
+
+### Requirement: Limitación de pedidos por sujeto
+
+El gateway SHALL permitir como máximo el cupo configurado de peticiones a `/api/orders/**` por sujeto autenticado, con capacidad inicial completa y reposición del cupo por minuto. Todos los endpoints de pedidos SHALL compartir el cupo del mismo sujeto. Sujetos distintos SHALL disponer de cupos independientes.
+
+#### Scenario: Petición 61 del mismo sujeto se limita
+- **WHEN** un mismo sujeto realiza 61 peticiones POST `/api/orders` dentro del mismo intervalo de un minuto, con cupo 60 y destino que responde HTTP 201
+- **THEN** las primeras 60 responden HTTP 201 y la petición 61 responde HTTP 429 con type `https://api.master-acdc.dev/problems/too-many-requests`
+- **AND** el servicio recibe exactamente 60 peticiones; el rechazo no crea otro pedido ni modifica stock
+
+#### Scenario: Renovar el token no renueva el cupo
+- **WHEN** un sujeto agota su cupo de pedidos y utiliza otro token válido con el mismo sujeto, en otra ruta de pedidos y antes de la reposición
+- **THEN** recibe HTTP 429 con type `https://api.master-acdc.dev/problems/too-many-requests`, sin llamada adicional ni cambios en pedidos o stock
+- **AND** otro sujeto con cupo disponible recibe HTTP 200 del destino simulado
+
+#### Scenario: Cupo de pedidos se repone
+- **WHEN** un sujeto agota su cupo y transcurre un minuto hasta su reposición
+- **THEN** una nueva petición GET `/api/orders` alcanza el servicio y conserva su HTTP 200
+
+### Requirement: Limitación del login por IP del socket
+
+El gateway SHALL limitar únicamente POST `/api/auth/login` por la dirección remota de la conexión y el cupo configurado por minuto. SHALL ignorar `X-Forwarded-For` y otras cabeceras de forwarding al elegir esa clave. El cupo de login SHALL ser independiente del de pedidos y del resto de autenticación.
+
+#### Scenario: Login 11 de la misma IP se limita
+- **WHEN** una IP realiza 11 POST `/api/auth/login` antes de reponer el cupo 10, cambiando `X-Forwarded-For` en cada petición y con destino que responde HTTP 200
+- **THEN** las primeras 10 responden HTTP 200 y la número 11 responde HTTP 429 con type `https://api.master-acdc.dev/problems/too-many-requests`
+- **AND** solo llegan 10 logins al servicio; el rechazo no modifica pedidos ni stock
+
+#### Scenario: IP distinta y refresh conservan su acceso
+- **WHEN** una IP agota el cupo de login y otra IP solicita login, o la primera solicita POST `/api/auth/refresh`, con destino que responde HTTP 200
+- **THEN** ambas peticiones responden HTTP 200 y llegan al servicio sin consumir el cupo agotado
+
+### Requirement: Identidad externa descartada sin alterar credenciales
+
+El gateway SHALL eliminar, sin distinguir mayúsculas, las cabeceras externas de identidad documentadas en su frontera, en todas las rutas al servicio. SHALL incluir identificadores de cliente/usuario y roles/permisos, incluidas las familias de identidad de proxies documentadas. SHALL preservar `Authorization`, `Cookie` y `X-XSRF-TOKEN`; cada servicio SHALL seguir validando identidad y autorización.
+
+#### Scenario: Cabeceras de identidad no llegan a ningún destino
+- **WHEN** se solicita una ruta de cada grupo enrutado con token válido y cabeceras de identidad de la lista documentada, incluidas variantes de mayúsculas, y los destinos responden HTTP 200
+- **THEN** responde HTTP 200 y ningún destino recibe esas cabeceras; el bearer original llega intacto
+
+#### Scenario: Refresh y logout conservan cookies y CSRF
+- **WHEN** se solicita POST `/api/auth/refresh` o `/api/auth/logout` con `Cookie` y `X-XSRF-TOKEN` originales y el servicio responde HTTP 200 o HTTP 204 respectivamente
+- **THEN** el gateway conserva esos estados, ambas cabeceras de petición y las cabeceras `Set-Cookie` del servicio, sin exigir su propio CSRF
+
+### Requirement: Transparencia de respuestas del servicio
+
+El gateway SHALL conservar el estado y el cuerpo de cualquier respuesta HTTP del servicio, incluidos 4xx/5xx, así como su tipo de contenido. SHALL no sustituir un error de negocio por un problema propio ni reintentar automáticamente la petición.
+
+#### Scenario: Conflicto del servicio llega intacto
+- **WHEN** Pedidos responde a POST `/api/orders` con HTTP 409 y `application/problem+json`, type `https://api.master-acdc.dev/problems/order-conflict`, y un cuerpo concreto
+- **THEN** el cliente recibe exactamente HTTP 409, ese tipo de contenido y el mismo cuerpo y type; solo se ha enviado una petición
+- **AND** el gateway no realiza cambios adicionales en pedidos ni stock
+
+#### Scenario: Error 5xx del servicio no se reescribe
+- **WHEN** Catálogo responde a GET `/api/products/SKU-1` con HTTP 503 y un cuerpo `application/problem+json` de type `https://api.master-acdc.dev/problems/catalog-unavailable`
+- **THEN** el cliente recibe HTTP 503 con el mismo cuerpo y type, sin reintentos ni cambios en pedidos o stock
+
+### Requirement: Fallos de transporte como problemas HTTP
+
+Si no existe respuesta HTTP del servicio, el gateway SHALL convertir timeouts en 504 y conexiones
+fallidas en 503, con los types indicados en los escenarios y `application/problem+json`, sin exponer
+detalles internos. SHALL no añadir reintentos propios ni repetir peticiones no idempotentes; se
+admite como máximo una repetición del transporte para GET o HEAD.
+
+#### Scenario: Servicio supera el timeout de lectura
+- **WHEN** se solicita GET `/api/products/SKU-1` y el servicio tarda más que el timeout de lectura configurado
+- **THEN** responde HTTP 504 en `application/problem+json` con type `https://api.master-acdc.dev/problems/gateway-timeout`
+- **AND** no hay reintento ni cambios en pedidos o stock
+
+#### Scenario: Conexión de lectura al servicio falla
+- **WHEN** se solicita GET `/api/products/SKU-1` y la conexión al destino se corta sin respuesta HTTP
+- **THEN** responde HTTP 503 en `application/problem+json` con type `https://api.master-acdc.dev/problems/service-unavailable`
+- **AND** hay como máximo una repetición del transporte, sin cambios en pedidos o stock
+
+#### Scenario: Conexión de escritura al servicio falla
+- **WHEN** se solicita POST `/api/orders` con token válido y la conexión al destino se corta sin respuesta HTTP
+- **THEN** responde HTTP 503 en `application/problem+json` con type `https://api.master-acdc.dev/problems/service-unavailable`
+- **AND** el destino recibe exactamente una petición; no se garantiza que el pedido no haya cambiado

@@ -9,9 +9,6 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import java.net.URI;
@@ -22,7 +19,6 @@ import java.time.Instant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class GatewayProxyIT extends IntegrationTest {
   private static final java.util.List<String> IDENTITY_HEADERS =
@@ -361,32 +357,40 @@ class GatewayProxyIT extends IntegrationTest {
         any(urlPathEqualTo("/api/auth/login")).willReturn(aResponse().withStatus(200)));
     ORDERING.stubFor(
         any(urlPathEqualTo("/api/auth/refresh")).willReturn(aResponse().withStatus(200)));
-    var mvc = MockMvcBuilders.webAppContextSetup(webContext).apply(springSecurity()).build();
-    var address = new byte[4];
-    new java.security.SecureRandom().nextBytes(address);
-    var first = java.net.InetAddress.getByAddress(address).getHostAddress();
-    address[3] ^= 1;
-    var second = java.net.InetAddress.getByAddress(address).getHostAddress();
-    for (int i = 0; i < 10; i++) {
-      mvc.perform(postFrom("/api/auth/login", first)).andExpect(status().isOk());
+    // HTTP real desde dos direcciones de loopback: el gateway usa la IP del socket, como en
+    // producción. Las peticiones simuladas sin longitud de cuerpo que reenviaba el gateway
+    // rompían en CI dentro del HttpClient del JDK (docs/lab-s23.md).
+    var first = java.net.InetAddress.getByAddress(new byte[] {127, 0, 0, 2});
+    var second = java.net.InetAddress.getByAddress(new byte[] {127, 0, 0, 3});
+    try (var fromFirst = clientFrom(first);
+        var fromSecond = clientFrom(second)) {
+      for (int i = 0; i < 10; i++) {
+        assertThat(postFrom(fromFirst, "/api/auth/login").statusCode()).isEqualTo(200);
+      }
+      assertThat(postFrom(fromFirst, "/api/auth/login").statusCode()).isEqualTo(429);
+      assertThat(postFrom(fromSecond, "/api/auth/login").statusCode()).isEqualTo(200);
+      assertThat(postFrom(fromFirst, "/api/auth/refresh").statusCode()).isEqualTo(200);
+    } finally {
+      buckets.removeProxy("login:" + first.getHostAddress()).join();
+      buckets.removeProxy("login:" + second.getHostAddress()).join();
     }
-    mvc.perform(postFrom("/api/auth/login", first)).andExpect(status().isTooManyRequests());
-    mvc.perform(postFrom("/api/auth/login", second)).andExpect(status().isOk());
-    mvc.perform(postFrom("/api/auth/refresh", first)).andExpect(status().isOk());
     ORDERING.verify(11, postRequestedFor(urlPathEqualTo("/api/auth/login")));
     ORDERING.verify(1, postRequestedFor(urlPathEqualTo("/api/auth/refresh")));
-    buckets.removeProxy("login:" + first).join();
-    buckets.removeProxy("login:" + second).join();
   }
 
-  private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder
-      postFrom(String path, String address) {
-    return post(path)
-        .with(
-            request -> {
-              request.setRemoteAddr(address);
-              return request;
-            });
+  private static HttpClient clientFrom(java.net.InetAddress address) {
+    return HttpClient.newBuilder()
+        .version(HttpClient.Version.HTTP_1_1)
+        .localAddress(address)
+        .build();
+  }
+
+  private HttpResponse<String> postFrom(HttpClient client, String path) throws Exception {
+    return client.send(
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+            .POST(HttpRequest.BodyPublishers.noBody())
+            .build(),
+        HttpResponse.BodyHandlers.ofString());
   }
 
   private void verifyRoute(WireMockServer server, String method, String path) throws Exception {

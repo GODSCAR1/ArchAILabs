@@ -78,19 +78,6 @@ El sistema SHALL invalidar la ficha correspondiente después de confirmar una ed
 - **WHEN** se edita el producto a precio `12000` en A
 - **THEN** el PUT responde HTTP 200 y A y B responden la ficha con precio `12000`; las copias locales se invalidan aunque falle el almacén compartido
 
-### Requirement: La proyección de stock invalida solo las fichas modificadas
-El sistema SHALL invalidar las fichas de los SKU cuyo stock disponible cambió en una pasada de sincronización y SHALL conservar cacheadas las fichas cuyo stock no cambió.
-
-#### Scenario: Cambio de stock en la proyección
-- **GIVEN** `SKU-CAMBIA` está cacheado con stock `3` y `SKU-ESTABLE` con stock `6`
-- **WHEN** una pasada cambia el stock de `SKU-CAMBIA` a `4` y mantiene `SKU-ESTABLE` en `6`
-- **THEN** la ficha de `SKU-CAMBIA` responde HTTP 200 con stock `4` y la ficha cacheada de `SKU-ESTABLE` no se invalida
-
-#### Scenario: El job ejecuta la sincronización periódica
-- **GIVEN** la sincronización periódica está habilitada, `SKU-CAFE` tiene precio `10000`, stock proyectado `2` y el origen informa stock `5`
-- **WHEN** la aplicación ejecuta el siguiente ciclo programado
-- **THEN** `GET /api/products/SKU-CAFE` responde HTTP 200 con precio `10000` y stock `5`
-
 ### Requirement: Escrituras de producto autenticadas
 El sistema SHALL exigir JWT válido y permiso `product:write` en POST `/api/products` y PUT `/api/products/{id}` antes de los contratos existentes de validación, concurrencia e invalidación. Sus escenarios de escritura SHALL asumir ambas precondiciones. Las lecturas GET del catálogo SHALL continuar públicas.
 

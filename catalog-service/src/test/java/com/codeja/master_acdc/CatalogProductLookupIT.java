@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -15,6 +16,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.ObjectMapper;
 
 class CatalogProductLookupIT extends IntegrationTest {
+  private static final String PROBLEMS = "https://api.master-acdc.dev/problems/";
+
   @Autowired private MockMvc mvc;
   @Autowired private ObjectMapper json;
   private UUID id;
@@ -57,5 +60,39 @@ class CatalogProductLookupIT extends IntegrationTest {
                 .header("Authorization", "Bearer " + TestTokens.issue("CUSTOMER")))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.length()").value(0));
+  }
+
+  // Traza de los escenarios de seguridad de catalog-product-lookup: la matriz los cubre
+  // como filas de un test parametrizado, sin su nombre.
+  @Test
+  @DisplayName("Consulta interna sin autenticación")
+  void should_reject_lookup_when_request_is_anonymous() throws Exception {
+    mvc.perform(get("/internal/catalog/products").param("ids", id.toString()))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.type").value(PROBLEMS + "unauthorized"));
+  }
+
+  @Test
+  @DisplayName("Consulta interna con token de servicio")
+  void should_forbid_lookup_when_token_is_a_service_token() throws Exception {
+    mvc.perform(
+            get("/internal/catalog/products")
+                .param("ids", id.toString())
+                .header("Authorization", "Bearer " + TestTokens.issueService()))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.type").value(PROBLEMS + "forbidden"));
+  }
+
+  @Test
+  @DisplayName("Consulta interna con roles de usuario")
+  void should_return_products_when_any_user_role_asks() throws Exception {
+    for (String role : List.of("CUSTOMER", "CATALOG_MANAGER", "SUPPORT", "ADMIN")) {
+      mvc.perform(
+              get("/internal/catalog/products")
+                  .param("ids", id.toString())
+                  .header("Authorization", "Bearer " + TestTokens.issue(role)))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$[0].id").value(id.toString()));
+    }
   }
 }

@@ -537,3 +537,17 @@ ningún test exige (cómo fallar) es justo lo que se escapó.
 - Pendiente: aclarar en el `AGENTS.md` de cada servicio que una tarea que llega desde la raíz con
   autorización de una persona puede tocar también la raíz.
 - Pendiente: la spec de una degradación debe definir también el 4xx inesperado, no solo la caída.
+
+## Cierre: fallos que aparecieron al archivar
+
+- `spec-trace` solo comprueba `openspec/specs/`: los escenarios de seguridad de `catalog-product-lookup`
+  (cubiertos por filas de `CatalogSecurityMatrixIT`, un test parametrizado con un solo `@DisplayName`) no
+  se comprobaron hasta archivar. Se añadieron a `CatalogProductLookupIT` con su nombre exacto. Mejora
+  pendiente: que `spec-trace` compruebe también los deltas de los changes activos.
+- `GatewayProxyIT` («IP distinta y refresh conservan su acceso») falló siempre en CI (Linux, Temurin 25.0.5)
+  con un `NullPointerException` dentro del `HttpClient` del JDK (`Http1Exchange`, `bodySubscriber` nulo)
+  al reenviar el gateway un POST creado con MockMvc, sin longitud de cuerpo conocida. No se reprodujo en
+  local, ni en Linux con el mismo JDK. El test pasa a usar peticiones HTTP reales desde 127.0.0.2 y
+  127.0.0.3 (`HttpClient.Builder.localAddress`), con `Content-Length: 0`, y el gateway ve la IP del socket
+  como en producción; las aserciones no cambian. Queda en observación cómo reenvía el gateway un cuerpo
+  `chunked` real.
