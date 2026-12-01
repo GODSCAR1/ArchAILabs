@@ -32,7 +32,9 @@ graph LR
 
       13["<div style='font-weight: bold'>Aplicación de la tienda</div><div style='font-size: 70%; margin-top: 0px'>[Container: Spring Boot 4.1.1, Java 25]</div><div style='font-size: 80%; margin-top:10px'>Expone la API y ejecuta los<br />módulos de la tienda.</div>"]
       style 13 fill:#ffffff,stroke:#444444,color:#444444
-      20[("<div style='font-weight: bold'>PostgreSQL</div><div style='font-size: 70%; margin-top: 0px'>[Container: PostgreSQL 17]</div><div style='font-size: 80%; margin-top:10px'>Guarda pedidos, clientes,<br />intentos de pago y outbox de<br />Pedidos; saldos de stock de<br />Inventario; cuentas de<br />usuario y tokens de<br />Identidad. Catálogo lee el<br />stock para su proyección.</div>")]
+      19["<div style='font-weight: bold'>Servicio de catálogo</div><div style='font-size: 70%; margin-top: 0px'>[Container: Spring Boot 4.1.1, Java 25]</div><div style='font-size: 80%; margin-top:10px'>Productos, precios de venta y<br />disponibilidad visible.</div>"]
+      style 19 fill:#ffffff,stroke:#444444,color:#444444
+      20[("<div style='font-weight: bold'>PostgreSQL</div><div style='font-size: 70%; margin-top: 0px'>[Container: PostgreSQL 17]</div><div style='font-size: 80%; margin-top:10px'>Guarda pedidos, clientes,<br />intentos de pago y outbox de<br />Pedidos; saldos de stock de<br />Inventario; cuentas de<br />usuario y tokens de<br />Identidad.</div>")]
       style 20 fill:#ffffff,stroke:#444444,color:#444444
       21[("<div style='font-weight: bold'>MongoDB</div><div style='font-size: 70%; margin-top: 0px'>[Container: MongoDB 7]</div><div style='font-size: 80%; margin-top:10px'>Guarda productos, reseñas y<br />disponibilidad visible de<br />Catálogo.</div>")]
       style 21 fill:#ffffff,stroke:#444444,color:#444444
@@ -48,13 +50,18 @@ graph LR
     13-. "<div>Intercambia información de<br />envíos y devoluciones</div><div style='font-size: 70%'>[Protocolo por definir]</div>" .->9
     10-. "<div>Comunica alertas de seguridad</div><div style='font-size: 70%'>[Protocolo por definir]</div>" .->13
     13-. "<div>Solicita comunicaciones a<br />clientes</div><div style='font-size: 70%'>[Protocolo por definir]</div>" .->11
-    1-- "<div>Busca productos y consulta<br />fichas</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->13
-    2-- "<div>Gestiona productos y precios</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->13
+    1-- "<div>Busca productos y consulta<br />fichas</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->19
+    1-- "<div>Se registra, inicia sesión y<br />renueva su sesión</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->13
+    2-- "<div>Gestiona productos y precios</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->19
+    2-- "<div>Reserva stock</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->13
     6-- "<div>Consulta cualquier pedido y<br />solicita reembolsos</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->13
     7-- "<div>Gestiona cuentas</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->13
-    13-- "<div>Lee y escribe productos y<br />disponibilidad; consulta<br />reseñas</div><div style='font-size: 70%'>[Protocolo MongoDB]</div>" -->21
-    13-- "<div>Usa caché de fichas y<br />distribuye invalidaciones</div><div style='font-size: 70%'>[RESP]</div>" -->22
+    13-- "<div>Consulta precios con JWT del<br />usuario</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->19
+    19-- "<div>Lee y escribe productos y<br />disponibilidad; consulta<br />reseñas</div><div style='font-size: 70%'>[Protocolo MongoDB]</div>" -->21
+    19-- "<div>Usa caché de fichas y<br />distribuye invalidaciones</div><div style='font-size: 70%'>[RESP]</div>" -->22
+    19-- "<div>Obtiene claves públicas JWKS</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->13
     13-- "<div>Lee y escribe saldos y<br />reservas</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->20
+    13-- "<div>Lee y publica versiones de<br />sesión</div><div style='font-size: 70%'>[RESP]</div>" -->22
     13-- "<div>Lee archivos de exportación</div><div style='font-size: 70%'>[Sistema de archivos]</div>" -->23
     13-- "<div>Solicita autorización de pago</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->8
 

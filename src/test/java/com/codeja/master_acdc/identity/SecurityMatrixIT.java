@@ -3,10 +3,8 @@ package com.codeja.master_acdc.identity;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CatalogProduct;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -35,9 +33,6 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
   private com.codeja.master_acdc.identity.domain.port.Passwords passwords;
 
   enum Endpoint {
-    PRODUCT("GET /api/products/A01", 200, 200, 200, 200, 200),
-    CREATE_PRODUCT("POST /api/products", 401, 403, 201, 403, 201),
-    EDIT_PRODUCT("PUT /api/products/{id}", 401, 403, 200, 403, 200),
     RESERVE("POST /api/products/{id}/reservations", 401, 403, 201, 403, 201),
     CREATE_ORDER("POST /api/orders", 401, 201, 403, 403, 403),
     LIST("GET /api/orders?status=PAID", 401, 200, 403, 200, 200),
@@ -124,19 +119,6 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
 
   private MockHttpServletRequestBuilder request(Endpoint endpoint) throws Exception {
     return switch (endpoint) {
-      case CREATE_PRODUCT -> createProduct(newSku);
-      case EDIT_PRODUCT ->
-          put("/api/products/{id}", product)
-              .contentType("application/json")
-              .content(
-                  json.writeValueAsString(
-                      Map.of(
-                          "name",
-                          "Edited",
-                          "price",
-                          200,
-                          "version",
-                          mongo.findById(product, CatalogProduct.class).version())));
       case RESERVE ->
           post("/api/products/{id}/reservations", product)
               .contentType("application/json")
@@ -163,7 +145,6 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
 
   private MockHttpServletRequestBuilder readRequest(Endpoint endpoint) {
     return switch (endpoint) {
-      case PRODUCT -> get("/api/products/A01");
       case LIST -> get("/api/orders").param("status", "PAID");
       case OWN -> get("/api/orders/{id}", own);
       case FOREIGN -> get("/api/orders/{id}", foreign);
@@ -196,7 +177,6 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
     assertThat(after.orders()).containsExactlyInAnyOrderElementsOf(expected.orders());
     assertThat(after.lines()).containsExactlyInAnyOrderElementsOf(expected.lines());
     assertThat(after.stock()).containsExactlyInAnyOrderElementsOf(expected.stock());
-    assertThat(after.products()).containsExactlyInAnyOrderElementsOf(expected.products());
     assertThat(after.identity().accounts())
         .containsExactlyInAnyOrderElementsOf(expected.identity().accounts());
     assertThat(after.identity().families())
@@ -258,8 +238,12 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
         assertThat(result.getResponse().getContentType())
             .isEqualTo(org.springframework.http.MediaType.APPLICATION_OCTET_STREAM_VALUE);
         assertThat(result.getResponse().getContentAsByteArray()).isEqualTo(EXPORT_BYTES);
-        assertThat(Files.readAllBytes(exportDirectory.resolve("pedidos.csv")))
-            .isEqualTo(EXPORT_BYTES);
+        var base = exportDirectory.toAbsolutePath().normalize();
+        var file = base.resolve("pedidos.csv").normalize();
+        if (!file.startsWith(base)) {
+          throw new IllegalArgumentException("Export outside test directory");
+        }
+        assertThat(Files.readAllBytes(file)).isEqualTo(EXPORT_BYTES);
       }
       default -> throw new IllegalArgumentException("Not a non-JSON endpoint: " + endpoint);
     }
@@ -284,7 +268,6 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
         assertThat(body.get("units").asInt()).isEqualTo(2);
         assertThat(body.get("available").asInt()).isEqualTo(8);
       }
-      case CREATE_PRODUCT, EDIT_PRODUCT -> assertProductEffect(endpoint, expected.products(), body);
       default -> assertRead(endpoint, role, body);
     }
   }
@@ -312,40 +295,6 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
     assertThat(body.get("lines").get(0).get("quantity").asInt()).isEqualTo(2);
   }
 
-  private void assertProductEffect(
-      Endpoint endpoint, List<CatalogProduct> expected, tools.jackson.databind.JsonNode body) {
-    UUID id = UUID.fromString(body.get("id").asString());
-    var actual = mongo.findById(id, CatalogProduct.class);
-    if (endpoint == Endpoint.EDIT_PRODUCT) {
-      var old = expected.stream().filter(p -> p.id().equals(product)).findFirst().orElseThrow();
-      assertThat(id).isEqualTo(product);
-      expected.remove(old);
-      expected.add(
-          new CatalogProduct(
-              old.id(),
-              old.sku(),
-              "Edited",
-              200,
-              old.status(),
-              old.createdAt(),
-              old.version() + 1,
-              old.category(),
-              old.variants(),
-              old.attributes(),
-              old.availableStock(),
-              old.rating(),
-              old.latestReviews()));
-      assertThat(body.get("version").asLong()).isEqualTo(old.version() + 1);
-    } else {
-      assertThat(actual.sku()).isEqualTo(newSku);
-      assertThat(actual.name()).isEqualTo("Matrix");
-      assertThat(actual.price()).isEqualTo(100);
-      assertThat(actual.version()).isZero();
-      assertThat(actual.createdAt()).isNotNull();
-      expected.add(actual);
-    }
-  }
-
   private void assertRead(Endpoint endpoint, String role, tools.jackson.databind.JsonNode body) {
     switch (endpoint) {
       case OWN -> assertOrderBody(body, own, "PENDING");
@@ -364,10 +313,6 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
                 "CUSTOMER".equals(role)
                     ? List.of(paid.toString())
                     : List.of(paid.toString(), foreignPaid.toString()));
-      }
-      case PRODUCT -> {
-        assertThat(body.get("id").asString()).isEqualTo(product.toString());
-        assertThat(body.get("sku").asString()).isEqualTo("A01");
       }
       case HEALTH -> assertThat(body.get("status").asString()).isEqualTo("UP");
       case USERS ->
@@ -423,12 +368,7 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
             .andReturn();
     var expected = new ArrayList<>(afterOrder.stock());
     change(expected, "product_id", product, "available", 6);
-    new Snapshot(
-            afterOrder.orders(),
-            afterOrder.lines(),
-            expected,
-            afterOrder.products(),
-            afterOrder.identity())
+    new Snapshot(afterOrder.orders(), afterOrder.lines(), expected, afterOrder.identity())
         .assertSame(snapshot());
     assertThat(json.readTree(reserved.getResponse().getContentAsString()).get("available").asInt())
         .isEqualTo(6);

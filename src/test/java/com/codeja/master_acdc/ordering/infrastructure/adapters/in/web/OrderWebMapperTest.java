@@ -4,17 +4,35 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.codeja.master_acdc.ordering.application.port.OrderDetail;
+import com.codeja.master_acdc.ordering.application.port.OrderDetailWithNames;
 import com.codeja.master_acdc.ordering.domain.exception.InvalidOrderSortException;
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
 import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
 import com.codeja.master_acdc.ordering.domain.model.OrderSummary;
 import com.codeja.master_acdc.ordering.domain.model.RequestedOrderLine;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 class OrderWebMapperTest {
+  @Test
+  @DisplayName("Detalle incluye nombre y disponibilidad")
+  void should_map_product_names_when_mapping_order_detail() {
+    UUID id = UUID.randomUUID();
+    UUID product = UUID.randomUUID();
+    var order = new OrderDetail(id, OrderStatus.PENDING, List.of(new OrderLine(product, 2)));
+    assertThat(
+            OrderWebMapper.detail(new OrderDetailWithNames(order, true, Map.of(product, "Actual"))))
+        .isEqualTo(
+            new OrderDetailResponse(
+                id,
+                OrderStatus.PENDING,
+                List.of(new OrderDetailResponse.DetailLine(product, 2, "Actual")),
+                true));
+  }
+
   @Test
   void should_report_invalid_sort_when_mapping_listing_criteria() {
     assertThatThrownBy(() -> OrderWebMapper.listingCriteria("PAID", "id DOWN"))

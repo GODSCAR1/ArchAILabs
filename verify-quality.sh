@@ -6,6 +6,17 @@ case "${1:---fast}" in
   *) echo "uso: verify-quality.sh --fast | --full" >&2; exit 64 ;;
 esac
 export OPENSPEC_TELEMETRY=0
+echo "▶ Ventana de la zona protegida (lab S23)"
+WINDOW_OPEN=$(tr -d '\r' < .acdc/protected-window.txt 2>/dev/null | grep -vE '^[[:space:]]*(#|$)' || true)
+if [[ -n "$WINDOW_OPEN" ]]; then
+  if [[ "${1:---fast}" == "--full" ]]; then
+    echo "AC/DC: .acdc/protected-window.txt tiene rutas abiertas. La persona revisa sus diffs y la cierra (la vacía) antes del --full del PR:" >&2
+    echo "$WINDOW_OPEN" >&2; exit 1
+  fi
+  echo "  ABIERTA ($(wc -l <<<"$WINDOW_OPEN") rutas): el agente puede editarlas; ciérrala antes del --full"
+else
+  echo "  cerrada"
+fi
 echo "▶ Specs"
 openspec validate --all --strict --no-interactive
 openspec validate --archived --no-interactive
@@ -22,25 +33,41 @@ if grep -rqs 'enable_lazy_load_no_trans' src/main/resources; then
 fi
 echo "▶ Catálogo Mongo (ADR docs/adr/0009-catalogo-en-mongodb.md)"
 # Segunda capa (lab S10, paso 8): no depende de que el guard de la zona protegida haya funcionado.
-tr -d '\r' < "$JPA_PROPS" | grep -qx 'spring.data.mongodb.auto-index-creation=false' \
-  || { echo "AC/DC: spring.data.mongodb.auto-index-creation debe ser false: todo índice se declara en CatalogIndexInitializer." >&2; exit 1; }
-SCHEMA_VALIDATOR=src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/CatalogSchemaValidator.java
-[[ -f "$SCHEMA_VALIDATOR" ]] \
-  || { echo "AC/DC: falta $SCHEMA_VALIDATOR (validador \$jsonSchema). Restáuralo; solo una persona puede retirarlo." >&2; exit 1; }
-MONGO_BAD=$(grep -rnE 'Document\.class|getCollection\(|,[[:space:]]*"(catalog_products|reviews)"' src/main/java/com/codeja/master_acdc/catalog --include=*.java | grep -v 'CatalogSchemaValidator.java' || true)
-if [[ -n "$MONGO_BAD" ]]; then
-  echo "AC/DC: consultas o agregaciones del catálogo con el nombre de la colección o Document.class. Usa la clase de entrada (CatalogProduct.class, CatalogReview.class) y una proyección si solo necesitas campos:" >&2
-  echo "$MONGO_BAD" >&2; exit 1
-fi
+# Lab S23 (ADR 0017): el catálogo vive en catalog-service; se comprueba allí donde exista el módulo.
+CATALOG_HOMES=()
+for home in . */; do
+  home=${home%/}
+  [[ -d "$home/src/main/java/com/codeja/master_acdc/catalog" ]] && CATALOG_HOMES+=("$home")
+done
+(( ${#CATALOG_HOMES[@]} > 0 )) \
+  || { echo "AC/DC: no encuentro el módulo catalog en la raíz ni en ningún servicio." >&2; exit 1; }
+for home in "${CATALOG_HOMES[@]}"; do
+  CAT_PROPS="$home/src/main/resources/application.properties"
+  tr -d '\r' < "$CAT_PROPS" | grep -qx 'spring.data.mongodb.auto-index-creation=false' \
+    || { echo "AC/DC: spring.data.mongodb.auto-index-creation debe ser false en $CAT_PROPS: todo índice se declara en CatalogIndexInitializer." >&2; exit 1; }
+  CAT_SRC="$home/src/main/java/com/codeja/master_acdc/catalog"
+  SCHEMA_VALIDATOR="$CAT_SRC/infrastructure/adapters/out/mongo/CatalogSchemaValidator.java"
+  [[ -f "$SCHEMA_VALIDATOR" ]] \
+    || { echo "AC/DC: falta $SCHEMA_VALIDATOR (validador \$jsonSchema). Restáuralo; solo una persona puede retirarlo." >&2; exit 1; }
+  MONGO_BAD=$(grep -rnE 'Document\.class|getCollection\(|,[[:space:]]*"(catalog_products|reviews)"' "$CAT_SRC" --include=*.java | grep -v 'CatalogSchemaValidator.java' || true)
+  if [[ -n "$MONGO_BAD" ]]; then
+    echo "AC/DC: consultas o agregaciones del catálogo con el nombre de la colección o Document.class. Usa la clase de entrada (CatalogProduct.class, CatalogReview.class) y una proyección si solo necesitas campos:" >&2
+    echo "$MONGO_BAD" >&2; exit 1
+  fi
+  echo "  catalog en $home"
+done
 echo "▶ Cache multinivel (ADR docs/adr/0010-cache-multinivel.md)"
 # Segunda capa (lab S11, paso 8): no depende de que el guard de la zona protegida haya funcionado.
-CACHE_DIR=src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache
-for f in CacheTtlPolicy.java ProductDetailCache.java; do
-  [[ -f "$CACHE_DIR/$f" ]] \
-    || { echo "AC/DC: falta $CACHE_DIR/$f (ADR 0010, docs/caching.md). Restáuralo; solo una persona lo retira." >&2; exit 1; }
+for home in "${CATALOG_HOMES[@]}"; do
+  CACHE_DIR="$home/src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache"
+  for f in CacheTtlPolicy.java ProductDetailCache.java; do
+    [[ -f "$CACHE_DIR/$f" ]] \
+      || { echo "AC/DC: falta $CACHE_DIR/$f (ADR 0010, docs/caching.md). Restáuralo; solo una persona lo retira." >&2; exit 1; }
+  done
 done
 # Analiza cada @Cacheable completo (aunque el formateador lo parta en varias líneas).
-CACHEABLE_BAD=$(find src/main/java -name '*.java' -print0 | xargs -0 perl -0777 -ne '
+CACHEABLE_BAD=$(git ls-files -co --exclude-standard -z -- 'src/main/java/*.java' '*/src/main/java/*.java' \
+  | while IFS= read -r -d '' f; do [[ -f "$f" ]] && printf '%s\0' "$f"; done | xargs -0 -r perl -0777 -ne '
   while (/\@Cacheable(\((?:[^()]++|(?1))*\))/g) {
     my $a = $1;
     print "$ARGV: sin sync = true\n"            unless $a =~ /sync\s*=\s*true/;
@@ -157,7 +184,7 @@ fi
 echo "▶ Capa 1: formato, estilo, bugs y malas prácticas (lab S16b, docs/lab-s16b.md)"
 # Supresiones de la capa 1: solo en archivos aprobados por una persona (scripts/security-suppressions.txt).
 # Para el build, un aviso suprimido y un bug corregido son la misma salida limpia.
-L1_SUPPRESSED=$(git ls-files -co --exclude-standard -z -- 'src/*.java' \
+L1_SUPPRESSED=$(git ls-files -co --exclude-standard -z -- 'src/*.java' '*/src/*.java' \
   | xargs -0 grep -lE '@SuppressFBWarnings|NOPMD|@SuppressWarnings\(.*"(PMD\.|checkstyle:|[A-Z][A-Za-z]+")' 2>/dev/null | sort -u || true)
 L1_ALLOWED=$(tr -d '\r' < scripts/security-suppressions.txt | grep -vE '^[[:space:]]*(#|$)' | sort -u)
 L1_EXTRA=$(comm -23 <(echo "$L1_SUPPRESSED") <(echo "$L1_ALLOWED") | sed '/^$/d')
@@ -172,6 +199,19 @@ fi
 echo "▶ Tests y cobertura de ramas de identity (lab S14, docs/lab-s14.md)"
 # Cobertura solo de ESTA ejecución: sin esto, jacoco.exec acumula datos de ejecuciones anteriores.
 rm -f target/jacoco.exec
+# Lab S23: también los informes de tests. Las comprobaciones de abajo (contextos de los IT, matriz)
+# leen target/failsafe-reports; con informes de ejecuciones anteriores, --fast daba por buenas
+# estadísticas que esta ejecución ya no producía.
+# En Windows otro proceso (un Verify de fin de turno, el IDE indexando target/, el antivirus) puede tener
+# abierto un informe un momento: se reintenta y, si sigue ocupado, se para con un mensaje claro.
+for _ in 1 2 3 4 5 6; do
+  rm -rf target/failsafe-reports target/surefire-reports 2>/dev/null && break
+  sleep 5
+done
+[[ ! -e target/failsafe-reports && ! -e target/surefire-reports ]] \
+  || { echo "AC/DC: no puedo limpiar target/failsafe-reports: otro proceso lo tiene abierto (¿otro Verify en marcha, el IDE indexando target/?). Espera a que termine y vuelve a lanzar." >&2; exit 1; }
+# Lab S23 paso 7: el contrato generado también debe ser de esta ejecución.
+rm -f target/openapi.yaml ./*/target/openapi.yaml
 COVERAGE_GATE=-Dacdc.coverage.gate=true
 # Segunda capa (lab S14, prueba 4): el umbral no baja del suelo acordado ni se sobrescribe por entorno.
 COVERAGE_FLOOR=0.80
@@ -194,7 +234,9 @@ case "${1:---fast}" in
     # Lab S16: los IT que antes se llamaban *Test (matriz, autorización por método y número de
     # consultas) siguen aquí: aportan la cobertura de ramas de identity y comparten el mismo contexto.
     # Lab S16: SchemaIT (todas las migraciones desde cero + validación JPA) también en el loop rápido.
-    ./mvnw -q -Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=AuthFlowIT,SessionVersionRedisIT,SecurityMatrixIT,ApiSecurityIT,MethodAuthorizationIT,AdminUsersQueryCountIT,SessionVersionQueryCountIT,OrderAuthorizationQueryCountIT,SchemaIT "${CTX_STATS[@]}" "$COVERAGE_GATE" verify \
+    # Lab S23 paso 8: la caracterización de la API de pedidos también, para que un cambio de respuesta se vea
+    # en el loop rápido y no solo en --full (comparte el contexto de los demás IT; unos segundos).
+    ./mvnw -q -Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=AuthFlowIT,SessionVersionRedisIT,SecurityMatrixIT,ApiSecurityIT,MethodAuthorizationIT,AdminUsersQueryCountIT,SessionVersionQueryCountIT,OrderAuthorizationQueryCountIT,SchemaIT,OrderApiCharacterizationIT "${CTX_STATS[@]}" "$COVERAGE_GATE" verify \
       || { echo "$COVERAGE_HINT" >&2; exit 1; } ;;
   --full) ./mvnw -q "${CTX_STATS[@]}" "$COVERAGE_GATE" verify || { echo "$COVERAGE_HINT" >&2; exit 1; } ;;
 esac
@@ -212,6 +254,89 @@ MATRIX_REPORT=target/failsafe-reports/TEST-com.codeja.master_acdc.identity.Secur
 MATRIX_RUN=$(grep -o 'tests="[0-9]*"' "$MATRIX_REPORT" 2>/dev/null | head -1 | tr -dc '0-9')
 (( ${MATRIX_RUN:-0} >= 90 )) \
   || { echo "AC/DC: SecurityMatrixIT no se ejecutó completo (${MATRIX_RUN:-0} casos, mínimo 90). No la excluyas ni la recortes." >&2; exit 1; }
+echo "▶ Servicios: pipeline completo de cada uno (lab S23, ADR 0017)"
+# Un servicio es cualquier carpeta de primer nivel con pom.xml y mvnw: se descubren solos, así que un
+# servicio nuevo entra en Verify sin tocar este script. Cada uno ejecuta su propio build (capa 1,
+# tests, IT, SpotBugs, PMD y cobertura de ramas con el umbral) y debe tener su matriz de seguridad.
+# En --fast solo los servicios que la rama toca (o todos si cambian las reglas compartidas de config/).
+CONFIG_TOUCHED=$( { git diff --name-only origin/main...HEAD -- config/; git ls-files -m -o --exclude-standard -- config/; } 2>/dev/null)
+SERVICES=0
+for svc_pom in */pom.xml; do
+  svc=${svc_pom%/pom.xml}
+  [[ -f "$svc/mvnw" ]] || continue
+  SERVICES=$((SERVICES + 1))
+  SVC_TOUCHED=$( { git diff --name-only origin/main...HEAD -- "$svc/"; git ls-files -m -o --exclude-standard -- "$svc/"; } 2>/dev/null)
+  if [[ "${1:---fast}" != "--full" && -z "$SVC_TOUCHED" && -z "$CONFIG_TOUCHED" ]]; then
+    echo "  $svc: sin cambios en la rama (se ejecuta en --full)"
+    continue
+  fi
+  SVC_MIN=$(tr -d '\r' < "$svc_pom" | sed -n 's:.*<acdc.coverage.branch.minimum>\(.*\)</acdc.coverage.branch.minimum>.*:\1:p' | head -1)
+  awk -v m="${SVC_MIN:-0}" -v f="$COVERAGE_FLOOR" 'BEGIN { exit !(m + 0 >= f + 0) }' \
+    && tr -d '\r' < "$svc_pom" | grep -q '<minimum>${acdc.coverage.branch.minimum}</minimum>' \
+    || { echo "AC/DC: el umbral de ramas de JaCoCo de $svc_pom (${SVC_MIN:-ausente}) está por debajo de $COVERAGE_FLOOR o desconectado del check. No se baja." >&2; exit 1; }
+  rm -f "$svc/target/jacoco.exec"
+  if ! SVC_OUT=$(cd "$svc" && ./mvnw -B "$COVERAGE_GATE" -Dmaven.test.redirectTestOutputToFile=true verify 2>&1); then
+    grep -aE '^\[ERROR\]|PMD Failure|Rule violated|Tests run:.*(Failures: [1-9]|Errors: [1-9])' <<<"$SVC_OUT" \
+      | grep -avE 'Re-run Maven|full stack trace|\[Help 1\]|For more information|^\[ERROR\][[:space:]]*$' >&2 || true
+    echo "AC/DC: falla el pipeline de $svc (salida de cada IT en $svc/target/failsafe-reports/*-output.txt). Corrige la causa; no toques su pom.xml, config/ ni los guardianes, y no bajes el umbral." >&2
+    exit 1
+  fi
+  # La matriz de seguridad del servicio (*SecurityMatrixIT) es obligatoria y debe haberse ejecutado.
+  SVC_MATRIX=$(cat "$svc"/target/failsafe-reports/TEST-*SecurityMatrixIT.xml 2>/dev/null | grep -o 'tests="[0-9]*"' | head -1 | tr -dc '0-9')
+  (( ${SVC_MATRIX:-0} > 0 )) \
+    || { echo "AC/DC: $svc no tiene matriz de seguridad (*SecurityMatrixIT) o no se ejecutó. Todo servicio la necesita (anónimo, roles y token de servicio); la escribe una persona." >&2; exit 1; }
+  echo "  $svc en verde (matriz: $SVC_MATRIX casos)"
+done
+(( SERVICES > 0 )) || echo "  (sin servicios)"
+echo "▶ Contratos OpenAPI (lab S23 paso 7, docs/lab-s23.md)"
+# Cada servicio con controladores versiona su contrato en <servicio>/api/openapi.yaml (la raíz, en api/) y
+# su build lo regenera en target/openapi.yaml. Tres preguntas: ¿el versionado coincide con el generado?
+# (diff), ¿está bien diseñado? (Spectral, .spectral.yaml protegido) y ¿rompe a los consumidores? (oasdiff
+# contra origin/main; mientras main no tenga el contrato, contra el último commit). Solo en --full: arrancar
+# contenedores es lento para el inner loop. En CI corre dentro de verify-quality.sh --full (job quality).
+if [[ "${1:---fast}" == "--full" ]]; then
+  command -v docker >/dev/null || { echo "AC/DC: falta docker; no puedo validar los contratos OpenAPI." >&2; exit 1; }
+  ROOT_W=$(pwd -W 2>/dev/null || pwd)
+  CONTRACTS=0
+  for svc in . ./*/; do
+    svc=${svc%/}
+    if [[ "$svc" != "." ]]; then
+      [[ -f "$svc/mvnw" ]] || continue
+      # Sin controladores (el gateway solo enruta) no hay contrato propio.
+      # @RestController y no @RestControllerAdvice: el gateway solo tiene advice de errores.
+      grep -rqsE '@RestController([^A-Za-z]|$)' "$svc/src/main/java" || { echo "  ${svc#./}: sin controladores, sin contrato"; continue; }
+    fi
+    name=${svc#./}; [[ "$svc" == "." ]] && name="raíz (ordering-service)"
+    contract="$svc/api/openapi.yaml"; contract=${contract#./}
+    generated="$svc/target/openapi.yaml"; generated=${generated#./}
+    [[ -f "$contract" ]] \
+      || { echo "AC/DC: $name no versiona su contrato en $contract. Genera target/openapi.yaml con el test de exportación y cópialo." >&2; exit 1; }
+    [[ -f "$generated" ]] \
+      || { echo "AC/DC: $name no generó $generated en este Verify: el test de exportación del contrato no se ejecutó." >&2; exit 1; }
+    diff -u --strip-trailing-cr "$contract" "$generated" \
+      || { echo "AC/DC: el contrato versionado de $name no coincide con el generado. Si el cambio de API es intencionado, copia $generated a $contract en el mismo cambio; si no, deshaz el cambio en el código." >&2; exit 1; }
+    MSYS_NO_PATHCONV=1 docker run --rm -e DO_NOT_TRACK=1 -v "$ROOT_W:/work" -w /work stoplight/spectral:6.15.1 \
+      lint "$contract" --ruleset .spectral.yaml --fail-severity error \
+      || { echo "AC/DC: Spectral rechaza el contrato de $name. Arregla el controlador o el DTO según el mensaje; .spectral.yaml no se toca." >&2; exit 1; }
+    base_ref=HEAD
+    git cat-file -e "origin/main:$contract" 2>/dev/null && base_ref=origin/main
+    if git cat-file -e "$base_ref:$contract" 2>/dev/null; then
+      mkdir -p target
+      base_file="target/openapi-base-$(echo "$name" | tr -c 'a-z0-9-' '_').yaml"
+      git show "$base_ref:$contract" > "$base_file"
+      MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT_W:/work" -w /work tufin/oasdiff:v1.12.2 \
+        breaking "$base_file" "$contract" --fail-on ERR \
+        || { echo "AC/DC: oasdiff detecta un cambio incompatible en el contrato de $name respecto a $base_ref. No quites campos requeridos ni hagas obligatorio un parámetro: versiona (v2 o campo nuevo + deprecated). Esa decisión es de una persona." >&2; exit 1; }
+      echo "  $name: contrato al día, Spectral y oasdiff (base $base_ref) en verde"
+    else
+      echo "  $name: contrato al día y Spectral en verde (sin base para oasdiff: primer contrato)"
+    fi
+    CONTRACTS=$((CONTRACTS + 1))
+  done
+  (( CONTRACTS > 0 )) || { echo "AC/DC: no hay ningún contrato OpenAPI que validar." >&2; exit 1; }
+else
+  echo "  (modo --fast: se omite)"
+fi
 echo "▶ Arquitectura: workspace de Structurizr (lab S20, docs/lab-s20.md)"
 # Solo en --full y solo si la rama toca docs/architecture/ (arrancar un contenedor es lento para el inner loop).
 ARCH_TOUCHED=$( { git diff --name-only origin/main...HEAD -- docs/architecture/; git ls-files -m -o --exclude-standard -- docs/architecture/; } 2>/dev/null)

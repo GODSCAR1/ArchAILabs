@@ -14,7 +14,7 @@ public class JwksController {
     this.key = key;
   }
 
-  @GetMapping("/.well-known/jwks.json")
+  @GetMapping(value = "/.well-known/jwks.json", produces = "application/json")
   public Map<String, Object> keys() {
     return new JWKSet(key.toPublicJWK()).toJSONObject();
   }

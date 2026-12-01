@@ -89,10 +89,22 @@ class OrderApiCharacterizationIT extends IntegrationTest {
   @Test
   @DisplayName("Detalle devuelve todas las líneas")
   void should_return_order_when_owner_requests_detail() {
+    wiremock()
+        .register(
+            com.github.tomakehurst.wiremock.client.WireMock.get(
+                    com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo(
+                        "/internal/catalog/products"))
+                .willReturn(
+                    com.github.tomakehurst.wiremock.client.WireMock.okJson(
+                        "[{\"id\":\"" + product + "\",\"sku\":\"SKU\",\"name\":\"Producto\"}]")));
     assertJson(
         perform(get("/api/orders/{id}", order), customerToken, null),
         200,
-        orderJson(order, "PENDING", 3));
+        """
+        {"id":"%s","status":"PENDING","lines":[{"productId":"%s","quantity":3,
+        "productName":"Producto"}],"catalogAvailable":true}
+        """
+            .formatted(order, product));
   }
 
   @Test
@@ -322,6 +334,13 @@ class OrderApiCharacterizationIT extends IntegrationTest {
   @DisplayName("Precio ausente impide confirmar el pedido")
   void should_return_price_problem_when_catalog_product_is_missing() {
     jdbc.update("update orders set payment_amount = null where id = ?", order);
+    // Lab S23 (ADR 0017): el precio viene de catalog-service; un producto que no conoce no aparece.
+    wiremock()
+        .register(
+            com.github.tomakehurst.wiremock.client.WireMock.get(
+                    com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo(
+                        "/internal/catalog/prices"))
+                .willReturn(com.github.tomakehurst.wiremock.client.WireMock.okJson("[]")));
     String path = "/api/orders/" + order + "/confirmation";
     assertProblem(
         request("POST", path, customerToken, null),

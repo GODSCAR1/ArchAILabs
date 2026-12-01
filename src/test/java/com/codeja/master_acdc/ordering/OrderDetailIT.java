@@ -1,5 +1,8 @@
 package com.codeja.master_acdc.ordering;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -37,6 +40,62 @@ class OrderDetailIT extends IdentityIntegrationSupport {
     jdbc.update(
         "insert into order_lines(order_id,product_id,quantity) values (?,?,3)", order, product);
     jdbc.update("insert into stock(product_id,available) values (?,7)", product);
+  }
+
+  @Test
+  @DisplayName("Detalle con nombres actuales")
+  void should_include_current_names_when_catalog_returns_products() throws Exception {
+    stubCatalog(200, "[{\"id\":\"" + product + "\",\"sku\":\"SKU\",\"name\":\"Actual\"}]");
+    detail(order.toString(), owner, "CUSTOMER")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.catalogAvailable").value(true))
+        .andExpect(jsonPath("$.lines[0].productName").value("Actual"));
+    unchanged();
+  }
+
+  @Test
+  @DisplayName("Producto del pedido inexistente en Catálogo")
+  void should_keep_catalog_available_when_product_is_missing() throws Exception {
+    stubCatalog(200, "[]");
+    detail(order.toString(), owner, "CUSTOMER")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.catalogAvailable").value(true))
+        .andExpect(jsonPath("$.lines[0].productName").value(org.hamcrest.Matchers.nullValue()));
+    unchanged();
+  }
+
+  @Test
+  @DisplayName("Catálogo no disponible en el detalle")
+  void should_degrade_detail_when_catalog_is_unavailable() throws Exception {
+    stubCatalog(503, "{}");
+    detail(order.toString(), owner, "CUSTOMER")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.catalogAvailable").value(false))
+        .andExpect(jsonPath("$.lines[0].productName").value(org.hamcrest.Matchers.nullValue()));
+    unchanged();
+  }
+
+  @Test
+  @DisplayName("Detalle ajeno sigue protegido")
+  void should_not_call_catalog_when_order_belongs_to_another_customer() throws Exception {
+    detail(order.toString(), UUID.randomUUID(), "CUSTOMER")
+        .andExpect(status().isNotFound())
+        .andExpect(
+            jsonPath("$.type").value("https://api.master-acdc.dev/problems/order-not-found"));
+    wiremock().verifyThat(0, getRequestedFor(urlPathEqualTo("/internal/catalog/products")));
+    unchanged();
+  }
+
+  private void stubCatalog(int code, String body) {
+    wiremock()
+        .register(
+            com.github.tomakehurst.wiremock.client.WireMock.get(
+                    urlPathEqualTo("/internal/catalog/products"))
+                .willReturn(
+                    aResponse()
+                        .withStatus(code)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(body)));
   }
 
   @Test

@@ -9,10 +9,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.codeja.master_acdc.catalog.application.port.CreateProductUseCase;
-import com.codeja.master_acdc.catalog.application.port.EditProductUseCase;
 import com.codeja.master_acdc.inventory.application.port.ReserveProductStockUseCase;
-import java.math.BigDecimal;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -64,8 +61,6 @@ class MethodAuthorizationIT extends IdentityIntegrationSupport {
   @Autowired private com.codeja.master_acdc.identity.application.port.ListUsersUseCase listUsers;
   @Autowired private org.springframework.test.web.servlet.MockMvc mvc;
   @Autowired private com.codeja.master_acdc.ordering.application.port.RefundOrderUseCase refund;
-  @Autowired private CreateProductUseCase create;
-  @Autowired private EditProductUseCase edit;
   @Autowired private ReserveProductStockUseCase reserve;
   @Autowired private JdbcTemplate jdbc;
 
@@ -82,43 +77,27 @@ class MethodAuthorizationIT extends IdentityIntegrationSupport {
 
   @BeforeEach
   void clear_repository_observations() {
-    clearInvocations(spiedProducts, spiedProductEditing, spiedStockReservations);
+    clearInvocations(spiedStockReservations);
     clearInvocations(spiedOrderActor, spiedOrders);
     clearInvocations(spiedOrderSummaries);
     clearInvocations(spiedUserSummaries);
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"create", "edit", "reserve"})
+  @ValueSource(strings = {"reserve"})
   @WithMockUser(authorities = "order:create")
   @DisplayName("Permisos antes de consultar propiedad")
   void should_deny_before_delegation_when_bean_caller_lacks_permission(String command) {
     assertThatThrownBy(() -> invoke(command)).isInstanceOf(AccessDeniedException.class);
-    verifyNoInteractions(spiedProducts, spiedProductEditing, spiedStockReservations);
+    verifyNoInteractions(spiedStockReservations);
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"create", "edit", "reserve"})
+  @ValueSource(strings = {"reserve"})
   void should_reject_before_delegation_when_bean_caller_has_no_authentication(String command) {
     assertThatThrownBy(() -> invoke(command))
         .isInstanceOf(AuthenticationCredentialsNotFoundException.class);
-    verifyNoInteractions(spiedProducts, spiedProductEditing, spiedStockReservations);
-  }
-
-  @Test
-  @WithMockUser(authorities = "product:write")
-  void should_delegate_create_and_edit_when_caller_has_product_write() {
-    assertThat(AopUtils.isAopProxy(create)).isTrue();
-    assertThat(AopUtils.isAopProxy(edit)).isTrue();
-    var product =
-        create.create(
-            "Authorized",
-            "AUTH-" + UUID.randomUUID().toString().toUpperCase(java.util.Locale.ROOT),
-            BigDecimal.TEN);
-    var changed = edit.edit(product.id(), "Changed", BigDecimal.ONE, 0L);
-    assertThat(changed.name().value()).isEqualTo("Changed");
-    verify(spiedProducts).save(product);
-    verify(spiedProductEditing).findById(product.id());
+    verifyNoInteractions(spiedStockReservations);
   }
 
   @Test
@@ -137,8 +116,6 @@ class MethodAuthorizationIT extends IdentityIntegrationSupport {
 
   private void invoke(String command) {
     switch (command) {
-      case "create" -> create.create("Product", "AUTH-TEST", BigDecimal.TEN);
-      case "edit" -> edit.edit(UUID.randomUUID(), "Product", BigDecimal.TEN, 0L);
       case "reserve" -> reserve.reserve(UUID.randomUUID(), 1);
       default -> throw new IllegalArgumentException(command);
     }

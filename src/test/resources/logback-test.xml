@@ -1,0 +1,18 @@
+<configuration>
+  <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d{HH:mm:ss.SSS} %-5level [%thread] %logger - %msg%n</pattern>
+    </encoder>
+  </appender>
+  <logger name="container" level="WARN"/>
+  <!-- Con LoggingSystem=none (GlobalIdentityTestExtension) Spring Boot no aplica logging.level.*,
+       ni de properties ni de -D. Verify (verify-quality.sh, CTX_STATS) pasa
+       -Dlogging.level.org.springframework.test.context.cache=DEBUG para contar los contextos de los IT:
+       Logback lo lee aquí como propiedad de sistema. Cualquier otro nivel que deba controlarse desde
+       fuera necesita su propia línea como esta. -->
+  <logger name="org.springframework.test.context.cache"
+          level="${logging.level.org.springframework.test.context.cache:-INFO}"/>
+  <root level="INFO">
+    <appender-ref ref="CONSOLE"/>
+  </root>
+</configuration>

@@ -3,6 +3,7 @@ package com.codeja.master_acdc.ordering;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -38,6 +39,20 @@ class OrderPlacementIT extends IntegrationTest {
   @Autowired MockMvc mockMvc;
   @Autowired JdbcTemplate jdbcTemplate;
   @Autowired AccessTokenIssuer tokenIssuer;
+
+  @Test
+  void should_return_problem_without_changes_when_body_is_missing_or_malformed() throws Exception {
+    stock(A, 10);
+    for (String body : List.of("", "{")) {
+      placeOrder(CUSTOMER, body)
+          .andExpect(status().isBadRequest())
+          .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+          .andExpect(jsonPath("$.title").value("Invalid request"))
+          .andExpect(jsonPath("$.detail").value("request body is missing or malformed"));
+      assertThat(orderCount()).isZero();
+      assertThat(availableOf(A)).isEqualTo(10);
+    }
+  }
 
   @Test
   @DisplayName("Pedido creado con stock disponible")

@@ -1,7 +1,11 @@
 package com.codeja.master_acdc.ordering;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.matching;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.put;
+import static com.github.tomakehurst.wiremock.client.WireMock.putRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -13,31 +17,24 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.codeja.master_acdc.IntegrationTest;
 import com.codeja.master_acdc.OrderBearer;
-import com.codeja.master_acdc.catalog.domain.model.ProductStatus;
-import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CatalogProduct;
-import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CategoryRef;
-import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.RatingSummary;
 import com.codeja.master_acdc.identity.domain.port.AccessTokenIssuer;
-import java.math.BigDecimal;
+import com.nimbusds.jose.jwk.RSAKey;
 import java.time.Duration;
-import java.time.Instant;
-import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.test.web.servlet.MockMvc;
 
 class OrderConfirmationOutboxIT extends IntegrationTest {
   @Autowired private JdbcTemplate jdbc;
-  @Autowired private MongoTemplate mongo;
   @Autowired private MockMvc mvc;
   @Autowired private AccessTokenIssuer issuer;
+  @Autowired private RSAKey key;
 
   @Test
   @DisplayName("Pago autorizado confirma pedido y proyecta stock")
@@ -47,6 +44,9 @@ class OrderConfirmationOutboxIT extends IntegrationTest {
     UUID product = UUID.randomUUID();
     String bearer = OrderBearer.issue(jdbc, issuer, customer, "CUSTOMER");
     seed(order, customer, product);
+    wiremock()
+        .register(
+            put(urlEqualTo("/internal/catalog/stock")).willReturn(aResponse().withStatus(204)));
     wiremock()
         .register(
             post(urlEqualTo("/authorizations"))
@@ -72,12 +72,51 @@ class OrderConfirmationOutboxIT extends IntegrationTest {
             jdbc.queryForObject(
                 "select available from stock where product_id = ?", Integer.class, product))
         .isEqualTo(7);
+    assertPublished(product);
+    assertProcessed(order);
+  }
+
+  private void assertProcessed(UUID order) {
     Awaitility.await()
         .atMost(Duration.ofSeconds(5))
         .untilAsserted(
             () ->
-                assertThat(mongo.findById(product, CatalogProduct.class).availableStock())
-                    .isEqualTo(7));
+                assertThat(
+                        jdbc.queryForObject(
+                            """
+                            select processed_at is not null from order_confirmation_outbox where order_id = ?
+                            """,
+                            Boolean.class,
+                            order))
+                    .isTrue());
+  }
+
+  private void assertPublished(UUID product) throws Exception {
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(5))
+        .untilAsserted(
+            () ->
+                wiremock()
+                    .verifyThat(
+                        putRequestedFor(urlEqualTo("/internal/catalog/stock"))
+                            .withHeader("Authorization", matching("Bearer .+"))
+                            .withRequestBody(
+                                equalToJson(
+                                    "[{\"productId\":\"" + product + "\",\"available\":7}]"))));
+    var requests =
+        wiremock()
+            .find(
+                putRequestedFor(urlEqualTo("/internal/catalog/stock"))
+                    .withRequestBody(
+                        equalToJson("[{\"productId\":\"" + product + "\",\"available\":7}]")));
+    String authorization = requests.getFirst().getHeader("Authorization");
+    assertThat(authorization).startsWith("Bearer ");
+    var jwt =
+        NimbusJwtDecoder.withPublicKey(key.toRSAPublicKey())
+            .build()
+            .decode(authorization.substring(7));
+    assertThat(jwt.getAudience()).containsExactly("catalog-service");
+    assertThat(jwt.getClaimAsStringList("roles")).containsExactly("SERVICE");
   }
 
   @Test
@@ -132,20 +171,5 @@ class OrderConfirmationOutboxIT extends IntegrationTest {
         order,
         product);
     jdbc.update("insert into stock (product_id, available) values (?, 7)", product);
-    mongo.insert(
-        new CatalogProduct(
-            product,
-            "SCHEDULED-SKU",
-            "Producto",
-            100,
-            ProductStatus.ACTIVE,
-            Instant.parse("2026-01-01T00:00:00Z"),
-            0,
-            new CategoryRef(UUID.randomUUID(), "Categoria"),
-            List.of(),
-            Map.of(),
-            0,
-            new RatingSummary(BigDecimal.ZERO, 0),
-            List.of()));
   }
 }

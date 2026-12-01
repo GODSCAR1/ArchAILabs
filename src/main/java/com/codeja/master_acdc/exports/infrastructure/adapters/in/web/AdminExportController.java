@@ -14,7 +14,7 @@ public class AdminExportController {
     this.exports = exports;
   }
 
-  @GetMapping("/api/admin/exports")
+  @GetMapping(value = "/api/admin/exports", produces = "application/octet-stream")
   public ResponseEntity<byte[]> download(@RequestParam("name") String name) {
     return ExportWebMapper.response(exports.download(name));
   }

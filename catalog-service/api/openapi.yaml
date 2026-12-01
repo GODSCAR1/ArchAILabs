@@ -1,0 +1,472 @@
+openapi: 3.0.1
+info:
+  title: OpenAPI definition
+  version: v0
+servers:
+- description: Generated server url
+  url: http://localhost
+paths:
+  /api/products:
+    get:
+      operationId: search
+      parameters:
+      - in: query
+        name: parameters
+        required: true
+        schema:
+          $ref: "#/components/schemas/MultiValueMapStringString"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductSearchResponse"
+          description: OK
+      tags:
+      - product-controller
+    post:
+      operationId: create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProductRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateProductResponse"
+          description: Producto creado
+      tags:
+      - product-controller
+  /api/products/{product}:
+    get:
+      operationId: detail
+      parameters:
+      - description: SKU del producto
+        in: path
+        name: product
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductDetailResponse"
+          description: OK
+      tags:
+      - product-detail-controller
+    put:
+      operationId: edit
+      parameters:
+      - description: UUID del producto
+        in: path
+        name: product
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EditProductRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EditProductResponse"
+          description: OK
+      tags:
+      - product-controller
+  /api/products/{sku}/reviews:
+    get:
+      operationId: reviews
+      parameters:
+      - in: path
+        name: sku
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: page
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 0
+      - in: query
+        name: size
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 20
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductReviewPageResponse"
+          description: OK
+      tags:
+      - product-detail-controller
+  /internal/catalog/prices:
+    get:
+      operationId: prices
+      parameters:
+      - in: query
+        name: ids
+        required: true
+        schema:
+          type: array
+          items:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PriceResponse"
+          description: OK
+      tags:
+      - catalog-internal-controller
+  /internal/catalog/products:
+    get:
+      operationId: products
+      parameters:
+      - in: query
+        name: ids
+        required: true
+        schema:
+          type: array
+          items:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ProductResponse"
+          description: OK
+      tags:
+      - catalog-internal-controller
+  /internal/catalog/stock:
+    put:
+      operationId: stock
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: "#/components/schemas/StockRequest"
+        required: true
+      responses:
+        "204":
+          description: No Content
+      tags:
+      - catalog-internal-controller
+components:
+  schemas:
+    CategoryResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+    CreateProductRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        price:
+          type: number
+        sku:
+          type: string
+      required:
+      - name
+      - price
+      - sku
+    CreateProductResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        price:
+          type: integer
+          format: int64
+        sku:
+          type: string
+        version:
+          type: integer
+          format: int64
+      required:
+      - id
+      - name
+      - price
+      - sku
+      - version
+    EditProductRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        price:
+          type: number
+        version:
+          type: integer
+          format: int64
+      required:
+      - name
+      - price
+      - version
+    EditProductResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        price:
+          type: integer
+          format: int64
+        version:
+          type: integer
+          format: int64
+      required:
+      - id
+      - name
+      - price
+      - version
+    MultiValueMapStringString:
+      type: object
+      additionalProperties:
+        type: array
+        items:
+          type: string
+      properties:
+        all:
+          type: object
+          additionalProperties:
+            type: string
+          writeOnly: true
+        empty:
+          type: boolean
+    PriceResponse:
+      type: object
+      properties:
+        amount:
+          type: integer
+          format: int64
+        id:
+          type: string
+          format: uuid
+        sku:
+          type: string
+      required:
+      - amount
+      - id
+      - sku
+    ProductDetailResponse:
+      type: object
+      properties:
+        attributes:
+          type: object
+          additionalProperties:
+            type: string
+        category:
+          $ref: "#/components/schemas/CategoryResponse"
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        price:
+          type: integer
+          format: int64
+        rating:
+          $ref: "#/components/schemas/ProductRatingResponse"
+        recentReviews:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProductReviewResponse"
+        sku:
+          type: string
+        status:
+          type: string
+        stock:
+          type: integer
+          format: int32
+        variants:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProductVariantResponse"
+      required:
+      - attributes
+      - category
+      - id
+      - name
+      - price
+      - rating
+      - recentReviews
+      - sku
+      - status
+      - stock
+      - variants
+    ProductRatingResponse:
+      type: object
+      properties:
+        average:
+          type: number
+        count:
+          type: integer
+          format: int64
+    ProductResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        sku:
+          type: string
+      required:
+      - id
+      - name
+      - sku
+    ProductReviewPageResponse:
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProductReviewResponse"
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int32
+      required:
+      - content
+      - page
+      - size
+      - totalElements
+      - totalPages
+    ProductReviewResponse:
+      type: object
+      properties:
+        author:
+          type: string
+        comment:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        id:
+          type: string
+          format: uuid
+        rating:
+          type: integer
+          format: int32
+    ProductSearchResponse:
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProductSummaryResponse"
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int32
+      required:
+      - content
+      - page
+      - size
+      - totalElements
+      - totalPages
+    ProductSummaryResponse:
+      type: object
+      properties:
+        categoryName:
+          type: string
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        price:
+          type: integer
+          format: int64
+        stock:
+          type: integer
+          format: int32
+      required:
+      - categoryName
+      - id
+      - name
+      - price
+      - stock
+    ProductVariantResponse:
+      type: object
+      properties:
+        additionalPrice:
+          type: integer
+          format: int64
+        color:
+          type: string
+        id:
+          type: string
+          format: uuid
+        size:
+          type: string
+        skuSuffix:
+          type: string
+    StockRequest:
+      type: object
+      properties:
+        available:
+          type: integer
+          format: int32
+          minimum: 0
+        productId:
+          type: string
+          format: uuid
+      required:
+      - available
+      - productId

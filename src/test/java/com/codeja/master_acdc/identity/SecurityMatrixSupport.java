@@ -5,7 +5,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.codeja.master_acdc.OrderBearer;
-import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CatalogProduct;
 import com.codeja.master_acdc.identity.domain.port.AccessTokenIssuer;
 import com.codeja.master_acdc.identity.infrastructure.adapters.out.notification.InMemoryPasswordResetNotifier;
 import java.io.IOException;
@@ -19,10 +18,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.cache.CacheManager;
-import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.data.mongodb.core.query.Criteria;
-import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -42,8 +37,6 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
   @Autowired MockMvc mvc;
   @Autowired JdbcTemplate jdbc;
   @Autowired AccessTokenIssuer issuer;
-  @Autowired MongoTemplate mongo;
-  @Autowired CacheManager caches;
   @Autowired ObjectMapper json;
   @Autowired org.springframework.security.oauth2.jwt.JwtDecoder decoder;
   UUID customer;
@@ -53,8 +46,6 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
   UUID paid;
   UUID foreignPaid;
   UUID product;
-  String newSku;
-  String manager;
   UUID blockTarget;
   UUID unblockTarget;
   @Autowired org.springframework.data.redis.core.StringRedisTemplate redis;
@@ -63,17 +54,8 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
   void seed_independent_resources() throws Exception {
     customer = UUID.randomUUID();
     foreignCustomer = UUID.randomUUID();
-    manager = bearer("CATALOG_MANAGER");
     OrderBearer.issue(jdbc, issuer, foreignCustomer, "CUSTOMER");
-    newSku = "MATRIX-" + UUID.randomUUID().toString().toUpperCase(java.util.Locale.ROOT);
-    removeProduct("A01");
-    var created =
-        mvc.perform(createProduct("A01").header("Authorization", manager))
-            .andExpect(status().isCreated())
-            .andReturn();
-    product =
-        UUID.fromString(
-            json.readTree(created.getResponse().getContentAsString()).get("id").asString());
+    product = UUID.randomUUID();
     jdbc.update("insert into stock(product_id,available) values (?,10)", product);
     own = seedOrder(customer, "PENDING");
     foreign = seedOrder(foreignCustomer, "PENDING");
@@ -88,8 +70,10 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
     recoveryTarget = UUID.randomUUID();
     recoveryEmail = recoveryTarget + "@example.com";
     jdbc.update(
-        "insert into user_account(id,email,password_hash,roles,enabled,session_version) values"
-            + " (?,?,'unused','{CUSTOMER}',true,5)",
+        """
+        insert into user_account(id,email,password_hash,roles,enabled,session_version)
+        values (?,?,'unused','{CUSTOMER}',true,5)
+        """,
         recoveryTarget,
         recoveryEmail);
   }
@@ -128,12 +112,6 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
     return "Bearer " + token;
   }
 
-  MockHttpServletRequestBuilder createProduct(String sku) {
-    return post("/api/products")
-        .contentType("application/json")
-        .content(json.writeValueAsString(Map.of("sku", sku, "name", "Matrix", "price", 100)));
-  }
-
   String orderBody() {
     return json.writeValueAsString(
         Map.of("lines", List.of(Map.of("productId", product, "quantity", 2))));
@@ -144,11 +122,12 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
         jdbc.queryForList("select * from orders order by id"),
         jdbc.queryForList("select * from order_lines order by order_id,product_id"),
         jdbc.queryForList("select * from stock order by product_id"),
-        mongo.findAll(CatalogProduct.class),
         new IdentitySnapshot(
             jdbc.queryForList(
-                "select id,email,password_hash,roles::text as"
-                    + " roles,enabled,session_version,customer_id from user_account order by id"),
+                """
+                select id,email,password_hash,roles::text as roles,enabled,session_version,customer_id
+                from user_account order by id
+                """),
             jdbc.queryForList("select * from refresh_token order by id")));
   }
 
@@ -156,8 +135,10 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
     blockTarget = UUID.randomUUID();
     unblockTarget = UUID.randomUUID();
     jdbc.update(
-        "insert into user_account(id,email,password_hash,roles,enabled,session_version) values"
-            + " (?,?,'unused','{CUSTOMER}',true,5),(?,?,'unused','{CUSTOMER}',false,5)",
+        """
+        insert into user_account(id,email,password_hash,roles,enabled,session_version)
+        values (?,?,'unused','{CUSTOMER}',true,5),(?,?,'unused','{CUSTOMER}',false,5)
+        """,
         blockTarget,
         blockTarget + "@example.com",
         unblockTarget,
@@ -177,9 +158,10 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
                                 }))
             .toList();
     jdbc.batchUpdate(
-        "insert into"
-            + " refresh_token(id,family_id,user_id,token_hash,created_at,expires_at,family_expires_at)"
-            + " values (?,?,?,?,now(),now()+interval '7 days',now()+interval '30 days')",
+        """
+        insert into refresh_token(id,family_id,user_id,token_hash,created_at,expires_at,family_expires_at)
+        values (?,?,?,?,now(),now()+interval '7 days',now()+interval '30 days')
+        """,
         families);
   }
 
@@ -204,26 +186,22 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
                     .PREFIX
                 + unblockTarget));
     jdbc.update(
-        "delete from order_confirmation_outbox where order_id in (select id from orders where"
-            + " customer_id in (?,?))",
+        """
+        delete from order_confirmation_outbox
+        where order_id in (select id from orders where customer_id in (?,?))
+        """,
         customer,
         foreignCustomer);
     jdbc.update(
-        "delete from order_lines where order_id in (select id from orders where customer_id in"
-            + " (?,?))",
+        """
+        delete from order_lines where order_id in (select id from orders where customer_id in (?,?))
+        """,
         customer,
         foreignCustomer);
     jdbc.update("delete from orders where customer_id in (?,?)", customer, foreignCustomer);
     jdbc.update("delete from user_account where customer_id in (?,?)", customer, foreignCustomer);
     jdbc.update("delete from customers where id in (?,?)", customer, foreignCustomer);
     jdbc.update("delete from stock where product_id=?", product);
-    removeProduct("A01");
-    removeProduct(newSku);
-  }
-
-  private void removeProduct(String sku) {
-    mongo.remove(Query.query(Criteria.where("sku").is(sku)), CatalogProduct.class);
-    caches.getCache("products").evict(sku);
   }
 
   void assertProblem(org.springframework.test.web.servlet.ResultActions result, int code)
@@ -267,6 +245,7 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
       request.header("Authorization", bearer(role));
     }
     stubAuthorization();
+    stubCatalogPrice();
     var before = snapshot();
     var result = mvc.perform(request).andExpect(status().is(code));
     if (code != 200) {
@@ -289,6 +268,7 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
   void should_hide_foreign_order_when_customer_also_has_global_read() throws Exception {
     String authorization = bearer("CUSTOMER", "SUPPORT");
     stubAuthorization();
+    stubCatalogPrice();
     var before = snapshot();
     var result =
         mvc.perform(
@@ -308,6 +288,19 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
                 com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/authorizations")));
   }
 
+  // Lab S23 (ADR 0017): el precio ya no se lee en proceso; catalog-service lo sirve por HTTP.
+  // Mismo producto y precio que crea la preparación (A01, 100).
+  private void stubCatalogPrice() {
+    wiremock()
+        .register(
+            com.github.tomakehurst.wiremock.client.WireMock.get(
+                    com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo(
+                        "/internal/catalog/prices"))
+                .willReturn(
+                    com.github.tomakehurst.wiremock.client.WireMock.okJson(
+                        "[{\"id\":\"" + product + "\",\"sku\":\"A01\",\"amount\":100}]")));
+  }
+
   private void stubAuthorization() {
     wiremock()
         .register(
@@ -324,14 +317,12 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
       List<Map<String, Object>> orders,
       List<Map<String, Object>> lines,
       List<Map<String, Object>> stock,
-      List<CatalogProduct> products,
       IdentitySnapshot identity) {
     Snapshot copy() {
       return new Snapshot(
           new java.util.ArrayList<>(orders),
           new java.util.ArrayList<>(lines),
           new java.util.ArrayList<>(stock),
-          new java.util.ArrayList<>(products),
           new IdentitySnapshot(
               new java.util.ArrayList<>(identity.accounts()),
               new java.util.ArrayList<>(identity.families())));
@@ -341,7 +332,6 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
       assertThat(other.orders).containsExactlyElementsOf(orders);
       assertThat(other.lines).containsExactlyElementsOf(lines);
       assertThat(other.stock).containsExactlyElementsOf(stock);
-      assertThat(other.products).containsExactlyInAnyOrderElementsOf(products);
       assertThat(other.identity.accounts())
           .containsExactlyInAnyOrderElementsOf(identity.accounts());
       assertThat(other.identity.families())

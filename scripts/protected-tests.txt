@@ -9,20 +9,8 @@ src/test/java/com/codeja/master_acdc/CatalogArchitectureTest.java
 src/test/java/com/codeja/master_acdc/arch/PersistenceRulesTest.java
 src/test/java/com/codeja/master_acdc/arch/DomainSignatureRulesTest.java
 # Lab S10: guardianes Mongo (sustituyen a los JPA cuando catalog.store=mongo)
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/ProductEditingMongoRepositoryAdapterTest.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/in/web/CatalogProductEditingMongoIT.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/CatalogSearchMongoQueryCountIT.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/ProductSearchPaginationMongoIT.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/ProductDetailQueryCountMongoIT.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/CatalogMongoStructureIT.java
 # Lab S11: guardianes de la cache multinivel
 src/test/java/com/codeja/master_acdc/arch/CatalogMongoArchitectureTest.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/CacheTtlPolicyTest.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/ProductDetailCacheTest.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/ProductDetailCacheRedisIT.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/ProductCacheMultiInstanceIT.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/in/web/CatalogProductCacheEditingIT.java
-src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/CatalogStockProjectionCacheInvalidationIT.java
 # Lab S12: matriz de seguridad y fronteras de autorización (ADR 0011). Si un agente pudiera editar la
 # matriz, podría "arreglar" un fallo cambiando el 404 esperado por un 200.
 src/test/java/com/codeja/master_acdc/identity/SecurityMatrixIT.java
@@ -43,3 +31,42 @@ src/test/java/com/codeja/master_acdc/architecture/ConventionsTest.java
 # Lab S19: dependencias prohibidas del mapa de contextos (ADR 0013 y 0014)
 src/test/java/com/codeja/master_acdc/architecture/ContextMapTest.java
 src/test/java/com/codeja/master_acdc/architecture/TableOwnershipTest.java
+# Lab S23 (ADR 0017): copias de los guardianes en catalog-service
+catalog-service/src/test/java/com/codeja/master_acdc/arch/ArchitectureTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/CatalogArchitectureTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/arch/DomainSignatureRulesTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/ProductEditingMongoRepositoryAdapterTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/in/web/CatalogProductEditingMongoIT.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/CatalogSearchMongoQueryCountIT.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/ProductSearchPaginationMongoIT.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/ProductDetailQueryCountMongoIT.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/CatalogMongoStructureIT.java
+catalog-service/src/test/java/com/codeja/master_acdc/arch/CatalogMongoArchitectureTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/CacheTtlPolicyTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/ProductDetailCacheTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/ProductDetailCacheRedisIT.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/ProductCacheMultiInstanceIT.java
+catalog-service/src/test/java/com/codeja/master_acdc/catalog/infrastructure/adapters/in/web/CatalogProductCacheEditingIT.java
+catalog-service/src/test/java/com/codeja/master_acdc/TestcontainersConfiguration.java
+catalog-service/src/test/java/com/codeja/master_acdc/IntegrationTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/architecture/HexagonalArchitectureTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/architecture/ConventionsTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/architecture/ContextMapTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/arch/IntegrationTestRulesTest.java
+catalog-service/src/test/java/com/codeja/master_acdc/CatalogSecurityMatrixIT.java
+# Lab S23, punto de control 3: traslados al retirar catalog de la raíz
+catalog-service/src/test/java/com/codeja/master_acdc/CatalogInternalIT.java
+catalog-service/src/test/java/com/codeja/master_acdc/CatalogMethodAuthorizationIT.java
+catalog-service/src/test/java/com/codeja/master_acdc/CatalogIntegrationCleanupIT.java
+src/test/java/com/codeja/master_acdc/inventory/StockReconciliationIT.java
+src/test/java/com/codeja/master_acdc/migrations/CatalogContractMigrationIT.java
+src/test/java/com/codeja/master_acdc/migrations/ProductDetailMigrationIT.java
+src/test/java/com/codeja/master_acdc/migrations/ProductSearchMigrationIT.java
+# Lab S23, add-payments-service: idempotencia, reinicio y traducción de errores del cliente de pagos
+payments-service/src/test/java/com/codeja/master_acdc/PaymentAuthorizationIT.java
+payments-service/src/test/java/com/codeja/master_acdc/PaymentRestartIT.java
+src/test/java/com/codeja/master_acdc/ordering/PaymentsAdapterIT.java
+# Lab S23, add-gateway: rutas, 401, 429, cabeceras de identidad y fallos de transporte del gateway
+gateway/src/test/java/com/codeja/master_acdc/GatewayProxyIT.java
+gateway/src/test/java/com/codeja/master_acdc/gateway/GatewayRateLimitTest.java
+gateway/src/test/java/com/codeja/master_acdc/gateway/GatewayIdentityHeadersFilterTest.java

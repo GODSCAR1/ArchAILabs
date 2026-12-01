@@ -14,7 +14,7 @@ class OrderConfirmationController {
     this.confirmation = confirmation;
   }
 
-  @PostMapping("/api/orders/{id}/confirmation")
+  @PostMapping(value = "/api/orders/{id}/confirmation", produces = "application/json")
   public OrderResponse confirm(@PathVariable("id") String id) {
     return OrderWebMapper.response(
         confirmation.confirm(new ConfirmOrderCommand(OrderWebMapper.orderId(id), null)));

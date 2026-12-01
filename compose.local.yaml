@@ -1,0 +1,13 @@
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"
+  mongo:
+    ports:
+      - "127.0.0.1:27017:27017"
+  redis-ordering:
+    ports:
+      - "127.0.0.1:6379:6379"
+  redis-catalog:
+    ports:
+      - "127.0.0.1:6380:6379"

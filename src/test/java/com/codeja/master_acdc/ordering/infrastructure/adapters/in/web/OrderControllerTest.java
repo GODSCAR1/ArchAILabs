@@ -55,7 +55,9 @@ class OrderControllerTest {
   @MockitoBean CancelOrderUseCase cancelOrderUseCase;
   @MockitoBean CreateOrderUseCase createOrderUseCase;
   @MockitoBean ListOrdersByStatusUseCase listOrdersByStatusUseCase;
-  @MockitoBean com.codeja.master_acdc.ordering.application.port.GetOrderUseCase getOrderUseCase;
+
+  @MockitoBean
+  com.codeja.master_acdc.ordering.application.port.GetOrderDetailUseCase getOrderUseCase;
 
   @Test
   void should_respond_201_when_request_valid() throws Exception {

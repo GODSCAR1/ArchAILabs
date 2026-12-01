@@ -3,9 +3,11 @@ package com.codeja.master_acdc.ordering;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
@@ -16,18 +18,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.codeja.master_acdc.IntegrationTest;
 import com.codeja.master_acdc.OrderBearer;
-import com.codeja.master_acdc.catalog.domain.model.ProductStatus;
-import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CatalogProduct;
-import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CategoryRef;
-import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.RatingSummary;
 import com.codeja.master_acdc.identity.domain.port.AccessTokenIssuer;
 import com.codeja.master_acdc.ordering.domain.model.PaymentAttempt;
 import com.codeja.master_acdc.ordering.domain.port.PaymentGateway;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.out.catalog.CatalogClient;
+import com.github.tomakehurst.wiremock.http.Fault;
 import java.math.BigDecimal;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -35,23 +33,27 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.data.mongodb.core.query.Criteria;
-import org.springframework.data.mongodb.core.query.Query;
-import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.web.servlet.MockMvc;
 
+@ExtendWith(OutputCaptureExtension.class)
 class CheckoutPaymentIT extends IntegrationTest {
   private final UUID id = UUID.randomUUID();
   private final UUID customer = UUID.randomUUID();
   private final UUID product = UUID.randomUUID();
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
-  @Autowired private MongoTemplate mongo;
   @Autowired private AccessTokenIssuer issuer;
   @Autowired private PaymentGateway gateway;
+  @Autowired private CatalogClient catalogClient;
+  @Autowired private JwtDecoder decoder;
   private String bearer;
 
   @BeforeEach
@@ -62,6 +64,7 @@ class CheckoutPaymentIT extends IntegrationTest {
     jdbc.update(
         "insert into order_lines (order_id, product_id, quantity) values (?, ?, 2)", id, product);
     jdbc.update("insert into stock (product_id, available) values (?, 8)", product);
+    stubPrices("[]");
   }
 
   @Test
@@ -103,6 +106,15 @@ class CheckoutPaymentIT extends IntegrationTest {
                 "select available from stock where product_id = ?", Integer.class, product))
         .isEqualTo(8);
     wiremock().verifyThat(1, postRequestedFor(urlEqualTo("/authorizations")));
+    assertUserBearerForwarded();
+  }
+
+  private void assertUserBearerForwarded() {
+    wiremock()
+        .verifyThat(
+            1,
+            getRequestedFor(urlPathEqualTo("/internal/catalog/prices"))
+                .withHeader("Authorization", equalTo("Bearer " + bearer)));
   }
 
   @Test
@@ -303,10 +315,20 @@ class CheckoutPaymentIT extends IntegrationTest {
   }
 
   private void changePrice(long price) {
-    mongo.updateFirst(
-        Query.query(Criteria.where("_id").is(product)),
-        Update.update("price", price),
-        CatalogProduct.class);
+    stubPrices("[{\"id\":\"" + product + "\",\"sku\":\"PAY-SKU\",\"amount\":" + price + "}]");
+  }
+
+  private void stubPrices(String body) {
+    wiremock()
+        .register(
+            com.github.tomakehurst.wiremock.client.WireMock.get(
+                    urlPathEqualTo("/internal/catalog/prices"))
+                .atPriority(1)
+                .willReturn(
+                    aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(body)));
   }
 
   private void assertPendingAndStock() {
@@ -316,6 +338,122 @@ class CheckoutPaymentIT extends IntegrationTest {
             jdbc.queryForObject(
                 "select available from stock where product_id = ?", Integer.class, product))
         .isEqualTo(8);
+  }
+
+  @Test
+  @DisplayName("Catálogo falla al consultar precios")
+  void should_not_start_payment_when_catalog_fails() throws Exception {
+    wiremock()
+        .register(
+            com.github.tomakehurst.wiremock.client.WireMock.get(
+                    urlPathEqualTo("/internal/catalog/prices"))
+                .atPriority(1)
+                .willReturn(aResponse().withStatus(500)));
+    assertCatalogUnavailable();
+  }
+
+  @Test
+  @DisplayName("Conexión reiniciada al consultar precios")
+  void should_not_start_payment_when_catalog_connection_resets() throws Exception {
+    wiremock()
+        .register(
+            com.github.tomakehurst.wiremock.client.WireMock.get(
+                    urlPathEqualTo("/internal/catalog/prices"))
+                .atPriority(1)
+                .willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
+    assertCatalogUnavailable();
+  }
+
+  @Test
+  @DisplayName("Consulta de precios exige JWT de usuario")
+  void should_fail_when_catalog_is_called_without_user_jwt() {
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> catalogClient.prices(List.of(product)))
+        .isInstanceOf(IllegalStateException.class);
+    wiremock().verifyThat(0, getRequestedFor(urlPathEqualTo("/internal/catalog/prices")));
+  }
+
+  @Test
+  @DisplayName("Catálogo tarda demasiado en responder")
+  void should_not_start_payment_when_catalog_times_out() throws Exception {
+    wiremock()
+        .register(
+            com.github.tomakehurst.wiremock.client.WireMock.get(
+                    urlPathEqualTo("/internal/catalog/prices"))
+                .atPriority(1)
+                .willReturn(aResponse().withFixedDelay(3000).withStatus(200)));
+    long start = System.nanoTime();
+    assertCatalogUnavailable();
+    assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(2500));
+  }
+
+  @Test
+  @DisplayName("Falta precio en la respuesta del catálogo")
+  void should_not_start_payment_when_catalog_omits_price() throws Exception {
+    confirm()
+        .andExpect(status().isUnprocessableEntity())
+        .andExpect(
+            jsonPath("$.type")
+                .value("https://api.master-acdc.dev/problems/payment-price-unavailable"));
+    assertPendingAndStock();
+    wiremock().verifyThat(0, postRequestedFor(urlEqualTo("/authorizations")));
+  }
+
+  private void assertCatalogUnavailable() throws Exception {
+    confirm()
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(
+            org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                .string("Retry-After", "1"))
+        .andExpect(
+            jsonPath("$.type").value("https://api.master-acdc.dev/problems/catalog-unavailable"));
+    assertPendingAndStock();
+    wiremock().verifyThat(0, postRequestedFor(urlEqualTo("/authorizations")));
+  }
+
+  @Test
+  @DisplayName("El detalle remoto no decide la traducción")
+  void should_ignore_detail_when_catalog_reports_errors(CapturedOutput output) throws Exception {
+    for (String detail : List.of("private-marker-one", "private-marker-two")) {
+      catalogError(404, "https://api.master-acdc.dev/problems/product-not-found", detail);
+      confirm()
+          .andExpect(status().isUnprocessableEntity())
+          .andExpect(
+              jsonPath("$.type")
+                  .value("https://api.master-acdc.dev/problems/payment-price-unavailable"));
+      catalogError(403, "unknown", detail);
+      confirm()
+          .andExpect(status().isInternalServerError())
+          .andExpect(
+              jsonPath("$.type").value("https://api.master-acdc.dev/problems/catalog-call-failed"))
+          .andExpect(
+              org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                  .doesNotExist("Retry-After"));
+    }
+    assertPendingAndStock();
+    assertThat(
+            jdbc.queryForObject(
+                "select payment_attempt from orders where id = ?", Integer.class, id))
+        .isZero();
+    assertThat(
+            jdbc.queryForObject(
+                "select payment_amount from orders where id = ?", BigDecimal.class, id))
+        .isNull();
+    wiremock().verifyThat(0, postRequestedFor(urlEqualTo("/authorizations")));
+    assertThat(output).contains("Catalog prices request failed: HTTP 403");
+    assertThat(output).doesNotContain("private-marker-one", "private-marker-two");
+  }
+
+  private void catalogError(int code, String type, String detail) {
+    wiremock()
+        .register(
+            com.github.tomakehurst.wiremock.client.WireMock.get(
+                    urlPathEqualTo("/internal/catalog/prices"))
+                .atPriority(1)
+                .willReturn(
+                    aResponse()
+                        .withStatus(code)
+                        .withHeader("Content-Type", "application/problem+json")
+                        .withBody("{\"type\":\"" + type + "\",\"detail\":\"" + detail + "\"}")));
   }
 
   @Test
@@ -333,21 +471,7 @@ class CheckoutPaymentIT extends IntegrationTest {
   }
 
   private void insert_product() {
-    mongo.insert(
-        new CatalogProduct(
-            product,
-            "PAY-SKU",
-            "Producto",
-            250,
-            ProductStatus.ACTIVE,
-            Instant.parse("2026-01-01T00:00:00Z"),
-            0,
-            new CategoryRef(UUID.randomUUID(), "Categoría"),
-            List.of(),
-            Map.of(),
-            8,
-            new RatingSummary(BigDecimal.ZERO, 0),
-            List.of()));
+    changePrice(250);
   }
 
   @Test
@@ -361,6 +485,12 @@ class CheckoutPaymentIT extends IntegrationTest {
                         .withStatus(200)
                         .withHeader("Content-Type", "application/json")
                         .withBody("{\"status\":\"AUTHORIZED\"}")));
-    assertThat(gateway.authorize(id, new PaymentAttempt(BigDecimal.ONE, 0))).isNotNull();
+    SecurityContextHolder.getContext()
+        .setAuthentication(new JwtAuthenticationToken(decoder.decode(bearer), List.of()));
+    try {
+      assertThat(gateway.authorize(id, new PaymentAttempt(BigDecimal.ONE, 0))).isNotNull();
+    } finally {
+      SecurityContextHolder.clearContext();
+    }
   }
 }

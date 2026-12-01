@@ -18,7 +18,7 @@ Fuente única de verdad de las caches. **Toda cache nueva añade aquí su fila a
 
 | Cache | Clave | L1 (TTL / tamaño) | L2 (TTL) | Estrategia | Quién invalida |
 |---|---|---|---|---|---|
-| `products` | `sku` (explícita, `#sku`) | 15 s ±10% / `catalog.cache.local.maximum-size` (default 10.000; `0` desactiva retención L1) | 10 min ±10% | Cache-aside | 1) Edición de producto: evento `ProductChanged(sku)` tras el commit (`AFTER_COMMIT`). 2) `CatalogStockProjectionJob`: los SKU cuyo `availableStock` cambió en la pasada. Cada invalidación: evict L2 + L1 local + mensaje a las demás L1. |
+| `products` | `sku` (explícita, `#sku`) | 15 s ±10% / `catalog.cache.local.maximum-size` (default 10.000; `0` desactiva retención L1) | 10 min ±10% | Cache-aside | 1) Edición de producto: evento `ProductChanged(sku)` tras el commit (`AFTER_COMMIT`). 2) PUT interno de stock: los SKU cuyo `availableStock` cambió. Cada invalidación: evict L2 + L1 local + mensaje a las demás L1. |
 | `categories` | `"tree"` | 5 min, `refreshAfterWrite` | 1 h | Read-through | **Reservada:** el repo no tiene lectura del árbol de categorías; no se implementa en este lab. |
 | identity session version (control de seguridad) | `shop:identity:session-version:v1:<UUID>` | ninguna | Redis sin expiración | Un GET por autenticación con clave presente; miss con lock de cuenta, relectura Redis y SETNX desde PostgreSQL | Cambio de contraseña y block publican una barrera monótona antes del commit; miss publica la versión persistente bajo el mismo lock, sin sobrescribir barreras. |
 
@@ -27,9 +27,9 @@ Fuente única de verdad de las caches. **Toda cache nueva añade aquí su fila a
 - SKU inexistente: **no se cachea** (`disableCachingNullValues`); el 404 (`ProductNotFoundException`) se
   lanza sin escribir en la cache. Por eso crear un producto no necesita invalidación.
 - Las reseñas paginadas (`ProductReviewsUseCase`) **no** se cachean.
-- El relay de confirmaciones vuelve a invalidar los SKU proyectados incluso si el valor no cambió,
-  para recuperar una invalidación interrumpida. El relay y el job pueden escribir fuera de orden:
-  un evento posterior o la reconciliación corrigen el stock temporalmente desfasado.
+- El relay y la reconciliación no invalidan los SKU cuyo stock no cambia. Una invalidación
+  interrumpida se corrige por TTL: hasta 11 minutos en L2. Las publicaciones pueden llegar fuera
+  de orden; una publicación posterior o la reconciliación corrigen el stock proyectado.
 
 ## Justificación de los TTL
 

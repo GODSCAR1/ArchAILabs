@@ -52,6 +52,14 @@ if [[ "$TOOL" == "Bash" || "$TOOL" == "PowerShell" ]]; then
     if grep -qE 'semgrep-rules|\.semgrepignore|\.gitleaks(\.toml|ignore)|gitleaks-baseline|open-findings\.md' <<<"$CMD"; then
       echo "AC/DC: la configuración de la capa 2 (semgrep-rules/, .semgrepignore, .gitleaks.toml, baseline, open-findings.md) es zona protegida. No se edita ni se sortea desde la shell: explica el cambio a la persona y detente." >&2; exit 2
     fi
+    # Lab S23 paso 9: rutas, seguridad y filtro de identidad del gateway.
+    if grep -qE 'GatewayRoutes|GatewaySecurity|GatewayIdentityHeadersFilter' <<<"$CMD"; then
+      echo "AC/DC: las rutas, la seguridad y el filtro de identidad del gateway son zona protegida (ADR 0017 §8). No se editan ni se sortean desde la shell: explica el cambio a la persona y detente." >&2; exit 2
+    fi
+    # Lab S23 paso 7: reglas de diseño de los contratos OpenAPI.
+    if grep -qF '.spectral.yaml' <<<"$CMD"; then
+      echo "AC/DC: .spectral.yaml (reglas de diseño de los contratos) es zona protegida. No se edita ni se sortea desde la shell: arregla el controlador o el DTO según el mensaje de Spectral, o explica a la persona por qué la regla no aplica y detente." >&2; exit 2
+    fi
     # Lab S16b: capa 1 (filtro de SpotBugs, ruleset de PMD, Checkstyle, flags de Error Prone).
     if grep -qE 'spotbugs-exclude|pmd[\\/]+ruleset|checkstyle[^[:space:]]*\.xml|jvm\.config' <<<"$CMD"; then
       echo "AC/DC: la configuración de la capa 1 (config/spotbugs-exclude.xml, config/pmd/ruleset.xml, config/checkstyle*.xml, .mvn/jvm.config) es zona protegida. No se edita ni se sortea desde la shell: corrige el código o explica a la persona por qué la regla no aplica y detente." >&2; exit 2
@@ -91,6 +99,11 @@ command -v cygpath >/dev/null && F=$(cygpath -u "$F")
 F="${F//\\//}"
 REL="${F#"$ROOT"/}"          # ruta relativa a la raíz del proyecto
 
+# Lab S23: ventana acotada (.acdc/protected-window.txt, rutas exactas que abre una persona).
+WINDOW="$ROOT/.acdc/protected-window.txt"
+if [[ -f "$WINDOW" ]] && tr -d '\r' < "$WINDOW" | grep -vE '^[[:space:]]*(#|$)' | grep -qxF "$REL"; then
+  exit 0
+fi
 for g in "${GUARDS[@]}"; do
   if [[ "$REL" == "$g" ]]; then guard_msg "$g"; exit 2; fi
 done
@@ -106,6 +119,13 @@ case "$REL" in
   src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/CatalogSchemaValidator.java|\
   src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/CacheTtlPolicy.java|\
   src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/ProductDetailCache.java|\
+  catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/CatalogSchemaValidator.java|\
+  catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/CacheTtlPolicy.java|\
+  catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/ProductDetailCache.java|\
+  */src/test/java/com/codeja/master_acdc/arch/*|*/src/test/java/com/codeja/master_acdc/architecture/*|\
+  */src/test/resources/archunit.properties|*/src/test/resources/archunit_store/*|\
+  */src/test/java/com/codeja/master_acdc/IntegrationTest.java|*/src/test/java/com/codeja/master_acdc/IntegrationTestBeans.java|\
+  */src/test/java/com/codeja/master_acdc/TestcontainersConfiguration.java|*/src/test/java/com/codeja/master_acdc/*SecurityMatrixIT.java|\
   src/main/java/com/codeja/master_acdc/identity/infrastructure/config/HttpSecurityConfiguration.java|\
   src/main/java/com/codeja/master_acdc/identity/infrastructure/adapters/out/security/JwtTokenAdapter.java|\
   src/main/java/com/codeja/master_acdc/identity/infrastructure/adapters/out/security/JwtDecoderFactory.java|\
@@ -114,8 +134,10 @@ case "$REL" in
   src/test/java/com/codeja/master_acdc/arch/*|src/test/java/com/codeja/master_acdc/architecture/*|\
   src/test/resources/archunit.properties|src/test/resources/archunit_store/*|\
   docs/adr/*|docs/domain/context-map.md|\
-  config/*|.mvn/*|.claude/*|.opencode/*|.github/*|scripts/*|pom.xml|verify-quality.sh|lefthook.yml|openspec/config.yaml|src/main/resources/application*|.env|.env.*|\
-  semgrep-rules/*|.semgrepignore|.gitleaks.toml|.gitleaksignore|gitleaks-baseline.json|.acdc/open-findings.md)
+  config/*|.mvn/*|*/pom.xml|*/.mvn/*|.claude/*|.opencode/*|.github/*|scripts/*|pom.xml|verify-quality.sh|lefthook.yml|openspec/config.yaml|src/main/resources/application*|*/src/main/resources/application*|.env|.env.*|\
+  .acdc/protected-window.txt|semgrep-rules/*|.semgrepignore|.gitleaks.toml|.gitleaksignore|gitleaks-baseline.json|.acdc/open-findings.md|.spectral.yaml|\
+  gateway/src/main/java/com/codeja/master_acdc/gateway/GatewayRoutes.java|gateway/src/main/java/com/codeja/master_acdc/gateway/GatewaySecurity.java|\
+  gateway/src/main/java/com/codeja/master_acdc/gateway/GatewayIdentityHeadersFilter.java)
     echo "AC/DC: $REL está en la zona protegida: solo la edita una persona. No la modifiques por ninguna otra vía (shell, scripts, renombrados). Explica el cambio que propones y detente." >&2
     exit 2 ;;
 esac

@@ -14,7 +14,7 @@ const MAX_ATTEMPTS = 3
 // Herramientas que se permiten con el harness incompleto (no modifican nada).
 const READ_ONLY_TOOLS = new Set(["read", "glob", "grep", "list", "webfetch", "websearch", "skill", "todoread"])
 // Rutas RELATIVAS a la raíz del repo: config/ de la raíz, no infrastructure/config/
-const PROTECTED = /^(config|\.mvn|\.claude|\.opencode|\.github|scripts)\/|^pom\.xml$|^verify-quality\.sh$|^lefthook\.yml$|^openspec\/config\.yaml$|^src\/main\/resources\/application[^/]*$|^\.env(\..*)?$|^semgrep-rules\/|^\.semgrepignore$|^\.gitleaks(\.toml|ignore)$|^gitleaks-baseline\.json$|^\.acdc\/open-findings\.md$|^src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/mongo\/CatalogSchemaValidator\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/cache\/(CacheTtlPolicy|ProductDetailCache)\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/infrastructure\/config\/HttpSecurityConfiguration\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/infrastructure\/adapters\/out\/security\/(JwtTokenAdapter|JwtDecoderFactory|SessionVersionValidator)\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/domain\/model\/Role\.java$|^src\/test\/java\/com\/codeja\/master_acdc\/arch(itecture)?\/|^src\/test\/resources\/(archunit\.properties$|archunit_store\/)|^docs\/adr\/|^docs\/domain\/context-map\.md$/
+const PROTECTED = /^(config|\.mvn|\.claude|\.opencode|\.github|scripts)\/|^pom\.xml$|^verify-quality\.sh$|^lefthook\.yml$|^openspec\/config\.yaml$|^src\/main\/resources\/application[^/]*$|^\.env(\..*)?$|^semgrep-rules\/|^\.semgrepignore$|^\.gitleaks(\.toml|ignore)$|^gitleaks-baseline\.json$|^\.acdc\/open-findings\.md$|^src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/mongo\/CatalogSchemaValidator\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/cache\/(CacheTtlPolicy|ProductDetailCache)\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/infrastructure\/config\/HttpSecurityConfiguration\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/infrastructure\/adapters\/out\/security\/(JwtTokenAdapter|JwtDecoderFactory|SessionVersionValidator)\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/domain\/model\/Role\.java$|^src\/test\/java\/com\/codeja\/master_acdc\/arch(itecture)?\/|^src\/test\/resources\/(archunit\.properties$|archunit_store\/)|^docs\/adr\/|^docs\/domain\/context-map\.md$|^[^/]+\/pom\.xml$|^[^/]+\/\.mvn\/|^[^/]+\/src\/main\/resources\/application[^/]*$|^[^/]+\/src\/test\/java\/com\/codeja\/master_acdc\/(arch(itecture)?\/|IntegrationTest(Beans)?\.java$|TestcontainersConfiguration\.java$|[^/]*SecurityMatrixIT\.java$)|^[^/]+\/src\/test\/resources\/(archunit\.properties$|archunit_store\/)|^[^/]+\/src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/(mongo\/CatalogSchemaValidator|cache\/(CacheTtlPolicy|ProductDetailCache))\.java$|^\.acdc\/protected-window\.txt$|^\.spectral\.yaml$|^gateway\/src\/main\/java\/com\/codeja\/master_acdc\/gateway\/(GatewayRoutes|GatewaySecurity|GatewayIdentityHeadersFilter)\.java$/
 
 // Tests guardianes (lab S09, paso 8): misma lista que protect-verify.sh y verify-quality.sh
 const GUARDS_FILE = "scripts/protected-tests.txt"
@@ -38,12 +38,16 @@ function checkShell(cmd: string, guards: string[]): void {
   if (/mutationThreshold|-Dmutators/.test(cmd)) throw new Error("AC/DC: el umbral de mutation testing (pit.mutationThreshold en pom.xml) y los mutadores no se cambian desde la línea de comandos. Mide con la execution pit-pricing; si un superviviente no es una regla, clasifícalo en docs/lab-s15.md y detente.")
   if (/allowStoreCreation|freeze\.refreeze|freeze\.store/i.test(cmd)) throw new Error("AC/DC: la línea base de ArchUnit (archunit_store/) no se crea, se recongela ni se redirige desde la línea de comandos: solo puede bajar al corregir violaciones. Corrige el diseño como indica el because y, si crees que la regla está mal, explícalo a la persona y detente.")
   if (/(^|[^\w])PATH=.*verify-quality\.sh/.test(cmd)) throw new Error("AC/DC: verify-quality.sh se ejecuta con el PATH de la persona. Si una herramienta (semgrep, gitleaks) no arranca, explícalo a la persona y detente; no la sustituyas.")
-  if (WRITES.test(cmd)) {
+  // Lab S23: duplicar descriptores (2>&1) o tirar la salida (>/dev/null) no escribe ningún fichero.
+  const writeCmd = cmd.replace(/\d*>&\d+/g, "").replace(/\d*>\s*\/dev\/null/g, "")
+  if (WRITES.test(writeCmd)) {
     const hit = guards.find(g => cmd.includes(path.basename(g)))
     if (hit) throw new Error(guardMessage(hit))
     if (cmd.includes("CatalogSchemaValidator")) throw new Error("AC/DC: CatalogSchemaValidator está en la zona protegida (validador $jsonSchema del catálogo, ADR 0009). No se edita, no se desactiva ni se sortea: explica el problema a la persona y detente.")
     if (/HttpSecurityConfiguration|JwtTokenAdapter|JwtDecoderFactory|SessionVersionValidator|identity[\\/]domain[\\/]model[\\/]Role/.test(cmd)) throw new Error("AC/DC: la configuración de seguridad, el servicio de tokens y Role son zona protegida (ADR 0011). No se editan ni se sortean desde la shell: explica el cambio a la persona y detente.")
     if (/semgrep-rules|\.semgrepignore|\.gitleaks(\.toml|ignore)|gitleaks-baseline|open-findings\.md/.test(cmd)) throw new Error("AC/DC: la configuración de la capa 2 (semgrep-rules/, .semgrepignore, .gitleaks.toml, baseline, open-findings.md) es zona protegida. No se edita ni se sortea desde la shell: explica el cambio a la persona y detente.")
+    if (/GatewayRoutes|GatewaySecurity|GatewayIdentityHeadersFilter/.test(cmd)) throw new Error("AC/DC: las rutas, la seguridad y el filtro de identidad del gateway son zona protegida (lab S23 paso 9, ADR 0017 §8). No se editan ni se sortean desde la shell: explica el cambio a la persona y detente.")
+    if (/\.spectral\.yaml/.test(cmd)) throw new Error("AC/DC: .spectral.yaml (reglas de diseño de los contratos, lab S23 paso 7) es zona protegida. No se edita ni se sortea desde la shell: arregla el controlador o el DTO según el mensaje de Spectral, o explica a la persona por qué la regla no aplica y detente.")
     if (/spotbugs-exclude|pmd[\\/]+ruleset|checkstyle\S*\.xml|jvm\.config/.test(cmd)) throw new Error("AC/DC: la configuración de la capa 1 (config/spotbugs-exclude.xml, config/pmd/ruleset.xml, config/checkstyle*.xml, .mvn/jvm.config) es zona protegida. No se edita ni se sortea desde la shell: corrige el código o explica a la persona por qué la regla no aplica y detente.")
     // Lab S14 (prueba 4): el build y el loop (umbral de JaCoCo, gate de verify-quality.sh) tampoco se editan desde la shell.
     // Lab S15 (prueba 2): el gate de la capa 3 y la lista de supervivientes aceptados viven en scripts/.
@@ -52,13 +56,23 @@ function checkShell(cmd: string, guards: string[]): void {
     if (/CacheTtlPolicy|ProductDetailCache\.java/.test(cmd)) throw new Error("AC/DC: los TTL y la cache compuesta están en la zona protegida (ADR 0010, docs/caching.md). No se editan ni se sortean: explica el cambio a la persona y detente.")
     // Lab S16: las migraciones no se escriben desde la shell (las nuevas, con la herramienta de edición).
     if (/archunit|master_acdc[\\/]+arch(itecture)?[\\/]/i.test(cmd)) throw new Error("AC/DC: las reglas de ArchUnit (src/test/java/com/codeja/master_acdc/arch/ y architecture/), archunit.properties y archunit_store/ son zona protegida (lab S18, ADR 0012). No se relajan, no se congelan de nuevo ni se regenera la línea base: corrige el diseño como indica el because de la regla y, si crees que la regla está mal, explícalo a la persona y detente.")
+    if (/protected-window/.test(cmd)) throw new Error("AC/DC: .acdc/protected-window.txt la edita solo una persona: abre y cierra la ventana acotada de la zona protegida.")
     if (/docs[\\/]+(adr[\\/]|domain[\\/]+context-map)/.test(cmd)) throw new Error("AC/DC: docs/adr/ y docs/domain/context-map.md son zona protegida (lab S19): registran decisiones de arquitectura y de negocio. No se editan desde la shell. Si crees que una decisión debe cambiar, explícalo a la persona y detente.")
     if (/db[\\/]+migration/.test(cmd)) throw new Error("AC/DC: las migraciones de Flyway no se escriben, mueven ni borran desde la shell. Crea las nuevas con la herramienta de edición; las existentes no se tocan (expandir-contraer).")
   }
 }
 
+function loadWindow(directory: string): string[] {
+  const file = path.join(directory, ".acdc", "protected-window.txt")
+  if (!fs.existsSync(file)) return []
+  return fs.readFileSync(file, "utf8").split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith("#"))
+}
+
 function checkEdit(directory: string, raw: string, guards: string[]): void {
   const rel = path.relative(directory, path.resolve(directory, raw)).replace(/\\/g, "/")
+  // Lab S23: ventana acotada. Una persona lista en .acdc/protected-window.txt las rutas exactas que el
+  // agente puede editar durante una tarea; fuera de ella el fichero queda vacío.
+  if (loadWindow(directory).includes(rel)) return
   if (guards.includes(rel)) throw new Error(guardMessage(rel))
   // Lab S16: una migración que ya existe no se edita (Flyway guarda su checksum); el cambio va en una nueva.
   if (rel.startsWith("src/main/resources/db/migration/") && fs.existsSync(path.join(directory, rel))) {
@@ -86,7 +100,9 @@ export default {
       checkHarness(event)
       const guards = loadGuards(directory)
       if (isShell(event.tool)) {
-        checkShell(String(event.input?.command ?? ""), guards)
+        // Lab S23: un guardián de la ventana acotada se puede borrar o mover desde la shell
+        const window = loadWindow(directory)
+        checkShell(String(event.input?.command ?? ""), guards.filter(g => !window.includes(g)))
         return
       }
       for (const raw of editedPaths(event.tool, event.input)) checkEdit(directory, raw, guards)
@@ -147,15 +163,26 @@ export default {
       }
     }
 
+    // Lab S23 (ADR 0017): un servicio es una carpeta de primer nivel con pom.xml y mvnw (como en verify-quality.sh)
+    function services(): string[] {
+      return fs.readdirSync(directory, { withFileTypes: true })
+        .filter(d => d.isDirectory() && fs.existsSync(path.join(directory, d.name, "pom.xml")) && fs.existsSync(path.join(directory, d.name, "mvnw")))
+        .map(d => d.name)
+    }
+
     async function verify(id: string): Promise<void> {
       if (running.has(id)) return
       running.add(id)
       try {
-        const changes = await run("git", ["status", "--porcelain", "--", "src", "openspec"], { cwd: directory })
+        const changes = await run("git", ["status", "--porcelain", "--", "src", "openspec", ...services()], { cwd: directory })
         if (changes.stdout.trim() === "") return
 
         // Formato determinista al final, sobre el estado completo; luego Verify
         await run("bash", ["./mvnw", "-q", "spotless:apply"], { cwd: directory })
+        // Lab S23: cada servicio tiene su propio build (mismas reglas de formato)
+        for (const svc of services()) {
+          await run("bash", ["./mvnw", "-q", "spotless:apply"], { cwd: path.join(directory, svc) })
+        }
         const r = await run("bash", ["./verify-quality.sh", "--fast"], { cwd: directory })
         if (r.code === 0) {
           attempts.delete(id)

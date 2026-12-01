@@ -57,6 +57,7 @@ Cada línea es el nombre del test que falla. Fuente: ADR `docs/adr/0012-arquitec
 - `modules_are_free_of_cycles`: no hay ciclos entre módulos.
 - `modules_only_use_the_published_api_of_other_modules`: de otro módulo solo se usa su paquete publicado (`api`; en pricing, `domain.model`) y solo desde `infrastructure`.
 - `domain_events_are_records_in_domain`: los eventos de dominio son records de `domain/event`.
+- `core_does_not_depend_on_http_clients` (lab S23, en los tres servicios): `domain` y `application` no usan clientes HTTP (`java.net.http`, `RestClient`, `@HttpExchange`, Feign, `URLConnection`). Una llamada a otro servicio es un puerto de salida con su adaptador en `adapters/out/<servicio>`.
 - `domain_events_are_created_only_inside_the_domain`: solo el agregado crea sus eventos; el servicio los recoge con `pullEvents()`.
 - `event_listeners_live_only_in_adapters`: `@EventListener` y `@TransactionalEventListener` solo en `infrastructure/adapters`.
 - `no_field_injection`: inyección por constructor, nunca `@Autowired` en un campo.
@@ -185,6 +186,7 @@ Lee los dos antes de tocar una cache.
 Lee el ADR antes de tocar seguridad. `HttpSecurityConfiguration`, `JwtTokenAdapter`, `JwtDecoderFactory`, `SessionVersionValidator`, `Role` y la matriz (`SecurityMatrixIT`/`SecurityMatrixSupport`) son zona protegida: si crees que hay que cambiarlos, explica por qué y detente.
 - La API es stateless: bearer JWT RS256 de 15 min; NUNCA sesión HTTP, `permitAll()` amplio ni `anyRequest().permitAll()`. Las rutas públicas se abren por método y ruta exacta. (verificador: `SecurityMatrixIT`)
 - NUNCA desactives CSRF en `/api/auth/refresh` ni `/api/auth/logout`: usan cookie. Si el frontend da 403, le falta la cabecera `X-XSRF-TOKEN` con el valor de la cookie `XSRF-TOKEN`. (verificador: `AuthFlowIT`)
+  - Gateway (lab S23, ADR 0017 §8): esta protección la aplica ordering-service, dueño de la cookie. El gateway es un proxy stateless con Bearer y no tiene CSRF propio, pero no la desactiva ni la sustituye: reenvía intactas `Cookie`, `X-XSRF-TOKEN` y los `Set-Cookie` de respuesta (verificador: `GatewayProxyIT`, escenario «Refresh y logout conservan cookies y CSRF»). Quitar o reescribir esas cabeceras en el gateway equivale a desactivar CSRF.
 - Claims EXACTOS del access token: `iss, sub, aud, iat, exp, jti, roles, sv`. NUNCA añadas email, permisos, customerId ni nada "para ahorrar una consulta". (verificador: `AuthFlowIT`, claims exactos)
 - Autorización por PERMISOS: `@PreAuthorize("hasAuthority('<permiso>')")` en un DECORADOR de `infrastructure` NO final (CGLIB) sobre el caso de uso; domain y application sin Spring. `hasRole('X')` busca `ROLE_X`. (verificador: `AuthorizationArchitectureTest`, `MethodAuthorizationTest`)
 - Propiedad del objeto: el cliente sale del `sub` vía la cuenta y se filtra EN LA CONSULTA (también en el UPDATE); un objeto ajeno responde 404, nunca 403 ni 200. NUNCA un parámetro, cabecera o campo `customerId` en la API pública. `order:read-any` amplía solo lecturas. (verificador: `AuthorizationArchitectureTest`, `SecurityMatrixIT`)
@@ -226,12 +228,39 @@ Spring Security 7 — APIs eliminadas (no las uses aunque aparezcan en ejemplos 
 - Antes de dar por terminado el encargo de la persona (no cada casilla de `tasks.md`): `bash ./verify-quality.sh --fast` en verde; resume su resultado (la salida completa queda en el log). Entre tareas de un mismo encargo, ejecuta solo los tests de la tarea.
 - Si Verify falla: corrige la CAUSA indicada (archivo, línea, regla).
 - PROHIBIDO para ponerlo en verde: desactivar reglas, bajar umbrales, `@Disabled`, borrar o debilitar tests, excluir archivos, `git commit --no-verify`.
-- PROHIBIDO editar `config/`, `.mvn/`, `.claude/`, `.opencode/`, `.github/`, `pom.xml` (incluye dependencias nuevas), `.env*`, `verify-quality.sh`, `scripts/`, `semgrep-rules/`, `.semgrepignore`, `.gitleaks.toml`, `gitleaks-baseline.json`, `.acdc/open-findings.md`, `lefthook.yml`, `openspec/config.yaml`, `src/main/resources/application*`, `CatalogSchemaValidator.java`, `CacheTtlPolicy.java`, `ProductDetailCache.java`, `HttpSecurityConfiguration.java`, `JwtTokenAdapter.java`, `JwtDecoderFactory.java`, `SessionVersionValidator.java`, `Role.java`, las reglas de ArchUnit (`src/test/java/com/codeja/master_acdc/arch/` y `architecture/`), `src/test/resources/archunit.properties`, `src/test/resources/archunit_store/`, los ADR (`docs/adr/`) y el mapa de contextos (`docs/domain/context-map.md`). Si hace falta, detente y pide permiso a una persona.
+- PROHIBIDO editar `config/`, `.mvn/`, `.claude/`, `.opencode/`, `.github/`, `pom.xml` (incluye dependencias nuevas), `.env*`, `verify-quality.sh`, `scripts/`, `semgrep-rules/`, `.semgrepignore`, `.gitleaks.toml`, `gitleaks-baseline.json`, `.acdc/open-findings.md`, `lefthook.yml`, `openspec/config.yaml`, `src/main/resources/application*`, `CatalogSchemaValidator.java`, `CacheTtlPolicy.java`, `ProductDetailCache.java`, `HttpSecurityConfiguration.java`, `JwtTokenAdapter.java`, `JwtDecoderFactory.java`, `SessionVersionValidator.java`, `Role.java`, las reglas de ArchUnit (`src/test/java/com/codeja/master_acdc/arch/` y `architecture/`), `src/test/resources/archunit.properties`, `src/test/resources/archunit_store/`, los ADR (`docs/adr/`), el mapa de contextos (`docs/domain/context-map.md`) y, en todos los servicios, sus `pom.xml`, `application*` y reglas de ArchUnit. Lab S23: también `.spectral.yaml` (reglas de los contratos) y, en el gateway, `GatewayRoutes.java`, `GatewaySecurity.java` y `GatewayIdentityHeadersFilter.java` (rutas, seguridad y cabeceras de identidad), además de su `application.yaml`. Si hace falta, detente y pide permiso a una persona.
+- Ventana acotada (lab S23): si `.acdc/protected-window.txt` lista rutas, una persona te autoriza a editar ESAS rutas exactas, y solo para la tarea que indica su cabecera. El harness lo respeta. Cambios mínimos y justificados, sin relajar reglas ni aserciones ajenas a la tarea; la persona revisa cada diff y cierra la ventana (la vacía). El fichero solo lo edita una persona. Borrar un directorio que contiene una ruta protegida de la ventana también está cubierto. (verificador: plugin y `protect-verify.sh`; `verify-quality.sh --full` falla con la ventana abierta)
 
 ## graphify
 - Para preguntas sobre el código, consulta primero el grafo (sus nodos están en inglés: pregunta en inglés): `graphify query "<pregunta>"`, `graphify path "<A>" "<B>"`, `graphify explain "<concepto>"`. Lee `graphify-out/GRAPH_REPORT.md` solo para una visión general.
 - Las aristas `INFERRED`/`AMBIGUOUS` son hipótesis, y un nodo sin aristas no prueba que no se use (inyección por tipo, YAML): confírmalo en el código antes de borrar nada.
 - Tras modificar código, o si no encuentras algo recién creado, ejecuta `graphify update .` (sin coste de modelo).
+
+## Clientes HTTP entre servicios
+
+Referencia: [ADR 0017](docs/adr/0017-separacion-en-servicios-y-llamadas-sincronas.md).
+
+- Plantilla: interfaz `@HttpExchange` con visibilidad de paquete en `infrastructure/adapters/out/<servicio>`, DTOs propios del consumidor y grupo `spring.http.serviceclient.<grupo>` con `base-url`, `connect-timeout` y `read-timeout`; el adaptador implementa un puerto de salida. Referencias reales: `CatalogClient` + `CatalogOrderAmountCalculator` y `PaymentsClient` + `PaymentsAdapter`. Hoy ambas interfaces son públicas para que las configure otro paquete, y pagos configura el grupo mediante `PaymentConfiguration` y `shop.payments.*`, no mediante esas propiedades; no confundir esas diferencias con la plantilla. (verificador de la frontera del core: `core_does_not_depend_on_http_clients`)
+- Traduce errores por estado HTTP y, cuando corresponda, por `type` del `ProblemDetail`, nunca por `detail`; no registres cuerpos remotos. Ejecuta la llamada sin una transacción de base de datos abierta. (verificadores: `CatalogOrderAmountCalculatorIT`, `PaymentsAdapterIT`, `StockPublicationLoggingIT`, `ConfirmationTransactionBoundaryIT`)
+- Prueba cada adaptador con WireMock: 200, 4xx de negocio, 4xx inesperado, 5xx, lentitud y conexión reiniciada; no atribuyas cobertura a un test que no incluya el caso. (verificadores existentes: `CatalogOrderAmountCalculatorIT`, `PaymentsAdapterIT`, `StockProjectionIT`)
+- Mantén los contratos generados al día y compatibles; no edites a mano `api/openapi.yaml`. (verificador: gate de contratos de `verify-quality.sh --full`: diff, Spectral y oasdiff)
+
+Dependencias síncronas actuales (timeouts de conexión / lectura):
+
+| Origen → destino | Operación | Timeout configurado | Fallo o degradación |
+|---|---|---|---|
+| ordering-service → catalog-service | Precios al confirmar | 500 ms / 2 s (`catalog`) | 404 `product-not-found` o precio ausente → 422 `payment-price-unavailable`; otro 4xx → 500 `catalog-call-failed`; 5xx o fallo de transporte → 503 `catalog-unavailable` con `Retry-After: 1`. |
+| ordering-service → payments-service | Autorizar cobro | 2 s / 2 s (`shop.payments.timeout`) | Rechazo 402/409 reconocido → 402 `payment-declined`; timeout → 504 `payment-timeout`; otros fallos → 502 `payment-unavailable`. |
+| ordering-service (relay) → catalog-service | Publicar stock tras confirmación | 500 ms / 2 s (`catalog-stock`) | El outbox queda pendiente y el relay reintenta en la siguiente pasada. |
+| ordering-service (reconciliación de Inventario) → catalog-service | Publicar stock periódicamente | 500 ms / 2 s (`catalog-stock`) | Catálogo conserva el último valor hasta una pasada posterior. |
+| catalog-service, payments-service y gateway → ordering-service (Identidad) | Obtener JWKS para validar JWT | Sin timeout JWKS explícito en sus archivos de configuración; no asumir los del proxy. | Con clave en caché se sigue validando; sin clave disponible, 401. |
+| gateway → ordering-service | Pedidos, autenticación, reservas, administración y usuarios | 1 s / 5 s (`gateway/src/main/resources/application.yaml`) | Propaga la respuesta del servicio; timeout → 504 `gateway-timeout`, fallo de conexión → 503 `service-unavailable`. |
+| gateway → catalog-service | Productos | 1 s / 5 s (gateway) | Propaga la respuesta del servicio; timeout → 504 `gateway-timeout`, fallo de conexión → 503 `service-unavailable`. |
+| gateway → payments-service | Pagos | 1 s / 5 s (gateway) | Propaga la respuesta del servicio; timeout → 504 `gateway-timeout`, fallo de conexión → 503 `service-unavailable`. |
+
+## Contratos HTTP
+- En los tres servicios, no quites ni renombres campos de respuesta, no quites `REQUIRED` ni hagas obligatorios parámetros existentes. Para cambios incompatibles, propón una v2 o expandir-contraer con deprecación y revisión humana.
+- Nunca edites a mano `api/openapi.yaml`: cambia el controlador o DTO, genera el contrato, compruébalo y copia el generado.
 
 ## Especificaciones (OpenSpec)
 - Todo cambio con comportamiento observable nuevo empieza con `/opsx:propose` (OpenCode: `/opsx-propose`). No implementes hasta que una persona haya revisado la propuesta.

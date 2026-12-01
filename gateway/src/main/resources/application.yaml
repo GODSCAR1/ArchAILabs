@@ -1,0 +1,75 @@
+# Lab S23 (ADR 0017): gateway, única puerta de entrada. Zona protegida: rutas, seguridad y timeouts.
+spring:
+  application:
+    name: gateway
+  mvc:
+    problemdetails:
+      enabled: true
+  # Timeouts hacia los servicios. El read-timeout cubre la cadena más larga detrás del gateway:
+  # confirmar un pedido llama a catálogo y a pagos (2 s de lectura cada uno, ADR 0017 §5).
+  http:
+    clients:
+      connect-timeout: 1s
+      read-timeout: 5s
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # Misma clave que el resto: el JWKS de ordering-service (Identidad), mismo emisor y audiencia.
+          jwk-set-uri: ${shop.services.ordering}/.well-known/jwks.json
+          audiences: ${shop.jwt.audience}
+  cloud:
+    gateway:
+      server:
+        webmvc:
+          # Rutas sin rate limiting. /api/orders/** y /api/auth/** van en Java (GatewayRoutes): el
+          # keyResolver del filtro rateLimit solo se configura con el Java DSL, no con propiedades.
+          # Se evalúan en orden: la de reservas (Inventario, en ordering-service) va antes que la de catálogo.
+          # /internal/** y /.well-known/** no se enrutan: son llamadas entre servicios.
+          routes:
+            - id: inventory-reservations
+              uri: ${shop.services.ordering}
+              predicates:
+                - Path=/api/products/*/reservations
+            - id: catalog
+              uri: ${shop.services.catalog}
+              predicates:
+                - Path=/api/products/**
+            - id: payments
+              uri: ${shop.services.payments}
+              predicates:
+                - Path=/api/payments/**
+            - id: identity
+              uri: ${shop.services.ordering}
+              predicates:
+                - Path=/api/admin/**,/api/users/**
+
+# En local la raíz usa 8080, catalog-service 8081 y payments-service 8082; en Compose todos escuchan
+# en 8080 y solo el gateway publica puerto.
+server:
+  port: ${SERVER_PORT:8000}
+
+shop:
+  services:
+    ordering: ${SHOP_SERVICES_ORDERING:http://localhost:8080}
+    catalog: ${SHOP_SERVICES_CATALOG:http://localhost:8081}
+    payments: ${SHOP_SERVICES_PAYMENTS:http://localhost:8082}
+  jwt:
+    issuer: https://api.master-acdc.dev
+    audience: master-acdc-api
+  # Rate limiting (paso 4 del lab): por subject del JWT en /api/orders/** y por IP en el login.
+  # La IP es la del socket (getRemoteAddr), no X-Forwarded-For: el gateway es el borde y esa cabecera
+  # la escribe el cliente.
+  rate-limit:
+    orders-per-minute: 60
+    login-per-minute: 10
+
+# Actuator: health público sin detalles (lo usa el healthcheck de Compose)
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never

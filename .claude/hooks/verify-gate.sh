@@ -8,10 +8,12 @@ STATE="${TMPDIR:-/tmp}/acdc-$SESSION"          # contador de intentos POR SESIÓ
 CWD=$(jq -r '.cwd // empty' <<<"$INPUT")
 cd "$(git -C "${CWD:-$CLAUDE_PROJECT_DIR}" rev-parse --show-toplevel 2>/dev/null || echo "$CLAUDE_PROJECT_DIR")"
 
-[[ -z $(git status --porcelain -- src openspec) ]] && exit 0   # atajo: sin cambios en src/ → nada
+SERVICES=(); for p in */pom.xml; do [[ -f "${p%/pom.xml}/mvnw" ]] && SERVICES+=("${p%/pom.xml}"); done   # lab S23
+[[ -z $(git status --porcelain -- src openspec "${SERVICES[@]}") ]] && exit 0   # atajo: sin cambios en src/ → nada
 
 # Formato determinista sobre el estado COMPLETO del turno (no tras cada edición: lab S03)
 ./mvnw -q spotless:apply >/dev/null 2>&1 || true   # corrige, no juzga: el veredicto es spotless:check de Verify
+for svc in "${SERVICES[@]}"; do (cd "$svc" && ./mvnw -q spotless:apply >/dev/null 2>&1 || true); done   # lab S23
 
 if REPORT=$(./verify-quality.sh --fast 2>&1); then
   rm -f "$STATE"; exit 0

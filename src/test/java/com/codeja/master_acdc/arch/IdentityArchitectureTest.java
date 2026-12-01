@@ -56,7 +56,10 @@ class IdentityArchitectureTest {
               "..ordering.domain..",
               "..ordering.application..",
               "..ordering.infrastructure..",
-              "..inventory..",
+              // ADR 0017: identity implementa inventory.api.ServiceTokens; el resto de inventory no
+              "..inventory.domain..",
+              "..inventory.application..",
+              "..inventory.infrastructure..",
               "..catalog..");
 
   @ArchTest

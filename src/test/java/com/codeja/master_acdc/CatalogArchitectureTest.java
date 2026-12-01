@@ -10,15 +10,6 @@ import com.tngtech.archunit.lang.ArchRule;
 class CatalogArchitectureTest {
 
   @ArchTest
-  static final ArchRule catalogDoesNotDependOnInventory =
-      noClasses()
-          .that()
-          .resideInAnyPackage("..catalog..")
-          .should()
-          .dependOnClassesThat()
-          .resideInAnyPackage("..inventory..");
-
-  @ArchTest
   static final ArchRule inventoryDoesNotDependOnCatalog =
       noClasses()
           .that()

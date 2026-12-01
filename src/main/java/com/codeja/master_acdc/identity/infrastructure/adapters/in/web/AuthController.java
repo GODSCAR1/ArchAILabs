@@ -1,6 +1,9 @@
 package com.codeja.master_acdc.identity.infrastructure.adapters.in.web;
 
 import com.codeja.master_acdc.identity.application.port.RegisterUseCase;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
@@ -16,7 +19,11 @@ public class AuthController {
     this.register = register;
   }
 
-  @PostMapping("/api/auth/register")
+  @PostMapping(value = "/api/auth/register", produces = "application/json")
+  @ApiResponse(
+      responseCode = "201",
+      description = "Cuenta registrada",
+      content = @Content(schema = @Schema(implementation = RegistrationResponseSchema.class)))
   public ResponseEntity<Map<String, UUID>> register(@RequestBody RegisterRequest request) {
     UUID id = register.register(IdentityWebMapper.toRegistration(request));
     return ResponseEntity.status(201).body(IdentityWebMapper.registrationResponse(id));

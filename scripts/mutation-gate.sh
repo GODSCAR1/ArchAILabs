@@ -14,6 +14,12 @@ fi
 if ! PIT_OUT=$(./mvnw -B -ntp test-compile org.pitest:pitest-maven:mutationCoverage@pit-pricing 2>&1); then
   bash scripts/pit-survivors.sh >/dev/null 2>&1 || true
   grep -aE '^>> (Generated|Line Coverage)|did not pass the mutation|threshold' <<<"$PIT_OUT" >&2 || true
+  # Lab S23: si PIT ni siquiera generó mutaciones, falló al arrancar (compilación, minion, test en rojo sin
+  # mutar): sin este volcado el gate solo decía «por debajo del umbral (o PIT falló)» y no había por dónde tirar.
+  if ! grep -qaE '^>> Generated [0-9]+ mutations' <<<"$PIT_OUT"; then
+    echo "AC/DC: PIT no llegó a generar mutaciones. Últimas líneas de su salida:" >&2
+    grep -av '^\[INFO\] Download' <<<"$PIT_OUT" | tail -40 >&2 || true
+  fi
   echo "AC/DC: el mutation score de pricing está por debajo de ${PIT_MIN}% (o PIT falló). Supervivientes en .acdc/pit-survivors.md: escribe tests de la REGLA que revela cada uno (resultado observable, sin Mockito en pricing, sin verify). Si no es una regla, clasifícalo en docs/lab-s15.md (sobrante, equivalente o defensivo). El umbral no se baja." >&2
   exit 1
 fi

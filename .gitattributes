@@ -10,3 +10,7 @@ graphify-out/graph.json merge=graphify
 .git-blame-ignore-revs text eol=lf
 # ArchUnit FreezingArchRule: el store se compara línea a línea
 src/test/resources/archunit_store/** text eol=lf
+# Lab S23: wrappers y jvm.config de cada servicio
+*/mvnw text eol=lf
+*/.mvn/jvm.config text eol=lf
+*/src/test/resources/archunit_store/** text eol=lf

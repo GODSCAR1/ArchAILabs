@@ -16,7 +16,6 @@ import org.springframework.test.context.DynamicPropertyRegistrar;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.containers.output.Slf4jLogConsumer;
-import org.testcontainers.mongodb.MongoDBContainer;
 import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
 
@@ -67,14 +66,6 @@ public class TestcontainersConfiguration {
   }
 
   @Bean
-  @ServiceConnection
-  MongoDBContainer mongoContainer() {
-    return new MongoDBContainer(DockerImageName.parse("mongo:8"))
-        .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("container.mongo")))
-        .withReuse(true);
-  }
-
-  @Bean
   @ServiceConnection(name = "redis")
   GenericContainer<?> redis() {
     return new GenericContainer<>(DockerImageName.parse("redis:8-alpine"))
@@ -91,6 +82,16 @@ public class TestcontainersConfiguration {
             MountableFile.forClasspathResource("wiremock/mappings"), "/home/wiremock/mappings")
         .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("container.wiremock")))
         .withReuse(true);
+  }
+
+  // Lab S23 (ADR 0017): catalog-service se simula con el mismo WireMock (sin otro contenedor ni
+  // otro contexto); los dos grupos de cliente leen shop.services.catalog.
+  @Bean
+  DynamicPropertyRegistrar catalogUrl(@Qualifier("wiremock") GenericContainer<?> wiremock) {
+    return registry ->
+        registry.add(
+            "shop.services.catalog",
+            () -> "http://" + wiremock.getHost() + ":" + wiremock.getMappedPort(8080));
   }
 
   @Bean

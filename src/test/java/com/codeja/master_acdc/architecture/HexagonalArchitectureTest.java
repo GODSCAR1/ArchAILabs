@@ -45,6 +45,31 @@ class HexagonalArchitectureTest {
     "io.micrometer.."
   };
 
+  /** Lab S23 (ADR 0017): clientes HTTP. Las llamadas a otros servicios viven en adapters/out. */
+  static final String[] HTTP_CLIENTS = {
+    "java.net.http..",
+    "org.springframework.web.client..",
+    "org.springframework.web.service..",
+    "org.springframework.http.client..",
+    "org.springframework.cloud.openfeign..",
+    "feign.."
+  };
+
+  // ---------- Clientes HTTP (lab S23, paso 9) ----------
+
+  @ArchTest
+  static final ArchRule core_does_not_depend_on_http_clients =
+      noClasses()
+          .that()
+          .resideInAnyPackage(DOMAIN, APPLICATION)
+          .should()
+          .dependOnClassesThat()
+          .resideInAnyPackage(HTTP_CLIENTS)
+          .orShould()
+          .dependOnClassesThat()
+          .areAssignableTo(java.net.URLConnection.class)
+          .because("el núcleo no habla HTTP: usa un puerto con su adaptador de salida (ADR 0017)");
+
   // ---------- Dominio ----------
 
   @ArchTest

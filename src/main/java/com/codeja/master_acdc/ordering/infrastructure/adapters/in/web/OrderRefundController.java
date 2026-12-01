@@ -14,7 +14,7 @@ class OrderRefundController {
     this.refund = refund;
   }
 
-  @PostMapping("/api/orders/{id}/refund")
+  @PostMapping(value = "/api/orders/{id}/refund", produces = "application/json")
   public OrderResponse refund(@PathVariable String id) {
     return OrderWebMapper.response(
         refund.refund(new RefundOrderCommand(OrderWebMapper.orderId(id))));
