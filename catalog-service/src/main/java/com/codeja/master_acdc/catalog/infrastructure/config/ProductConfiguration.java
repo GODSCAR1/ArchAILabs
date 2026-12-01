@@ -3,12 +3,14 @@ package com.codeja.master_acdc.catalog.infrastructure.config;
 import com.codeja.master_acdc.catalog.application.CreateProductService;
 import com.codeja.master_acdc.catalog.application.EditProductService;
 import com.codeja.master_acdc.catalog.application.FindCatalogPricesService;
+import com.codeja.master_acdc.catalog.application.FindCatalogProductsService;
 import com.codeja.master_acdc.catalog.application.ProductDetailService;
 import com.codeja.master_acdc.catalog.application.ProductSearchService;
 import com.codeja.master_acdc.catalog.application.ProjectCatalogStockService;
 import com.codeja.master_acdc.catalog.application.port.CreateProductUseCase;
 import com.codeja.master_acdc.catalog.application.port.EditProductUseCase;
 import com.codeja.master_acdc.catalog.application.port.FindCatalogPricesUseCase;
+import com.codeja.master_acdc.catalog.application.port.FindCatalogProductsUseCase;
 import com.codeja.master_acdc.catalog.application.port.ProductDetailUseCase;
 import com.codeja.master_acdc.catalog.application.port.ProductReviewsUseCase;
 import com.codeja.master_acdc.catalog.application.port.ProductSearchUseCase;
@@ -27,6 +29,7 @@ import com.codeja.master_acdc.catalog.infrastructure.adapters.out.events.SpringP
 import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CatalogDetailMongoRepositoryAdapter;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CatalogIndexInitializer;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CatalogPricesMongoAdapter;
+import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CatalogProductLookupMongoAdapter;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CatalogSchemaValidator;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CatalogStockMongoAdapter;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.ProductEditingMongoRepositoryAdapter;
@@ -53,6 +56,11 @@ public class ProductConfiguration {
   public FindCatalogPricesUseCase findCatalogPricesUseCase(MongoTemplate mongo) {
     CatalogPrices prices = new CatalogPricesMongoAdapter(mongo);
     return new FindCatalogPricesService(prices);
+  }
+
+  @Bean
+  public FindCatalogProductsUseCase findCatalogProductsUseCase(MongoTemplate mongo) {
+    return new FindCatalogProductsService(new CatalogProductLookupMongoAdapter(mongo));
   }
 
   @Bean

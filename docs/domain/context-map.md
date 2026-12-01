@@ -77,7 +77,7 @@ contextos futuros.
 
 | # | Upstream → Downstream | Patrón | Se integra por | Desde (código) | Estado |
 |---|---|---|---|---|---|
-| 1 | Catálogo → Pedidos | Cliente-proveedor, Pedidos con ACL | HTTP a catalog-service (`/internal/catalog/prices`, JWT del usuario); antes `catalog.api.CatalogPrices` | `ordering.infrastructure.adapters.out.catalog`, `config` | ✅ (ADR 0017) |
+| 1 | Catálogo → Pedidos | Cliente-proveedor, Pedidos con ACL | HTTP a catalog-service (`/internal/catalog/prices`, JWT del usuario); antes `catalog.api.CatalogPrices`. Lab S23 paso 8: también el nombre actual de los productos para el detalle de un pedido, lectura degradable (sin catálogo: `productName: null`, `catalogAvailable: false`) | `ordering.infrastructure.adapters.out.catalog`, `config` | ✅ (ADR 0017) |
 | 2 | Inventario → Pedidos | Cliente-proveedor, Pedidos con ACL | `inventory.api.InventoryFacade` (`reserve` al crear; `release` desde `OrderCancelledListener`, ADR 0016) | `ordering.infrastructure.adapters.out.inventory`, `config` | ✅ con deuda (abajo) |
 | 3 | Precios ⇄ Pedidos | Shared kernel | `pricing.domain.model` | `ordering.infrastructure.adapters.out.catalog`, `config` | ✅ |
 | 4 | Pedidos → Identidad | Open host service (Pedidos publica `ordering.api` e Identidad lo implementa) | `CurrentOrderActor`, `CustomerRegistrationFacade` (`register` es un efecto síncrono, ADR 0016) | `identity.infrastructure.adapters.out.ordering`, `config` | ✅ |
@@ -111,7 +111,7 @@ contextos futuros.
 
 | Módulo | Publica | Qué es |
 |---|---|---|
-| `catalog` | API HTTP de catalog-service | `/internal/catalog/prices` (precios para un pedido) y `/internal/catalog/stock` (recibe la proyección del stock) |
+| `catalog` | API HTTP de catalog-service | `/internal/catalog/prices` (precios para un pedido), `/internal/catalog/products` (identificador, SKU y nombre actual de unos productos; lab S23 paso 8) y `/internal/catalog/stock` (recibe la proyección del stock) |
 | `inventory` | `inventory.api` | `InventoryFacade` (reservar y liberar stock), `StockProjection` (publicar el stock de unos productos a Catálogo) y `ServiceTokens` (lo implementa identity) |
 | `ordering` | `ordering.api` | `CustomerRegistrationFacade` (alta del cliente) y `CurrentOrderActor` (lo implementa identity) |
 | `pricing` | `pricing.domain.model` | Shared kernel sin fachada: `OrderPricing`, `PricingOrder`, `PricingLine`, `Money` |

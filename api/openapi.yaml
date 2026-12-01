@@ -237,7 +237,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/OrderResponse"
+                $ref: "#/components/schemas/OrderDetailResponse"
           description: OK
       tags:
       - order-controller
@@ -362,6 +362,21 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Line"
+    DetailLine:
+      type: object
+      properties:
+        productId:
+          type: string
+          format: uuid
+        productName:
+          type: string
+          nullable: true
+        quantity:
+          type: integer
+          format: int32
+      required:
+      - productId
+      - quantity
     Line:
       type: object
       properties:
@@ -392,6 +407,32 @@ components:
           writeOnly: true
         empty:
           type: boolean
+    OrderDetailResponse:
+      type: object
+      properties:
+        catalogAvailable:
+          type: boolean
+        id:
+          type: string
+          format: uuid
+        lines:
+          type: array
+          items:
+            $ref: "#/components/schemas/DetailLine"
+        status:
+          type: string
+          enum:
+          - PENDING
+          - PAYING
+          - PAID
+          - SHIPPED
+          - CANCELLED
+          - REFUNDED
+      required:
+      - catalogAvailable
+      - id
+      - lines
+      - status
     OrderResponse:
       type: object
       properties:

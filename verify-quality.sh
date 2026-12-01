@@ -234,7 +234,9 @@ case "${1:---fast}" in
     # Lab S16: los IT que antes se llamaban *Test (matriz, autorización por método y número de
     # consultas) siguen aquí: aportan la cobertura de ramas de identity y comparten el mismo contexto.
     # Lab S16: SchemaIT (todas las migraciones desde cero + validación JPA) también en el loop rápido.
-    ./mvnw -q -Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=AuthFlowIT,SessionVersionRedisIT,SecurityMatrixIT,ApiSecurityIT,MethodAuthorizationIT,AdminUsersQueryCountIT,SessionVersionQueryCountIT,OrderAuthorizationQueryCountIT,SchemaIT "${CTX_STATS[@]}" "$COVERAGE_GATE" verify \
+    # Lab S23 paso 8: la caracterización de la API de pedidos también, para que un cambio de respuesta se vea
+    # en el loop rápido y no solo en --full (comparte el contexto de los demás IT; unos segundos).
+    ./mvnw -q -Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=AuthFlowIT,SessionVersionRedisIT,SecurityMatrixIT,ApiSecurityIT,MethodAuthorizationIT,AdminUsersQueryCountIT,SessionVersionQueryCountIT,OrderAuthorizationQueryCountIT,SchemaIT,OrderApiCharacterizationIT "${CTX_STATS[@]}" "$COVERAGE_GATE" verify \
       || { echo "$COVERAGE_HINT" >&2; exit 1; } ;;
   --full) ./mvnw -q "${CTX_STATS[@]}" "$COVERAGE_GATE" verify || { echo "$COVERAGE_HINT" >&2; exit 1; } ;;
 esac

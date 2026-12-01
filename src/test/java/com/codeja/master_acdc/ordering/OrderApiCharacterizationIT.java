@@ -89,10 +89,22 @@ class OrderApiCharacterizationIT extends IntegrationTest {
   @Test
   @DisplayName("Detalle devuelve todas las líneas")
   void should_return_order_when_owner_requests_detail() {
+    wiremock()
+        .register(
+            com.github.tomakehurst.wiremock.client.WireMock.get(
+                    com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo(
+                        "/internal/catalog/products"))
+                .willReturn(
+                    com.github.tomakehurst.wiremock.client.WireMock.okJson(
+                        "[{\"id\":\"" + product + "\",\"sku\":\"SKU\",\"name\":\"Producto\"}]")));
     assertJson(
         perform(get("/api/orders/{id}", order), customerToken, null),
         200,
-        orderJson(order, "PENDING", 3));
+        """
+        {"id":"%s","status":"PENDING","lines":[{"productId":"%s","quantity":3,
+        "productName":"Producto"}],"catalogAvailable":true}
+        """
+            .formatted(order, product));
   }
 
   @Test

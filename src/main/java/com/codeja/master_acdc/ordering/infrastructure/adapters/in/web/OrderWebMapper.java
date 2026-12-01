@@ -1,6 +1,7 @@
 package com.codeja.master_acdc.ordering.infrastructure.adapters.in.web;
 
 import com.codeja.master_acdc.ordering.application.port.OrderDetail;
+import com.codeja.master_acdc.ordering.application.port.OrderDetailWithNames;
 import com.codeja.master_acdc.ordering.domain.exception.InvalidOrderStatusException;
 import com.codeja.master_acdc.ordering.domain.exception.MissingOrderStatusException;
 import com.codeja.master_acdc.ordering.domain.model.OrderListingCriteria;
@@ -55,6 +56,20 @@ final class OrderWebMapper {
         order.lines().stream()
             .map(line -> new OrderResponse.Line(line.productId(), line.quantity()))
             .toList());
+  }
+
+  public static OrderDetailResponse detail(OrderDetailWithNames detail) {
+    var order = detail.order();
+    return new OrderDetailResponse(
+        order.id(),
+        order.status(),
+        order.lines().stream()
+            .map(
+                line ->
+                    new OrderDetailResponse.DetailLine(
+                        line.productId(), line.quantity(), detail.names().get(line.productId())))
+            .toList(),
+        detail.catalogAvailable());
   }
 
   public static OrderSummaryResponse summary(OrderSummary order) {

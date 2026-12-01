@@ -1,8 +1,10 @@
 package com.codeja.master_acdc.catalog.infrastructure.adapters.in.web;
 
 import com.codeja.master_acdc.catalog.application.port.FindCatalogPricesUseCase;
+import com.codeja.master_acdc.catalog.application.port.FindCatalogProductsUseCase;
 import com.codeja.master_acdc.catalog.application.port.ProjectCatalogStockUseCase;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.in.web.CatalogInternalWebMapper.PriceResponse;
+import com.codeja.master_acdc.catalog.infrastructure.adapters.in.web.CatalogInternalWebMapper.ProductResponse;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.in.web.CatalogInternalWebMapper.StockRequest;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -20,11 +22,21 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/internal/catalog")
 class CatalogInternalController {
   private final FindCatalogPricesUseCase prices;
+  private final FindCatalogProductsUseCase products;
   private final ProjectCatalogStockUseCase stock;
 
-  CatalogInternalController(FindCatalogPricesUseCase prices, ProjectCatalogStockUseCase stock) {
+  CatalogInternalController(
+      FindCatalogPricesUseCase prices,
+      FindCatalogProductsUseCase products,
+      ProjectCatalogStockUseCase stock) {
     this.prices = prices;
+    this.products = products;
     this.stock = stock;
+  }
+
+  @GetMapping(value = "/products", produces = "application/json")
+  List<ProductResponse> products(@RequestParam List<UUID> ids) {
+    return CatalogInternalWebMapper.products(products.findByIds(ids));
   }
 
   @GetMapping(value = "/prices", produces = "application/json")

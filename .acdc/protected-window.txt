@@ -1,6 +1,6 @@
 # Lab S23 — ventana acotada de la zona protegida.
 # Rutas EXACTAS que el agente puede editar mientras esta lista no esté vacía. La abre y la cierra una
 # persona; verify-quality.sh --full falla mientras haya rutas. Cada diff se revisa antes del commit.
-# Cerrada tras add-gateway: IntegrationTest, GatewaySecurityMatrixIT y GatewayArchitectureTest revisados
-# por una persona (la matriz gana un token sin firma, alg "none"). GatewayProxyIT y los unitarios de cupos
-# y cabeceras pasan a scripts/protected-tests.txt.
+# Cerrada tras el paso 8: OrderApiCharacterizationIT solo cambia el caso del detalle (stub de
+# /internal/catalog/products y expectativa con productName y catalogAvailable); isStrictlyEqualTo intacto.
+# Revisado por una persona.

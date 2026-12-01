@@ -46,6 +46,7 @@ class CatalogSecurityMatrixIT extends IntegrationTest {
     CREATE_PRODUCT("POST /api/products", 401, 403, 201, 403, 201, 403),
     EDIT_PRODUCT("PUT /api/products/{id}", 401, 403, 200, 403, 200, 403),
     PRICES("GET /internal/catalog/prices?ids={id}", 401, 200, 200, 200, 200, 403),
+    PRODUCTS("GET /internal/catalog/products?ids={id}", 401, 200, 200, 200, 200, 403),
     STOCK("PUT /internal/catalog/stock", 401, 403, 403, 403, 403, 204),
     HEALTH("GET /actuator/health", 200, 200, 200, 200, 200, 200);
 
@@ -133,6 +134,7 @@ class CatalogSecurityMatrixIT extends IntegrationTest {
               .content(
                   json.writeValueAsString(Map.of("name", "Editado", "price", 200, "version", 0)));
       case PRICES -> get("/internal/catalog/prices").param("ids", product.toString());
+      case PRODUCTS -> get("/internal/catalog/products").param("ids", product.toString());
       case STOCK ->
           put("/internal/catalog/stock")
               .contentType(MediaType.APPLICATION_JSON)

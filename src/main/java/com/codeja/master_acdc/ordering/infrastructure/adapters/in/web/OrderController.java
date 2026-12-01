@@ -3,11 +3,10 @@ package com.codeja.master_acdc.ordering.infrastructure.adapters.in.web;
 import com.codeja.master_acdc.ordering.application.port.CancelOrderCommand;
 import com.codeja.master_acdc.ordering.application.port.CancelOrderUseCase;
 import com.codeja.master_acdc.ordering.application.port.CreateOrderUseCase;
-import com.codeja.master_acdc.ordering.application.port.GetOrderUseCase;
+import com.codeja.master_acdc.ordering.application.port.GetOrderDetailUseCase;
 import com.codeja.master_acdc.ordering.application.port.ListOrdersByStatusUseCase;
 import com.codeja.master_acdc.ordering.application.port.OrderDetail;
 import com.codeja.master_acdc.ordering.application.port.PlaceOrderCommand;
-import com.codeja.master_acdc.ordering.domain.model.OrderReadScope;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -25,13 +24,13 @@ class OrderController {
   private final CreateOrderUseCase createOrderUseCase;
   private final CancelOrderUseCase cancelOrderUseCase;
   private final ListOrdersByStatusUseCase listOrdersByStatusUseCase;
-  private final GetOrderUseCase getOrderUseCase;
+  private final GetOrderDetailUseCase getOrderUseCase;
 
   public OrderController(
       CreateOrderUseCase createOrderUseCase,
       CancelOrderUseCase cancelOrderUseCase,
       ListOrdersByStatusUseCase listOrdersByStatusUseCase,
-      GetOrderUseCase getOrderUseCase) {
+      GetOrderDetailUseCase getOrderUseCase) {
     this.createOrderUseCase = createOrderUseCase;
     this.cancelOrderUseCase = cancelOrderUseCase;
     this.listOrdersByStatusUseCase = listOrdersByStatusUseCase;
@@ -52,9 +51,8 @@ class OrderController {
   }
 
   @GetMapping(value = "/api/orders/{id}", produces = "application/json")
-  public OrderResponse detail(@PathVariable("id") String id) {
-    return OrderWebMapper.response(
-        getOrderUseCase.get(OrderWebMapper.orderId(id), OrderReadScope.None.INSTANCE));
+  public OrderDetailResponse detail(@PathVariable("id") String id) {
+    return OrderWebMapper.detail(getOrderUseCase.get(OrderWebMapper.orderId(id)));
   }
 
   @PostMapping(value = "/api/orders", produces = "application/json")

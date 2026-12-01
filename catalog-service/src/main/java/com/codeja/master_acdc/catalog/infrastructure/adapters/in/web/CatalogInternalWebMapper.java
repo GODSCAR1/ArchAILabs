@@ -1,6 +1,7 @@
 package com.codeja.master_acdc.catalog.infrastructure.adapters.in.web;
 
 import com.codeja.master_acdc.catalog.domain.model.CatalogPrice;
+import com.codeja.master_acdc.catalog.domain.model.CatalogProductSummary;
 import com.codeja.master_acdc.catalog.domain.model.StockLevel;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
@@ -20,6 +21,17 @@ final class CatalogInternalWebMapper {
         .map(request -> new StockLevel(request.productId(), request.available()))
         .toList();
   }
+
+  static List<ProductResponse> products(List<CatalogProductSummary> products) {
+    return products.stream()
+        .map(product -> new ProductResponse(product.id(), product.sku(), product.name()))
+        .toList();
+  }
+
+  record ProductResponse(
+      @Schema(requiredMode = Schema.RequiredMode.REQUIRED) UUID id,
+      @Schema(requiredMode = Schema.RequiredMode.REQUIRED) String sku,
+      @Schema(requiredMode = Schema.RequiredMode.REQUIRED) String name) {}
 
   record PriceResponse(
       @Schema(requiredMode = Schema.RequiredMode.REQUIRED) UUID id,

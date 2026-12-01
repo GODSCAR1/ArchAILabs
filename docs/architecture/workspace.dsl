@@ -78,7 +78,8 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         administrador -> tienda.api.identidad "Gestiona cuentas" "HTTP/JSON"
         administrador -> tienda.api.exportaciones "Descarga exportaciones" "HTTP"
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/catalog/CatalogClient.java
-        consultaPrecios = tienda.api.pedidos -> tienda.catalogo "Consulta precios con JWT del usuario" "HTTP/JSON"
+        // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/catalog/CatalogProductsClient.java
+        consultaPrecios = tienda.api.pedidos -> tienda.catalogo "Consulta precios y nombres con JWT del usuario" "HTTP/JSON"
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/persistence/OrderConfirmationRelay.java
         relayStock = tienda.api.pedidos -> tienda.api.inventario "Solicita publicar el stock desde el relay" "inventory.api.StockProjection" "Deuda"
         // src/main/java/com/codeja/master_acdc/inventory/infrastructure/adapters/out/http/CatalogStockClient.java

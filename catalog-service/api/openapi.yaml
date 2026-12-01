@@ -140,6 +140,29 @@ paths:
           description: OK
       tags:
       - catalog-internal-controller
+  /internal/catalog/products:
+    get:
+      operationId: products
+      parameters:
+      - in: query
+        name: ids
+        required: true
+        schema:
+          type: array
+          items:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ProductResponse"
+          description: OK
+      tags:
+      - catalog-internal-controller
   /internal/catalog/stock:
     put:
       operationId: stock
@@ -317,6 +340,20 @@ components:
         count:
           type: integer
           format: int64
+    ProductResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        sku:
+          type: string
+      required:
+      - id
+      - name
+      - sku
     ProductReviewPageResponse:
       type: object
       properties:
