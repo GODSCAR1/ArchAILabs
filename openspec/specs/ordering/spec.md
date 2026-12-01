@@ -325,3 +325,35 @@ El sistema SHALL reconocer PAYING en el detalle y como valor exacto del filtro d
 #### Scenario: Listado de pedidos en pago
 - **WHEN** CUSTOMER solicita GET `/api/orders?status=PAYING` con pedidos propios y ajenos en ese estado
 - **THEN** responde HTTP 200 con solo los propios; pedidos y stock no cambian
+
+### Requirement: Creación y lectura independientes del catálogo
+El sistema SHALL permitir crear, consultar el detalle y listar pedidos por estado aunque catálogo esté caído, manteniendo permisos, propiedad y validaciones existentes. La creación SHALL reservar contra Inventario sin consultar precios; el fallo de precios SHALL producirse al confirmar, no al crear. Una pasada fallida de reconciliación SHALL no interrumpir estas operaciones.
+
+#### Scenario: Crear pedido con catálogo caído
+- **GIVEN** catálogo está parado, una cuenta CUSTOMER con cliente asociado y un producto con stock suficiente en Inventario
+- **WHEN** el cliente crea el pedido mediante POST `/api/orders` a través del gateway
+- **THEN** recibe HTTP 201 con id, status PENDING y líneas sin customerId; reserva únicamente las unidades solicitadas y no necesita precios de catálogo
+
+#### Scenario: Consultar pedidos con catálogo caído
+- **GIVEN** catálogo está parado y existen pedidos propios y ajenos
+- **WHEN** CUSTOMER consulta por el gateway GET `/api/orders/{id}` de un pedido propio y GET `/api/orders?status=PENDING`
+- **THEN** ambas respuestas son HTTP 200, contienen solo pedidos visibles y conservan su formato; ningún pedido ni stock cambia
+
+### Requirement: Nombres actuales en el detalle del pedido
+GET `/api/orders/{id}` SHALL incluir `productName` en cada línea y `catalogAvailable` en el pedido, conservando los campos y controles de acceso existentes. Los nombres SHALL reflejar el catálogo actual y no modificar el pedido ni el stock.
+
+#### Scenario: Detalle con nombres actuales
+- **WHEN** un usuario autorizado consulta un pedido visible y Catálogo devuelve sus productos
+- **THEN** responde HTTP 200 con el nombre actual de cada producto y `catalogAvailable: true`; pedido y stock no cambian
+
+#### Scenario: Producto del pedido inexistente en Catálogo
+- **WHEN** un usuario autorizado consulta un pedido visible y Catálogo responde sin uno de sus productos
+- **THEN** responde HTTP 200 con `productName: null` en esa línea y `catalogAvailable: true`, conservando los nombres encontrados; pedido y stock no cambian
+
+#### Scenario: Catálogo no disponible en el detalle
+- **WHEN** un usuario autorizado consulta un pedido visible y Catálogo no responde
+- **THEN** responde HTTP 200 con `productName: null` en todas las líneas y `catalogAvailable: false`; pedido y stock no cambian
+
+#### Scenario: Detalle ajeno sigue protegido
+- **WHEN** un cliente consulta un pedido ajeno
+- **THEN** responde HTTP 404 con type `https://api.master-acdc.dev/problems/order-not-found`; pedido y stock no cambian
