@@ -441,3 +441,17 @@ Verificación independiente del 30-11-2026: `openspec validate add-compose-stack
 y `bash ./verify-quality.sh --fast` terminaron correctamente. El Verify cubrió specs, capas
 de calidad y pipelines de los servicios; la validación Structurizr y la aceptación Compose
 descritas arriba se ejecutaron por separado. No se añadieron ni modificaron tests `*IT`.
+
+## Proteger el loop (paso 9)
+
+- Guide: `AGENTS.md` tiene la sección «Clientes HTTP entre servicios» (plantilla, reglas con su
+  verificador y tabla de dependencias síncronas con timeout y fallo) y la regla de contratos.
+- Verify (arquitectura): `core_does_not_depend_on_http_clients` en el `HexagonalArchitectureTest` de los
+  tres servicios. La regla previa de frameworks no cubría el `HttpClient` del JDK (`java.*` está permitido).
+- Zona protegida: `.spectral.yaml`, y en el gateway `GatewayRoutes`, `GatewaySecurity`,
+  `GatewayIdentityHeadersFilter` y `application.yaml` (plugin de OpenCode y hook de Claude).
+- Deuda detectada al escribir la tabla: la descarga del JWKS en catalog-service, payments-service y el
+  gateway no tiene timeouts propios (cliente por defecto del decoder). Con la clave en caché no afecta;
+  si hay que refrescarla y ordering-service se cuelga sin caerse, la validación de tokens de los tres
+  servicios puede quedarse esperando. Arreglarlo toca la seguridad de los tres servicios (en el gateway,
+  zona protegida): change propio.
