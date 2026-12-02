@@ -275,3 +275,25 @@ mantiene la excepción acotada del párrafo anterior.
 
 `--full` (contratos, Structurizr, PIT de pricing y de proyectores, IT de
 proyecciones) queda pendiente de la revisión humana y del cierre de la ventana.
+
+## Paso 8 a mano con Docker Compose (2 de diciembre de 2026)
+
+Stack completo con `COMPOSE_DISABLE_ENV_FILE=1` y las variables de `~/.acdc-secrets/compose.env.sh`
+(volúmenes nuevos: sin pedidos anteriores a V12, así que no hubo eventos `order.imported.v1`).
+Preparación: `docker/verify-compose.sh` en verde tras dos ajustes del script, que seguía en el
+contrato del lab S23: `ordering-service` depende también de `mongo`, y la lectura del pedido
+pagado espera a que la vista converja (consistencia eventual). `compose.yaml` acepta
+`SHOP_PROJECTIONS_ENABLED` y el nombre/colección de la proyección de resúmenes para estas pruebas.
+Los cinco comandos los ejecuta `docker/lab-s21-commands.sh` (crear A, confirmar A, crear B,
+cancelar B, crear C) sin leer ninguna vista.
+
+| Prueba | Procedimiento | Resultado |
+|---|---|---|
+| Parada | `SHOP_PROJECTIONS_ENABLED=false`, cinco comandos, reactivar | Parado: checkpoints 3/3 con `max(id)` = 9 (6 eventos pendientes). Reactivado: 9/9 en menos de 5 s; A PAID v3, B CANCELLED v2, C PENDING v1, con historial y fechas de los eventos |
+| Reconstrucción v2 | Fila `order-summaries-v2` a 0 y proyección hacia `order_summaries_v2` | Alcanzó 9 en menos de 5 s; comparación documento a documento con `order_summaries`: 4 = 4, idénticas |
+| Reinicio del checkpoint | Parar, vaciar `order_details`, `last_event_id = 0`, reactivar | 4 documentos antes y después, checkpoint de nuevo en 9 y JSON de la colección idéntico byte a byte (historiales incluidos) |
+
+El orden de la tercera prueba importa: con la proyección activa, el runner puede avanzar el
+checkpoint antes de vaciar la colección y la vista no se rellena entera (pista del lab). Las tres
+pruebas están además automatizadas en `OrderProjectionRecoveryIT` y `OrderProjectionRebuildIT`,
+que forman parte de `verify-quality.sh --full`.

@@ -14,7 +14,7 @@ services = config["services"]
 expected = {
     "postgres": set(), "mongo": set(), "redis-ordering": set(), "redis-catalog": set(),
     "catalog-service": {"mongo", "redis-catalog"}, "payments-service": {"postgres"},
-    "ordering-service": {"postgres", "redis-ordering", "catalog-service", "payments-service"},
+    "ordering-service": {"postgres", "redis-ordering", "mongo", "catalog-service", "payments-service"},
     "gateway": {"ordering-service", "catalog-service", "payments-service"},
 }
 assert set(services) == set(expected), "servicios inesperados"
@@ -99,7 +99,17 @@ order = request("POST", "/api/orders", 201,
                 {"lines": [{"productId": product, "quantity": 2}]}, customer_token)["id"]
 paid = request("POST", f"/api/orders/{order}/confirmation", 200, token=customer_token)
 assert paid["status"] == "PAID"
-assert request("GET", f"/api/orders/{order}", 200, token=customer_token)["status"] == "PAID"
+# Lab S21 (ADR 0018): la lectura sale de la vista, con consistencia eventual; se espera a que converja.
+deadline = time.monotonic() + 60
+while True:
+    try:
+        if request("GET", f"/api/orders/{order}", 200, token=customer_token)["status"] == "PAID":
+            break
+    except AssertionError:
+        pass
+    if time.monotonic() >= deadline:
+        raise AssertionError("La vista del pedido no convergió a PAID")
+    time.sleep(1)
 assert sql("SELECT available FROM stock WHERE product_id = :'id'::uuid;", id=product) == "3"
 assert sql("SELECT count(*) FROM payments.authorizations WHERE subject = :'customer' "
            "AND idempotency_key = :'key' AND result = 'AUTHORIZED';",
