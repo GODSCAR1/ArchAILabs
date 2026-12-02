@@ -14,6 +14,11 @@ pagos. Las relaciones entre servicios van por HTTP; las de dentro de la raíz si
 esquema `payments` (usuario propio de PostgreSQL); la clave de idempotencia es única por sujeto del JWT.
 Ningún otro servicio ni módulo accede a esa tabla. El intento de pago (`OrderPayments`) sigue en `ordering`.
 
+**Datos de ordering para CQRS (lab S21, ADR 0018):** `ordering` es dueño de `outbox_event` (todos los eventos
+del pedido, con su versión; no se borran filas), `projection_checkpoint` y `projection_failure`, y de las
+colecciones de MongoDB de sus read models (`order_summaries`, `order_details` y sus versiones `_v2`). Ningún
+otro módulo ni servicio las lee ni las escribe: quien necesite estos datos reacciona a los eventos.
+
 ## Contextos
 
 | Contexto | Módulo | Responsabilidad | Agregados | Subdominio |

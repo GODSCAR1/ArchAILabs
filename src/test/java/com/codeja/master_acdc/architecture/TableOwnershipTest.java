@@ -36,6 +36,10 @@ class TableOwnershipTest {
           Map.entry("order_lines", "ordering"),
           Map.entry("customers", "ordering"),
           Map.entry("order_confirmation_outbox", "ordering"),
+          // CQRS de ordering (lab S21, docs/domain/context-map.md)
+          Map.entry("outbox_event", "ordering"),
+          Map.entry("projection_checkpoint", "ordering"),
+          Map.entry("projection_failure", "ordering"),
           Map.entry("user_account", "identity"),
           Map.entry("refresh_token", "identity"),
           Map.entry("password_reset_token", "identity"),
