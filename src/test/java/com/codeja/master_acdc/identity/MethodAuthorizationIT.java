@@ -70,7 +70,8 @@ class MethodAuthorizationIT extends IdentityIntegrationSupport {
   @Autowired
   private com.codeja.master_acdc.ordering.application.port.CancelOrderUseCase cancelOrder;
 
-  @Autowired private com.codeja.master_acdc.ordering.application.port.GetOrderUseCase getOrder;
+  @Autowired
+  private com.codeja.master_acdc.ordering.application.port.GetOrderDetailUseCase getOrder;
 
   @Autowired
   private com.codeja.master_acdc.ordering.application.port.ListOrdersByStatusUseCase listOrders;
@@ -143,7 +144,8 @@ class MethodAuthorizationIT extends IdentityIntegrationSupport {
             () ->
                 getOrder.get(
                     null,
-                    com.codeja.master_acdc.ordering.domain.model.OrderReadScope.Global.INSTANCE))
+                    com.codeja.master_acdc.ordering.domain.model.OrderReadScope.Global.INSTANCE,
+                    null))
         .isInstanceOf(AccessDeniedException.class);
     verifyNoInteractions(spiedOrderActor, spiedOrders);
   }

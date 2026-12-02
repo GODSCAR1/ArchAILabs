@@ -1,0 +1,2 @@
+# Dependencias de los scripts de Python de AC/DC (lab S21): parser XML endurecido para los informes PIT.
+defusedxml==0.7.1

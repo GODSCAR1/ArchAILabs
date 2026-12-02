@@ -11,11 +11,19 @@ import com.tngtech.archunit.lang.ArchRule;
     packages = "com.codeja.master_acdc",
     importOptions = ImportOption.DoNotIncludeTests.class)
 class CatalogMongoArchitectureTest {
+  // Lab S21 (ADR 0018): los read models de ordering también viven en MongoDB.
+  // Excepción acotada por una persona: el paquete readmodel y la configuración
+  // que le pasa el MongoTemplate. Nada más fuera de catalog.
   @ArchTest
   static final ArchRule mongo_dependencies_stay_in_catalog_infrastructure =
       noClasses()
           .that()
-          .resideOutsideOfPackage("com.codeja.master_acdc.catalog.infrastructure..")
+          .resideOutsideOfPackages(
+              "com.codeja.master_acdc.catalog.infrastructure..",
+              "com.codeja.master_acdc.ordering.infrastructure.adapters.out.readmodel..")
+          .and()
+          .doNotHaveFullyQualifiedName(
+              "com.codeja.master_acdc.ordering.infrastructure.config.OrderReadModelConfiguration")
           .should()
           .dependOnClassesThat()
           .resideInAnyPackage("org.springframework.data.mongodb..", "org.bson..");

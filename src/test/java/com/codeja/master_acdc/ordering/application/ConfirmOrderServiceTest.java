@@ -9,6 +9,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.codeja.master_acdc.ordering.application.port.ConfirmOrderCommand;
+import com.codeja.master_acdc.ordering.application.port.OrderDetail;
+import com.codeja.master_acdc.ordering.application.port.OrderPaymentPhasesUseCase;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotConfirmableException;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotFoundException;
 import com.codeja.master_acdc.ordering.domain.exception.PaymentDeclinedException;
@@ -34,14 +36,15 @@ class ConfirmOrderServiceTest {
   private final UUID customer = UUID.randomUUID();
   private final Order order =
       Order.restore(
-          id, customer, OrderStatus.PENDING, List.of(new OrderLine(UUID.randomUUID(), 2)));
+          id, customer, OrderStatus.PENDING, List.of(new OrderLine(UUID.randomUUID(), 2)), 1);
   private final PaymentAttempt attempt = new PaymentAttempt(new BigDecimal("100"), 0);
   private final OrderRepository orders = mock(OrderRepository.class);
   private final OrderPayments payments = mock(OrderPayments.class);
   private final OrderAmountCalculator amounts = mock(OrderAmountCalculator.class);
   private final PaymentGateway gateway = mock(PaymentGateway.class);
+  private final OrderPaymentPhasesUseCase phases = mock(OrderPaymentPhasesUseCase.class);
   private final ConfirmOrderService service =
-      new ConfirmOrderService(orders, payments, amounts, gateway);
+      new ConfirmOrderService(orders, payments, amounts, gateway, phases);
 
   @Test
   @DisplayName("El reintento reutiliza el importe ya fijado")
@@ -49,14 +52,15 @@ class ConfirmOrderServiceTest {
     prepare();
     when(payments.fixedAmount(id, customer)).thenReturn(Optional.of(attempt.amount()));
     when(gateway.authorize(id, attempt)).thenReturn(PaymentResult.AUTHORIZED);
-    Order paid = Order.restore(id, customer, OrderStatus.PAID, order.lines());
+    var paid = new OrderDetail(id, OrderStatus.PAID, order.lines(), 3);
+    when(phases.settle(new ConfirmOrderCommand(id, customer))).thenReturn(paid);
 
     var result = service.confirm(new ConfirmOrderCommand(id, customer));
     assertThat(result.id()).isEqualTo(paid.id());
     assertThat(result.status()).isEqualTo(OrderStatus.PAID);
     assertThat(result.lines()).isEqualTo(paid.lines());
-    assertThat(order.status()).isEqualTo(OrderStatus.PAID);
-    verify(payments).settle(order);
+    assertThat(result).isEqualTo(paid);
+    verify(phases).settle(new ConfirmOrderCommand(id, customer));
     verify(amounts, never()).calculate(any());
   }
 
@@ -69,7 +73,7 @@ class ConfirmOrderServiceTest {
 
     assertThatThrownBy(() -> service.confirm(new ConfirmOrderCommand(id, customer)))
         .isInstanceOf(PaymentDeclinedException.class);
-    verify(payments).abandonAttempt(id, customer, true);
+    verify(phases).abandon(new ConfirmOrderCommand(id, customer), true);
   }
 
   @Test
@@ -82,7 +86,7 @@ class ConfirmOrderServiceTest {
 
     assertThatThrownBy(() -> service.confirm(new ConfirmOrderCommand(id, customer)))
         .isInstanceOf(PaymentTimeoutException.class);
-    verify(payments).abandonAttempt(id, customer, false);
+    verify(phases).abandon(new ConfirmOrderCommand(id, customer), false);
   }
 
   @Test
@@ -97,7 +101,7 @@ class ConfirmOrderServiceTest {
   @DisplayName("Un pedido no pendiente no inicia autorización")
   void should_reject_confirmation_when_order_is_not_pending() {
     when(orders.findByIdAndCustomerId(id, customer))
-        .thenReturn(Optional.of(Order.restore(id, customer, OrderStatus.PAYING, order.lines())));
+        .thenReturn(Optional.of(Order.restore(id, customer, OrderStatus.PAYING, order.lines(), 2)));
 
     assertThatThrownBy(() -> service.confirm(new ConfirmOrderCommand(id, customer)))
         .isInstanceOf(OrderNotConfirmableException.class);
@@ -106,6 +110,6 @@ class ConfirmOrderServiceTest {
 
   private void prepare() {
     when(orders.findByIdAndCustomerId(id, customer)).thenReturn(Optional.of(order));
-    when(payments.startAttempt(id, customer, attempt.amount())).thenReturn(attempt);
+    when(phases.start(new ConfirmOrderCommand(id, customer), attempt.amount())).thenReturn(attempt);
   }
 }

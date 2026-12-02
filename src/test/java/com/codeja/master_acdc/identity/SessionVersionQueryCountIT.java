@@ -7,7 +7,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.codeja.master_acdc.OrderBearer;
 import com.codeja.master_acdc.identity.domain.port.AccessTokenIssuer;
-import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import java.util.UUID;
 import java.util.stream.IntStream;
@@ -20,16 +19,13 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.transaction.annotation.Transactional;
 
-@Transactional
 class SessionVersionQueryCountIT extends IdentityIntegrationSupport {
   @Autowired JdbcTemplate jdbc;
   @Autowired AccessTokenIssuer issuer;
   @Autowired JwtDecoder decoder;
   @Autowired MockMvc mvc;
   @Autowired StringRedisTemplate redis;
-  @Autowired EntityManager entityManager;
   @Autowired EntityManagerFactory factory;
 
   @Test
@@ -43,6 +39,7 @@ class SessionVersionQueryCountIT extends IdentityIntegrationSupport {
         IntStream.range(0, 120)
             .mapToObj(index -> new Object[] {UUID.randomUUID(), owner})
             .toList());
+    projectFixtureOrders(java.util.Map.of());
     var before = jdbc.queryForList("select * from orders where customer_id=? order by id", owner);
     try (var counter =
         new SessionVersionCommandCounter((LettuceConnectionFactory) redis.getConnectionFactory())) {
@@ -96,8 +93,6 @@ class SessionVersionQueryCountIT extends IdentityIntegrationSupport {
   }
 
   private void clearStatistics() {
-    entityManager.flush();
-    entityManager.clear();
     factory.unwrap(SessionFactory.class).getStatistics().clear();
     SqlCapture.start();
   }

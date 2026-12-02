@@ -6,6 +6,8 @@ case "${1:---fast}" in
   *) echo "uso: verify-quality.sh --fast | --full" >&2; exit 64 ;;
 esac
 export OPENSPEC_TELEMETRY=0
+# Lab S21: marca de inicio; los gates que leen informes de target/ solo aceptan los posteriores.
+ACDC_RUN_STAMP=$(mktemp)
 echo "▶ Ventana de la zona protegida (lab S23)"
 WINDOW_OPEN=$(tr -d '\r' < .acdc/protected-window.txt 2>/dev/null | grep -vE '^[[:space:]]*(#|$)' || true)
 if [[ -n "$WINDOW_OPEN" ]]; then
@@ -364,3 +366,29 @@ fi
 # S13: + gitleaks + semgrep (capa 2)
 # S14: + PIT (--full) → S15: capa 3 de pricing
 # S18: + ArchUnit (src/test/java/com/codeja/master_acdc/architecture/, con los tests unitarios)
+# S21: + CQRS de ordering (IT de proyecciones y mutante del filtro de versión, ADR 0018).
+# Lo escribe y lo mantiene una persona: el agente no edita este bloque ni el script de mutantes.
+if [[ "${1:---fast}" == "--full" ]]; then
+  echo "▶ CQRS de ordering: IT de proyecciones y mutante del filtro de versión (lab S21, ADR 0018)"
+  # -newer: solo cuentan informes de este --full (sin clean, target/ conserva los de ejecuciones anteriores).
+  for it in OrderSummaryProjectorIT OrderDetailProjectorIT OrderProjectionRunnerIT \
+            OrderReadModelMigrationIT OrderProjectionRecoveryIT OrderProjectionRebuildIT \
+            OrderReadModelIndexesIT MongoOrderSummariesIT MongoOrderDetailsIT OrderMinVersionIT \
+            DailySalesProjectorIT DailySalesIndexesIT DailySalesProjectionRunnerIT \
+            DailySalesRebuildIT DailySalesCheckpointMigrationIT; do
+    find target/failsafe-reports -name "TEST-*.$it.xml" -newer "$ACDC_RUN_STAMP" -print -quit | grep -q . \
+      || { echo "AC/DC: $it no se ejecutó en este --full (sin informe nuevo). Si se renombró o borró, una persona actualiza esta lista." >&2; exit 1; }
+  done
+  PY=""
+  for c in python3 python; do command -v "$c" >/dev/null && "$c" -c 'import sys' 2>/dev/null && { PY=$c; break; }; done
+  [[ -n "$PY" ]] || { echo "AC/DC: falta Python 3 para comprobar el mutante de versión." >&2; exit 1; }
+  "$PY" -c 'import defusedxml' 2>/dev/null \
+    || { echo "AC/DC: falta defusedxml (parser XML endurecido). Instálalo: $PY -m pip install -r scripts/requirements.txt" >&2; exit 1; }
+  "$PY" scripts/check-order-projection-mutations.py --self-test
+  if [[ "${GITHUB_ACTIONS:-}" == "true" && "${ACDC_LAYER3_IN_OWN_JOB:-}" == "true" ]]; then
+    echo "  (CI: el PIT de proyecciones se ejecuta en el job mutation-testing)"
+  else
+    ./mvnw -B -q test-compile org.pitest:pitest-maven:mutationCoverage@pit-order-projections
+    "$PY" scripts/check-order-projection-mutations.py
+  fi
+fi

@@ -60,6 +60,7 @@ abstract class AuthHttpSupport extends IdentityIntegrationSupport {
         customer,
         foreign,
         UUID.randomUUID());
+    projectFixtureOrders(java.util.Map.of());
     try {
       mvc.perform(
               org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/orders")

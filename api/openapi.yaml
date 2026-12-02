@@ -205,7 +205,7 @@ paths:
                   $ref: "#/components/schemas/OrderSummaryResponse"
           description: OK
       tags:
-      - order-controller
+      - order-query-controller
     post:
       operationId: create
       requestBody:
@@ -221,8 +221,15 @@ paths:
               schema:
                 $ref: "#/components/schemas/OrderResponse"
           description: Pedido creado
+          headers:
+            ETag:
+              description: Versión final del pedido entre comillas
+              schema:
+                type: string
+                example: '"1"'
+              style: simple
       tags:
-      - order-controller
+      - order-command-controller
   /api/orders/{id}:
     get:
       operationId: detail
@@ -232,15 +239,41 @@ paths:
         required: true
         schema:
           type: string
+      - description: Versión mínima obtenida del ETag del comando
+        in: query
+        name: minVersion
+        required: false
+        schema:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
       responses:
         "200":
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/OrderDetailResponse"
-          description: OK
+          description: "Snapshot completo, eventualmente consistente"
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: minVersion no es un entero positivo soportado
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: La proyección aún no alcanza minVersion
+          headers:
+            Retry-After:
+              schema:
+                type: string
+                example: "1"
+              style: simple
       tags:
-      - order-controller
+      - order-query-controller
   /api/orders/{id}/cancellation:
     post:
       operationId: cancel
@@ -256,9 +289,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OrderResponse"
-          description: OK
+          description: Pedido cancelado
+          headers:
+            ETag:
+              description: Versión final del pedido entre comillas
+              schema:
+                type: string
+                example: '"2"'
+              style: simple
       tags:
-      - order-controller
+      - order-command-controller
   /api/orders/{id}/confirmation:
     post:
       operationId: confirm
@@ -274,7 +314,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OrderResponse"
-          description: OK
+          description: Pedido confirmado
+          headers:
+            ETag:
+              description: Versión final del pedido entre comillas
+              schema:
+                type: string
+                example: '"3"'
+              style: simple
       tags:
       - order-confirmation-controller
   /api/orders/{id}/refund:
@@ -292,7 +339,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OrderResponse"
-          description: OK
+          description: Pedido reembolsado
+          headers:
+            ETag:
+              description: Versión final del pedido entre comillas
+              schema:
+                type: string
+                example: '"4"'
+              style: simple
       tags:
       - order-refund-controller
   /api/products/{id}/reservations:
@@ -496,6 +550,26 @@ components:
       properties:
         email:
           type: string
+    ProblemDetail:
+      type: object
+      properties:
+        detail:
+          type: string
+        instance:
+          type: string
+          format: uri
+        properties:
+          type: object
+          additionalProperties:
+            type: object
+        status:
+          type: integer
+          format: int32
+        title:
+          type: string
+        type:
+          type: string
+          format: uri
     RegisterRequest:
       type: object
       properties:

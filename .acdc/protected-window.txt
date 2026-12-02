@@ -1,6 +1,6 @@
-# Lab S23 — ventana acotada de la zona protegida.
+# Lab S21 — ventana acotada de la zona protegida.
 # Rutas EXACTAS que el agente puede editar mientras esta lista no esté vacía. La abre y la cierra una
 # persona; verify-quality.sh --full falla mientras haya rutas. Cada diff se revisa antes del commit.
-# Cerrada tras el paso 8: OrderApiCharacterizationIT solo cambia el caso del detalle (stub de
-# /internal/catalog/products y expectativa con productName y catalogAvailable); isStrictlyEqualTo intacto.
-# Revisado por una persona.
+# Cerrada tras el apply de add-daily-sales-read-model. Revisado por una persona: SchemaIT espera V14; el
+# mapa de contextos y el ADR 0018 registran las colecciones de daily_sales; IntegrationTest no cambió (la
+# fila daily-sales la insertan sus IT, porque IntegrationTestInfrastructureIT exige dos checkpoints).

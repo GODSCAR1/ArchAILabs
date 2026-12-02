@@ -24,6 +24,9 @@ class OrderJpaEntity {
   @Column(nullable = false, length = 16)
   private String status;
 
+  @Column(nullable = false)
+  private int version;
+
   @ElementCollection(fetch = FetchType.LAZY)
   @CollectionTable(name = "order_lines", joinColumns = @JoinColumn(name = "order_id"))
   private List<OrderLineJpaEmbeddable> lines = new ArrayList<>();
@@ -42,10 +45,15 @@ class OrderJpaEntity {
     return lines;
   }
 
-  OrderJpaEntity(UUID id, UUID customerId, String status) {
+  OrderJpaEntity(UUID id, UUID customerId, String status, int version) {
     this.id = id;
     this.customerId = customerId;
     this.status = status;
+    this.version = version;
+  }
+
+  int version() {
+    return version;
   }
 
   String status() {

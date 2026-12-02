@@ -43,31 +43,54 @@ class OrderDetailIT extends IdentityIntegrationSupport {
   }
 
   @Test
-  @DisplayName("Detalle con nombres actuales")
-  void should_include_current_names_when_catalog_returns_products() throws Exception {
-    stubCatalog(200, "[{\"id\":\"" + product + "\",\"sku\":\"SKU\",\"name\":\"Actual\"}]");
+  @DisplayName("Detalle conserva nombres aunque cambie Catálogo")
+  void should_keep_captured_names_when_catalog_names_change() throws Exception {
+    projectFixtureOrders(java.util.Map.of(product, "Actual"));
+    stubCatalog(200, "[{\"id\":\"" + product + "\",\"sku\":\"SKU\",\"name\":\"Nuevo\"}]");
     detail(order.toString(), owner, "CUSTOMER")
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.catalogAvailable").value(true))
         .andExpect(jsonPath("$.lines[0].productName").value("Actual"));
+    wiremock().verifyThat(0, getRequestedFor(urlPathEqualTo("/internal/catalog/products")));
     unchanged();
   }
 
   @Test
-  @DisplayName("Producto del pedido inexistente en Catálogo")
-  void should_keep_catalog_available_when_product_is_missing() throws Exception {
-    stubCatalog(200, "[]");
+  @DisplayName("Captura parcial conserva los nombres disponibles")
+  void should_keep_available_names_when_capture_is_partial() throws Exception {
+    UUID missing = UUID.randomUUID();
+    jdbc.update(
+        "insert into order_lines(order_id,product_id,quantity) values (?,?,2)", order, missing);
+    projectFixtureOrders(java.util.Map.of(product, "Capturado"));
+    detail(order.toString(), owner, "CUSTOMER")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.catalogAvailable").value(false))
+        .andExpect(
+            jsonPath("$.lines[?(@.productId == '" + product + "')].productName")
+                .value(org.hamcrest.Matchers.contains("Capturado")))
+        .andExpect(
+            jsonPath("$.lines[?(@.productId == '" + missing + "')].productName")
+                .value(org.hamcrest.Matchers.contains(org.hamcrest.Matchers.nullValue())));
+    unchanged();
+  }
+
+  @Test
+  @DisplayName("Caída actual de Catálogo no altera nombres capturados")
+  void should_keep_snapshot_when_catalog_is_unavailable() throws Exception {
+    projectFixtureOrders(java.util.Map.of(product, "Capturado"));
+    stubCatalog(503, "{}");
     detail(order.toString(), owner, "CUSTOMER")
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.catalogAvailable").value(true))
-        .andExpect(jsonPath("$.lines[0].productName").value(org.hamcrest.Matchers.nullValue()));
+        .andExpect(jsonPath("$.lines[0].productName").value("Capturado"));
+    wiremock().verifyThat(0, getRequestedFor(urlPathEqualTo("/internal/catalog/products")));
     unchanged();
   }
 
   @Test
-  @DisplayName("Catálogo no disponible en el detalle")
-  void should_degrade_detail_when_catalog_is_unavailable() throws Exception {
-    stubCatalog(503, "{}");
+  @DisplayName("Pedido importado no inventa nombres de producto")
+  void should_return_unknown_names_when_order_is_imported() throws Exception {
+    projectFixtureOrders(java.util.Map.of());
     detail(order.toString(), owner, "CUSTOMER")
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.catalogAvailable").value(false))
@@ -148,6 +171,7 @@ class OrderDetailIT extends IdentityIntegrationSupport {
   @Test
   @DisplayName("Usuario multirrol no puede cancelar un pedido ajeno")
   void should_keep_cancellation_owned_when_actor_also_has_global_reading() throws Exception {
+    projectFixtureOrders(java.util.Map.of());
     String token = OrderBearer.issue(jdbc, issuer, UUID.randomUUID(), "CUSTOMER", "SUPPORT");
     mvc.perform(get("/api/orders/{id}", order).header("Authorization", "Bearer " + token))
         .andExpect(status().isOk());
@@ -173,6 +197,7 @@ class OrderDetailIT extends IdentityIntegrationSupport {
   }
 
   private ResultActions detail(String id, UUID customer, String... roles) throws Exception {
+    projectFixtureOrders(java.util.Map.of());
     return mvc.perform(
         get("/api/orders/{id}", id)
             .header("Authorization", "Bearer " + OrderBearer.issue(jdbc, issuer, customer, roles)));

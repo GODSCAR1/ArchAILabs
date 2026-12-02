@@ -3,12 +3,18 @@ package com.codeja.master_acdc.ordering.domain.model;
 import com.codeja.master_acdc.ordering.domain.event.OrderCancelled;
 import com.codeja.master_acdc.ordering.domain.event.OrderConfirmed;
 import com.codeja.master_acdc.ordering.domain.event.OrderEvent;
+import com.codeja.master_acdc.ordering.domain.event.OrderPaymentAbandoned;
+import com.codeja.master_acdc.ordering.domain.event.OrderPaymentStarted;
+import com.codeja.master_acdc.ordering.domain.event.OrderPlaced;
+import com.codeja.master_acdc.ordering.domain.event.OrderRefunded;
 import com.codeja.master_acdc.ordering.domain.exception.DuplicateProductException;
 import com.codeja.master_acdc.ordering.domain.exception.EmptyOrderException;
 import com.codeja.master_acdc.ordering.domain.exception.InvalidOrderException;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotCancellableException;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotConfirmableException;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotRefundableException;
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -22,17 +28,33 @@ public final class Order {
   private final UUID id;
   private final UUID customerId;
   private OrderStatus status;
+  private int version;
   private final List<OrderLine> lines;
   private final List<OrderEvent> events = new ArrayList<>();
 
-  private Order(UUID id, UUID customerId, OrderStatus status, List<OrderLine> lines) {
+  private Order(UUID id, UUID customerId, OrderStatus status, List<OrderLine> lines, int version) {
+    if (version < 1) {
+      throw new InvalidOrderException("order version must be positive");
+    }
     this.id = Objects.requireNonNull(id, "order id is required");
     this.customerId = Objects.requireNonNull(customerId, "customer id is required");
     this.status = Objects.requireNonNull(status, "order status is required");
     this.lines = List.copyOf(lines);
+    this.version = version;
   }
 
-  public static Order place(@Nullable UUID customerId, @Nullable List<OrderLine> lines) {
+  public static Order place(
+      @Nullable UUID customerId, @Nullable List<OrderLine> lines, OrderCreation creation) {
+    validatePlacement(customerId, lines);
+    if (customerId == null || lines == null) {
+      throw new InvalidOrderException("validated order data is required");
+    }
+    Order order = new Order(UUID.randomUUID(), customerId, OrderStatus.PENDING, lines, 1);
+    order.events.add(new OrderPlaced(order.id, customerId, 1, creation, order.lines));
+    return order;
+  }
+
+  public static void validatePlacement(@Nullable UUID customerId, @Nullable List<OrderLine> lines) {
     if (customerId == null) {
       throw new InvalidOrderException("customer id must not be null");
     }
@@ -45,11 +67,15 @@ public final class Order {
         throw new DuplicateProductException(line.productId());
       }
     }
-    return new Order(UUID.randomUUID(), customerId, OrderStatus.PENDING, lines);
   }
 
-  public static Order restore(UUID id, UUID customerId, OrderStatus status, List<OrderLine> lines) {
-    return new Order(id, customerId, status, lines);
+  public static Order restore(
+      UUID id, UUID customerId, OrderStatus status, List<OrderLine> lines, int version) {
+    return new Order(id, customerId, status, lines, version);
+  }
+
+  public int version() {
+    return version;
   }
 
   public UUID id() {
@@ -70,7 +96,7 @@ public final class Order {
 
   @Override
   public boolean equals(@Nullable Object other) {
-    return this == other || other instanceof Order order && id.equals(order.id);
+    return this == other || (other instanceof Order order && id.equals(order.id));
   }
 
   @Override
@@ -78,34 +104,61 @@ public final class Order {
     return id.hashCode();
   }
 
-  public void cancel() {
+  public void cancel(Instant occurredAt) {
     if (status != OrderStatus.PENDING && status != OrderStatus.PAID) {
       throw new OrderNotCancellableException(id, status);
     }
-    status = OrderStatus.CANCELLED;
-    events.add(new OrderCancelled(id, lines));
+    OrderStatus previous = status;
+    transitionTo(OrderStatus.CANCELLED);
+    events.add(new OrderCancelled(id, lines, version, occurredAt, previous));
   }
 
-  public void refund() {
+  public void refund(Instant occurredAt) {
     if (status != OrderStatus.PAID && status != OrderStatus.SHIPPED) {
       throw new OrderNotRefundableException(id);
     }
-    status = OrderStatus.REFUNDED;
+    OrderStatus previous = status;
+    transitionTo(OrderStatus.REFUNDED);
+    events.add(new OrderRefunded(id, version, occurredAt, previous));
   }
 
-  public void confirm() {
+  public void confirm(Instant occurredAt) {
+    validateConfirmation();
+    transitionTo(OrderStatus.PAYING);
+    events.add(new OrderPaymentStarted(id, version, occurredAt));
+  }
+
+  public void validateConfirmation() {
     if (status != OrderStatus.PENDING) {
       throw new OrderNotConfirmableException(id);
     }
-    status = OrderStatus.PAYING;
   }
 
-  public void registerPayment() {
+  public void registerPayment(Instant occurredAt, BigDecimal fixedAmount) {
     if (status != OrderStatus.PAYING) {
       throw new OrderNotConfirmableException(id);
     }
-    status = OrderStatus.PAID;
-    events.add(new OrderConfirmed(id, lines.stream().map(OrderLine::productId).toList()));
+    transitionTo(OrderStatus.PAID);
+    events.add(
+        new OrderConfirmed(
+            id,
+            lines.stream().map(OrderLine::productId).toList(),
+            version,
+            occurredAt,
+            fixedAmount));
+  }
+
+  public void abandonPayment(Instant occurredAt) {
+    if (status != OrderStatus.PAYING) {
+      throw new OrderNotConfirmableException(id);
+    }
+    transitionTo(OrderStatus.PENDING);
+    events.add(new OrderPaymentAbandoned(id, version, occurredAt));
+  }
+
+  private void transitionTo(OrderStatus next) {
+    version = Math.incrementExact(version);
+    status = next;
   }
 
   public List<OrderEvent> pullEvents() {

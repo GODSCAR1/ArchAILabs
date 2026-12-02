@@ -3,7 +3,12 @@ package com.codeja.master_acdc.ordering.infrastructure.adapters.out.events;
 import com.codeja.master_acdc.ordering.domain.event.OrderCancelled;
 import com.codeja.master_acdc.ordering.domain.event.OrderConfirmed;
 import com.codeja.master_acdc.ordering.domain.event.OrderEvent;
+import com.codeja.master_acdc.ordering.domain.event.OrderPaymentAbandoned;
+import com.codeja.master_acdc.ordering.domain.event.OrderPaymentStarted;
+import com.codeja.master_acdc.ordering.domain.event.OrderPlaced;
+import com.codeja.master_acdc.ordering.domain.event.OrderRefunded;
 import com.codeja.master_acdc.ordering.domain.port.PublishOrderEvents;
+import java.sql.Timestamp;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.context.ApplicationEventPublisher;
@@ -21,9 +26,25 @@ public final class OrderEventsAdapter implements PublishOrderEvents {
   @Override
   public void publish(List<OrderEvent> events) {
     for (OrderEvent event : events) {
+      var row = OrderEventMapper.toRow(event);
+      jdbc.update(
+          """
+          insert into outbox_event
+          (aggregate_id, aggregate_version, event_type, payload, occurred_at)
+          values (?, ?, ?, cast(? as jsonb), ?)
+          """,
+          row.aggregateId(),
+          row.version(),
+          row.type(),
+          row.payload(),
+          Timestamp.from(row.occurredAt()));
       switch (event) {
         case OrderCancelled cancelled -> publisher.publishEvent(cancelled);
         case OrderConfirmed confirmed -> append(confirmed);
+        case OrderPlaced ignored -> {}
+        case OrderPaymentStarted ignored -> {}
+        case OrderPaymentAbandoned ignored -> {}
+        case OrderRefunded ignored -> {}
       }
     }
   }
@@ -31,7 +52,9 @@ public final class OrderEventsAdapter implements PublishOrderEvents {
   private void append(OrderConfirmed event) {
     UUID[] ids = event.productIds().toArray(UUID[]::new);
     jdbc.update(
-        "insert into order_confirmation_outbox (id, order_id, product_ids) values (?, ?, ?)",
+        """
+        insert into order_confirmation_outbox (id, order_id, product_ids) values (?, ?, ?)
+        """,
         statement -> {
           statement.setObject(1, UUID.randomUUID());
           statement.setObject(2, event.orderId());

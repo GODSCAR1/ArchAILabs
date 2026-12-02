@@ -236,6 +236,23 @@ Spring Security 7 — APIs eliminadas (no las uses aunque aparezcan en ejemplos 
 - Las aristas `INFERRED`/`AMBIGUOUS` son hipótesis, y un nodo sin aristas no prueba que no se use (inyección por tipo, YAML): confírmalo en el código antes de borrar nada.
 - Tras modificar código, o si no encuentras algo recién creado, ejecuta `graphify update .` (sin coste de modelo).
 
+## Proyecciones de Pedidos (ADR 0018)
+
+- Puertos de consulta/proyección en `ordering.application.port`; los de comandos no se trasladan.
+- `readmodel` solo usa de dominio `OrderStatus`, `OrderReadScope` y sus anidados,
+  `OrderListingCriteria` y `OrderSummary`. Nunca agregado, eventos, domain.port ni HTTP.
+- El snapshot se completa atómicamente si falta, SIN comparar su versión; historial con
+  `$addToSet` y fecha del evento. Estado/version siempre juntos, con `version < aggregateVersion`,
+  al final. Nada de `save`, reemplazos, `$inc`, `$push` ni reloj del proyector para la historia.
+- Un evento antiguo sigue completando snapshot/historial; v3→v1 debe quedar completo en PAID/v3.
+  Los esqueletos no se entregan como detalle HTTP 200 ni aparecen en listados.
+- Checkpoint independiente, lock SKIP LOCKED hasta commit, errores saneados y sin borrar outbox.
+  Fallo de almacenamiento revierte progreso; nunca se clasifica como payload corrupto.
+- Reglas y pruebas previstas: `OrderingReadModelArchitectureTest`, IT de proyectores y runners.
+- Un change que cambia cómo se leen o escriben los pedidos (eventos, vistas, fixtures comunes) ejecuta
+  todos los IT de `ordering` e `identity` antes de darse por terminado: el `--fast` solo corre el gate de
+  identity y la caracterización, y en el lab S21 cuatro IT rotos solo aparecieron en el `--full`.
+
 ## Clientes HTTP entre servicios
 
 Referencia: [ADR 0017](docs/adr/0017-separacion-en-servicios-y-llamadas-sincronas.md).

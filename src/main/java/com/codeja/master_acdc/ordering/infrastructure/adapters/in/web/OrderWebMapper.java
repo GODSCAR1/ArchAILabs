@@ -59,15 +59,14 @@ final class OrderWebMapper {
   }
 
   public static OrderDetailResponse detail(OrderDetailWithNames detail) {
-    var order = detail.order();
     return new OrderDetailResponse(
-        order.id(),
-        order.status(),
-        order.lines().stream()
+        detail.id(),
+        detail.status(),
+        detail.lines().stream()
             .map(
                 line ->
                     new OrderDetailResponse.DetailLine(
-                        line.productId(), line.quantity(), detail.names().get(line.productId())))
+                        line.productId(), line.quantity(), line.productName()))
             .toList(),
         detail.catalogAvailable());
   }

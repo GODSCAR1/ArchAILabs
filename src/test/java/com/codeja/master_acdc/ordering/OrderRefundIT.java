@@ -1,9 +1,16 @@
 package com.codeja.master_acdc.ordering;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.codeja.master_acdc.ordering.domain.event.OrderCancelled;
+import com.codeja.master_acdc.ordering.domain.event.OrderRefunded;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -13,11 +20,6 @@ class OrderRefundIT extends OrderRefundSupport {
   @org.junit.jupiter.api.BeforeEach
   void clear_effect_observations() {
     org.mockito.Mockito.clearInvocations(spiedOrderEvents, spiedInventory);
-  }
-
-  @org.junit.jupiter.api.AfterEach
-  void verify_refund_has_no_inventory_or_cancellation_effects() {
-    org.mockito.Mockito.verifyNoInteractions(spiedOrderEvents, spiedInventory);
   }
 
   @ParameterizedTest
@@ -35,6 +37,12 @@ class OrderRefundIT extends OrderRefundSupport {
         .andExpect(jsonPath("$.lines[0].quantity").value(3));
     assertThat(statusOfOrder()).isEqualTo("REFUNDED");
     assertThat(stock()).isEqualTo(7);
+    verify(spiedOrderEvents, times(1))
+        .publish(
+            argThat(events -> events.size() == 1 && events.getFirst() instanceof OrderRefunded));
+    verify(spiedOrderEvents, never())
+        .publish(argThat(events -> events.stream().anyMatch(OrderCancelled.class::isInstance)));
+    verifyNoInteractions(spiedInventory);
   }
 
   @ParameterizedTest
@@ -48,6 +56,7 @@ class OrderRefundIT extends OrderRefundSupport {
             jsonPath("$.type").value("https://api.master-acdc.dev/problems/order-not-refundable"));
     assertThat(statusOfOrder()).isEqualTo(state);
     assertThat(stock()).isEqualTo(7);
+    verifyNoInteractions(spiedOrderEvents, spiedInventory);
   }
 
   @ParameterizedTest
@@ -61,5 +70,6 @@ class OrderRefundIT extends OrderRefundSupport {
             jsonPath("$.type").value("https://api.master-acdc.dev/problems/order-not-found"));
     assertThat(statusOfOrder()).isEqualTo("PAID");
     assertThat(stock()).isEqualTo(7);
+    verifyNoInteractions(spiedOrderEvents, spiedInventory);
   }
 }

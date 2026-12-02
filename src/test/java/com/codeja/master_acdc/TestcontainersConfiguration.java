@@ -16,6 +16,7 @@ import org.springframework.test.context.DynamicPropertyRegistrar;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.containers.output.Slf4jLogConsumer;
+import org.testcontainers.mongodb.MongoDBContainer;
 import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
 
@@ -62,6 +63,15 @@ public class TestcontainersConfiguration {
   PostgreSQLContainer<?> postgres() {
     return new PostgreSQLContainer<>("postgres:17-alpine")
         .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("container.postgres")))
+        .withReuse(true);
+  }
+
+  @Bean
+  @ServiceConnection
+  MongoDBContainer mongoContainer() {
+    return new MongoDBContainer(DockerImageName.parse("mongo:8"))
+        .withReplicaSet()
+        .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("container.mongo")))
         .withReuse(true);
   }
 

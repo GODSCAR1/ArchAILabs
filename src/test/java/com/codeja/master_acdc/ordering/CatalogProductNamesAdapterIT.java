@@ -9,11 +9,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.codeja.master_acdc.IntegrationTest;
 import com.codeja.master_acdc.OrderBearer;
 import com.codeja.master_acdc.identity.domain.port.AccessTokenIssuer;
-import com.codeja.master_acdc.ordering.application.GetOrderDetailService;
-import com.codeja.master_acdc.ordering.application.port.GetOrderUseCase;
+import com.codeja.master_acdc.ordering.application.PrepareOrderService;
+import com.codeja.master_acdc.ordering.application.port.OrderDetail;
+import com.codeja.master_acdc.ordering.application.port.PlaceOrderCommand;
+import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
+import com.codeja.master_acdc.ordering.domain.model.RequestedOrderLine;
 import com.codeja.master_acdc.ordering.domain.port.FindProductNames;
 import com.github.tomakehurst.wiremock.http.Fault;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -36,7 +42,6 @@ class CatalogProductNamesAdapterIT extends IntegrationTest {
   @Autowired private AccessTokenIssuer issuer;
   @Autowired private JwtDecoder decoder;
   @Autowired private FindProductNames products;
-  @Autowired private GetOrderUseCase orders;
 
   @AfterEach
   void clearAuthentication() {
@@ -113,7 +118,7 @@ class CatalogProductNamesAdapterIT extends IntegrationTest {
   }
 
   @Test
-  @DisplayName("Los errores HTTP degradan el detalle")
+  @DisplayName("Los errores HTTP dejan la captura de nombres incompleta")
   void should_report_unavailable_when_catalog_returns_errors() {
     authenticate();
     UUID id = UUID.randomUUID();
@@ -124,7 +129,7 @@ class CatalogProductNamesAdapterIT extends IntegrationTest {
   }
 
   @Test
-  @DisplayName("La lentitud y la conexión reiniciada degradan el detalle")
+  @DisplayName("La lentitud y la conexión reiniciada dejan la captura incompleta")
   void should_report_unavailable_when_transport_fails() {
     authenticate();
     UUID id = UUID.randomUUID();
@@ -165,34 +170,28 @@ class CatalogProductNamesAdapterIT extends IntegrationTest {
 
   @Test
   @DisplayName("La consulta remota se realiza fuera de la transacción")
-  void should_call_catalog_outside_transaction_when_reading_order() {
+  void should_call_catalog_outside_transaction_when_capturing_creation_names() {
     authenticate();
-    UUID id = UUID.randomUUID();
     UUID product = UUID.randomUUID();
-    jdbc.update(
-        "insert into orders (id, customer_id, status) values (?, ?, 'PENDING')",
-        id,
-        UUID.randomUUID());
-    jdbc.update(
-        "insert into order_lines (order_id, product_id, quantity) values (?, ?, 2)", id, product);
-    stub(200, "[]");
+    stub(200, "[{\"id\":\"" + product + "\",\"sku\":\"S\",\"name\":\"Capturado\"}]");
     var service =
-        new GetOrderDetailService(
-            orders,
+        new PrepareOrderService(
+            prepared -> {
+              assertThat(prepared.creation().productNames()).containsEntry(product, "Capturado");
+              return new OrderDetail(UUID.randomUUID(), OrderStatus.PENDING, prepared.lines(), 1);
+            },
             ids -> {
               assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
               return products.findByIds(ids);
-            });
-    // Use a globally authorized actor so that the transaction boundary is exercised by the real
-    // port.
-    String bearer = OrderBearer.issue(jdbc, issuer, null, "SUPPORT");
-    SecurityContextHolder.getContext()
-        .setAuthentication(
-            new JwtAuthenticationToken(
-                decoder.decode(bearer),
-                List.of(
-                    new org.springframework.security.core.authority.SimpleGrantedAuthority(
-                        "order:read-any"))));
-    assertThat(service.get(id).catalogAvailable()).isTrue();
+            },
+            customer -> java.util.Optional.of("Ana"),
+            Clock.fixed(Instant.parse("2026-12-01T10:00:00Z"), ZoneOffset.UTC));
+    assertThat(
+            service
+                .create(
+                    new PlaceOrderCommand(
+                        UUID.randomUUID(), List.of(new RequestedOrderLine(product, 2))))
+                .lines())
+        .hasSize(1);
   }
 }

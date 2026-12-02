@@ -22,7 +22,6 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-@Transactional
 class OrderListingSortIT extends IdentityIntegrationSupport {
   private static final UUID FIRST = UUID.fromString("00000000-0000-0000-0000-000000000001");
   private static final UUID SECOND = UUID.fromString("00000000-0000-0000-0000-000000000002");
@@ -74,6 +73,7 @@ class OrderListingSortIT extends IdentityIntegrationSupport {
   }
 
   private void assert_order(String sort, UUID first, UUID second, UUID third) throws Exception {
+    projectFixtureOrders(java.util.Map.of());
     mvc.perform(
             get("/api/orders")
                 .param("status", "PAID")
@@ -126,6 +126,7 @@ class OrderListingSortIT extends IdentityIntegrationSupport {
   @Test
   @DisplayName("Listado ordenado por unidades descendentes")
   void should_order_by_units_when_sort_is_requested() throws Exception {
+    projectFixtureOrders(java.util.Map.of());
     mvc.perform(
             get("/api/orders")
                 .param("status", "PAID")
@@ -141,6 +142,7 @@ class OrderListingSortIT extends IdentityIntegrationSupport {
   @Test
   @DisplayName("Listado sin sort usa el orden predeterminado")
   void should_order_by_id_when_sort_is_absent() throws Exception {
+    projectFixtureOrders(java.util.Map.of());
     mvc.perform(
             get("/api/orders").param("status", "PAID").header("Authorization", "Bearer " + token))
         .andExpect(status().isOk())

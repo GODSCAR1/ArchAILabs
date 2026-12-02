@@ -5,11 +5,11 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+import com.codeja.master_acdc.ordering.application.port.OrderSummaryQuery;
 import com.codeja.master_acdc.ordering.domain.model.OrderListingCriteria;
 import com.codeja.master_acdc.ordering.domain.model.OrderReadScope;
 import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
 import com.codeja.master_acdc.ordering.domain.model.OrderSummary;
-import com.codeja.master_acdc.ordering.domain.port.OrderSummaryQuery;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;

@@ -5,7 +5,7 @@ import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
 import java.util.List;
 import java.util.UUID;
 
-public record OrderDetail(UUID id, OrderStatus status, List<OrderLine> lines) {
+public record OrderDetail(UUID id, OrderStatus status, List<OrderLine> lines, int version) {
   public OrderDetail {
     lines = List.copyOf(lines);
   }

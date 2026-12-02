@@ -39,9 +39,31 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-@WebMvcTest(OrderController.class)
+@WebMvcTest({OrderCommandController.class, OrderQueryController.class})
 @Import({HttpSecurityConfiguration.class, JwtConfiguration.class})
 class OrderControllerTest {
+  @Test
+  void should_translate_pending_and_invalid_minimum_when_detail_service_rejects_query()
+      throws Exception {
+    UUID id = UUID.randomUUID();
+    var scope = com.codeja.master_acdc.ordering.domain.model.OrderReadScope.None.INSTANCE;
+    given(getOrderUseCase.get(id, scope, "3"))
+        .willThrow(
+            new com.codeja.master_acdc.ordering.application.OrderProjectionPendingException());
+    mockMvc
+        .perform(get("/api/orders/{id}", id).param("minVersion", "3").with(jwt()))
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(header().string("Retry-After", "1"))
+        .andExpect(jsonPath("$.type").value(TYPE_BASE + "order-projection-pending"));
+    given(getOrderUseCase.get(id, scope, "0"))
+        .willThrow(
+            new com.codeja.master_acdc.ordering.application.InvalidOrderMinVersionException());
+    mockMvc
+        .perform(get("/api/orders/{id}", id).param("minVersion", "0").with(jwt()))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.type").value(TYPE_BASE + "invalid-order-min-version"));
+  }
+
   @org.springframework.test.context.bean.override.mockito.MockitoBean
   private com.codeja.master_acdc.identity.domain.port.SessionVersions versions;
 
@@ -66,10 +88,12 @@ class OrderControllerTest {
             new OrderDetail(
                 UUID.randomUUID(),
                 OrderStatus.PENDING,
-                List.of(new OrderLine(UUID.fromString(A), 3))));
+                List.of(new OrderLine(UUID.fromString(A), 3)),
+                1));
 
     perform(CUSTOMER, lines(line(A, "3")))
         .andExpect(status().isCreated())
+        .andExpect(header().string(HttpHeaders.ETAG, "\"1\""))
         .andExpect(header().doesNotExist(HttpHeaders.LOCATION))
         .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
         .andExpect(jsonPath("$.id").isNotEmpty())
@@ -253,7 +277,8 @@ class OrderControllerTest {
             new OrderDetail(
                 UUID.fromString("550e8400-e29b-41d4-a716-446655440000"),
                 OrderStatus.CANCELLED,
-                List.of(new OrderLine(UUID.fromString(A), 3))));
+                List.of(new OrderLine(UUID.fromString(A), 3)),
+                2));
 
     mockMvc
         .perform(
@@ -261,6 +286,7 @@ class OrderControllerTest {
                 .with(jwt())
                 .header("X-Customer-Id", CUSTOMER))
         .andExpect(status().isOk())
+        .andExpect(header().string(HttpHeaders.ETAG, "\"2\""))
         .andExpect(jsonPath("$.status").value("CANCELLED"));
   }
 

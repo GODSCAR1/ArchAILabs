@@ -42,7 +42,7 @@ class SchemaIT extends IntegrationTest {
     assertThat(flyway.info().pending()).isEmpty();
     assertThat(flyway.info().all())
         .allSatisfy(info -> assertThat(info.getState()).isEqualTo(MigrationState.SUCCESS));
-    assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("11");
+    assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("14");
     var factory = new LocalContainerEntityManagerFactoryBean();
     factory.setDataSource(source);
     factory.setPackagesToScan("com.codeja.master_acdc");

@@ -1,8 +1,11 @@
 package com.codeja.master_acdc.ordering.application;
 
+import static com.codeja.master_acdc.ordering.OrderFixtures.CLOCK;
+import static com.codeja.master_acdc.ordering.OrderFixtures.NOW;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.mock;
@@ -30,20 +33,24 @@ class CancelOrderServiceTest {
 
   private final OrderRepository orderRepository = mock(OrderRepository.class);
   private final PublishOrderEvents publisher = mock(PublishOrderEvents.class);
-  private final CancelOrderService service = new CancelOrderService(orderRepository, publisher);
+  private final CancelOrderService service =
+      new CancelOrderService(orderRepository, publisher, CLOCK);
 
   @Test
   void should_cancel_and_publish_when_order_pending() {
     Order pending =
-        Order.restore(ORDER_ID, CUSTOMER_ID, OrderStatus.PENDING, List.of(new OrderLine(A, 3)));
+        Order.restore(ORDER_ID, CUSTOMER_ID, OrderStatus.PENDING, List.of(new OrderLine(A, 3)), 1);
     given(orderRepository.findByIdAndCustomerId(ORDER_ID, CUSTOMER_ID))
         .willReturn(Optional.of(pending));
-    given(orderRepository.cancelIfCancelable(ORDER_ID, CUSTOMER_ID)).willReturn(true);
+    given(orderRepository.cancelIfCancelable(ORDER_ID, CUSTOMER_ID, 2)).willReturn(true);
 
     var result = service.cancel(new CancelOrderCommand(ORDER_ID, CUSTOMER_ID));
 
     assertThat(result.status()).isEqualTo(OrderStatus.CANCELLED);
-    then(publisher).should().publish(List.of(new OrderCancelled(ORDER_ID, pending.lines())));
+    then(publisher)
+        .should()
+        .publish(
+            List.of(new OrderCancelled(ORDER_ID, pending.lines(), 2, NOW, OrderStatus.PENDING)));
   }
 
   @Test
@@ -54,29 +61,29 @@ class CancelOrderServiceTest {
     assertThatThrownBy(() -> service.cancel(new CancelOrderCommand(ORDER_ID, CUSTOMER_ID)))
         .isInstanceOf(OrderNotFoundException.class);
     then(publisher).should(never()).publish(any());
-    then(orderRepository).should(never()).cancelIfCancelable(any(), any());
+    then(orderRepository).should(never()).cancelIfCancelable(any(), any(), anyInt());
   }
 
   @Test
   void should_report_not_cancellable_when_order_shipped() {
     Order shipped =
-        Order.restore(ORDER_ID, CUSTOMER_ID, OrderStatus.SHIPPED, List.of(new OrderLine(A, 3)));
+        Order.restore(ORDER_ID, CUSTOMER_ID, OrderStatus.SHIPPED, List.of(new OrderLine(A, 3)), 1);
     given(orderRepository.findByIdAndCustomerId(ORDER_ID, CUSTOMER_ID))
         .willReturn(Optional.of(shipped));
 
     assertThatThrownBy(() -> service.cancel(new CancelOrderCommand(ORDER_ID, CUSTOMER_ID)))
         .isInstanceOf(OrderNotCancellableException.class);
     then(publisher).should(never()).publish(any());
-    then(orderRepository).should(never()).cancelIfCancelable(any(), any());
+    then(orderRepository).should(never()).cancelIfCancelable(any(), any(), anyInt());
   }
 
   @Test
   void should_report_not_cancellable_when_update_matches_no_row() {
     Order pending =
-        Order.restore(ORDER_ID, CUSTOMER_ID, OrderStatus.PENDING, List.of(new OrderLine(A, 3)));
+        Order.restore(ORDER_ID, CUSTOMER_ID, OrderStatus.PENDING, List.of(new OrderLine(A, 3)), 1);
     given(orderRepository.findByIdAndCustomerId(ORDER_ID, CUSTOMER_ID))
         .willReturn(Optional.of(pending));
-    given(orderRepository.cancelIfCancelable(ORDER_ID, CUSTOMER_ID)).willReturn(false);
+    given(orderRepository.cancelIfCancelable(ORDER_ID, CUSTOMER_ID, 2)).willReturn(false);
 
     assertThatThrownBy(() -> service.cancel(new CancelOrderCommand(ORDER_ID, CUSTOMER_ID)))
         .isInstanceOf(OrderNotCancellableException.class);

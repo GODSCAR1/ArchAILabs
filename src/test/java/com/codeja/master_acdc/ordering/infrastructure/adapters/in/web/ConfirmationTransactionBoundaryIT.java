@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.codeja.master_acdc.IntegrationTest;
 import com.codeja.master_acdc.OrderBearer;
 import com.codeja.master_acdc.identity.domain.port.AccessTokenIssuer;
+import com.codeja.master_acdc.ordering.application.port.OrderPaymentPhasesUseCase;
 import com.codeja.master_acdc.ordering.domain.port.OrderPayments;
 import com.codeja.master_acdc.ordering.domain.port.OrderRepository;
 import com.codeja.master_acdc.ordering.domain.port.PaymentGateway;
@@ -45,6 +46,7 @@ class ConfirmationTransactionBoundaryIT extends IntegrationTest {
   @Autowired private CatalogClient catalog;
   @Autowired private OrderActorResolver actor;
   @Autowired private Clock clock;
+  @Autowired private OrderPaymentPhasesUseCase phases;
   private final UUID order = UUID.randomUUID();
   private final UUID product = UUID.randomUUID();
 
@@ -79,7 +81,10 @@ class ConfirmationTransactionBoundaryIT extends IntegrationTest {
     var amounts = new OrderingConfiguration().orderAmountCalculator(checkedCatalog, clock);
     var useCase =
         new ConfirmationConfiguration()
-            .confirmOrderUseCase(orders, payments, amounts, checkedGateway, actor);
+            .confirmOrderUseCase(
+                new ConfirmationConfiguration()
+                    .confirmOrderService(orders, payments, amounts, checkedGateway, phases),
+                actor);
     var mvc = MockMvcBuilders.standaloneSetup(new OrderConfirmationController(useCase)).build();
     mvc.perform(post("/api/orders/{id}/confirmation", order))
         .andExpect(status().isOk())

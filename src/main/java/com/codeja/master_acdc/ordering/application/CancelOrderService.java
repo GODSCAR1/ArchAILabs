@@ -8,16 +8,20 @@ import com.codeja.master_acdc.ordering.domain.exception.OrderNotFoundException;
 import com.codeja.master_acdc.ordering.domain.model.Order;
 import com.codeja.master_acdc.ordering.domain.port.OrderRepository;
 import com.codeja.master_acdc.ordering.domain.port.PublishOrderEvents;
+import java.time.Clock;
 import java.util.UUID;
 
 public class CancelOrderService implements CancelOrderUseCase {
 
   private final OrderRepository orderRepository;
   private final PublishOrderEvents orderEvents;
+  private final Clock clock;
 
-  public CancelOrderService(OrderRepository orderRepository, PublishOrderEvents orderEvents) {
+  public CancelOrderService(
+      OrderRepository orderRepository, PublishOrderEvents orderEvents, Clock clock) {
     this.orderRepository = orderRepository;
     this.orderEvents = orderEvents;
+    this.clock = clock;
   }
 
   @Override
@@ -29,9 +33,9 @@ public class CancelOrderService implements CancelOrderUseCase {
             .findByIdAndCustomerId(orderId, customerId)
             .orElseThrow(() -> new OrderNotFoundException(orderId));
 
-    order.cancel();
+    order.cancel(clock.instant());
 
-    if (!orderRepository.cancelIfCancelable(orderId, customerId)) {
+    if (!orderRepository.cancelIfCancelable(orderId, customerId, order.version())) {
       throw new OrderNotCancellableException(orderId);
     }
 
@@ -39,6 +43,6 @@ public class CancelOrderService implements CancelOrderUseCase {
     if (!events.isEmpty()) {
       orderEvents.publish(events);
     }
-    return new OrderDetail(order.id(), order.status(), order.lines());
+    return new OrderDetail(order.id(), order.status(), order.lines(), order.version());
   }
 }

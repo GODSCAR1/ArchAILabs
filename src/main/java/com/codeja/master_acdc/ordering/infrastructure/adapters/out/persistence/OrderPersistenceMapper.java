@@ -8,7 +8,8 @@ final class OrderPersistenceMapper {
   private OrderPersistenceMapper() {}
 
   public static OrderJpaEntity toEntity(Order order) {
-    var entity = new OrderJpaEntity(order.id(), order.customerId(), order.status().name());
+    var entity =
+        new OrderJpaEntity(order.id(), order.customerId(), order.status().name(), order.version());
     order
         .lines()
         .forEach(
@@ -24,6 +25,7 @@ final class OrderPersistenceMapper {
         OrderStatus.valueOf(entity.status()),
         entity.lines().stream()
             .map(line -> new OrderLine(line.productId(), line.quantity()))
-            .toList());
+            .toList(),
+        entity.version());
   }
 }
