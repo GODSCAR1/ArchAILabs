@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.util.UUID;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 class OrderProjectionPayloadMapperTest {
@@ -47,6 +48,23 @@ class OrderProjectionPayloadMapperTest {
             OrderProjectionPayloadMapper.fromEnvelope(confirmedRow(id, "\"fixedAmount\":null,"))
                 .fixedAmount())
         .isEmpty();
+  }
+
+  // Lab S21 (daily-sales): resumen, detalle y stock consumen la cabecera, el estado y el snapshot;
+  // el importe opcional no altera nada de lo que ya consumían. La publicación de stock sale de
+  // order_confirmation_outbox, que no lleva el importe (OrderConfirmationOutboxIT).
+  @Test
+  @DisplayName("Consumidores anteriores admiten importe opcional")
+  void should_map_same_event_for_existing_consumers_when_amount_is_present_or_absent() {
+    UUID id = UUID.randomUUID();
+    var withAmount =
+        OrderProjectionPayloadMapper.fromEnvelope(confirmedRow(id, "\"fixedAmount\":25.30,"));
+    var legacy = OrderProjectionPayloadMapper.fromEnvelope(confirmedRow(id, ""));
+    assertThat(withAmount.header()).isEqualTo(legacy.header());
+    assertThat(withAmount.status()).isEqualTo(legacy.status());
+    assertThat(withAmount.snapshot()).isEqualTo(legacy.snapshot());
+    assertThat(withAmount.fixedAmount()).isPresent();
+    assertThat(legacy.fixedAmount()).isEmpty();
   }
 
   @Test
