@@ -255,11 +255,13 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
       case CREATE_ORDER -> assertCreatedOrder(expected, body);
       case CANCEL_OWN -> {
         change(expected.orders(), "id", own, "status", "CANCELLED");
+        change(expected.orders(), "id", own, "version", 2);
         change(expected.stock(), "product_id", product, "available", 12);
         assertOrderBody(body, own, "CANCELLED");
       }
       case REFUND -> {
         change(expected.orders(), "id", paid, "status", "REFUNDED");
+        change(expected.orders(), "id", paid, "version", 2);
         assertOrderBody(body, paid, "REFUNDED");
       }
       case RESERVE -> {
@@ -280,6 +282,7 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
     order.put("status", "PENDING");
     order.put("payment_amount", null);
     order.put("payment_attempt", 0);
+    order.put("version", 1);
     expected.orders().add(order);
     expected.lines().add(Map.of("order_id", id, "product_id", product, "quantity", 2));
     change(expected.stock(), "product_id", product, "available", 8);

@@ -1,6 +1,6 @@
-# Lab S23 — ventana acotada de la zona protegida.
+# Lab S21 — ventana acotada de la zona protegida.
 # Rutas EXACTAS que el agente puede editar mientras esta lista no esté vacía. La abre y la cierra una
 # persona; verify-quality.sh --full falla mientras haya rutas. Cada diff se revisa antes del commit.
-# Cerrada tras el paso 8: OrderApiCharacterizationIT solo cambia el caso del detalle (stub de
-# /internal/catalog/products y expectativa con productName y catalogAvailable); isStrictlyEqualTo intacto.
-# Revisado por una persona.
+# Cerrada tras la tarea 1.2 de emit-order-events-to-outbox: ampliar la caracterización de lista y detalle
+# a PENDING, PAID, CANCELLED y REFUNDED sin cambiar los esperados existentes.
+# Revisado por una persona: el diff solo añade casos (37 líneas, ninguna borrada).

@@ -16,6 +16,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.skyscreamer.jsonassert.JSONCompareMode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
@@ -105,6 +106,42 @@ class OrderApiCharacterizationIT extends IntegrationTest {
         "productName":"Producto"}],"catalogAvailable":true}
         """
             .formatted(order, product));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"PENDING", "PAID", "CANCELLED", "REFUNDED"})
+  @DisplayName("Caracterización de lista y detalle en cuatro estados no cambia")
+  void should_preserve_list_and_detail_json_when_order_has_each_status(String state) {
+    jdbc.update("update orders set status = ? where id = ?", state, order);
+    wiremock()
+        .register(
+            com.github.tomakehurst.wiremock.client.WireMock.get(
+                    com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo(
+                        "/internal/catalog/products"))
+                .willReturn(
+                    com.github.tomakehurst.wiremock.client.WireMock.okJson(
+                        "[{\"id\":\"" + product + "\",\"sku\":\"SKU\",\"name\":\"Producto\"}]")));
+    assertJson(
+        perform(get("/api/orders").param("status", state), customerToken, null),
+        200,
+        """
+        [{"id":"%s","customerName":"Order fixture","lineCount":1,"totalUnits":3}]
+        """
+            .formatted(order));
+    assertJson(
+        perform(get("/api/orders/{id}", order), customerToken, null),
+        200,
+        """
+        {"id":"%s","status":"%s","lines":[{"productId":"%s","quantity":3,
+        "productName":"Producto"}],"catalogAvailable":true}
+        """
+            .formatted(order, state, product));
+    assertThat(
+            jdbc.queryForObject(
+                "select available from stock where product_id = ?", Integer.class, product))
+        .isEqualTo(7);
+    assertThat(jdbc.queryForObject("select status from orders where id = ?", String.class, order))
+        .isEqualTo(state);
   }
 
   @Test
