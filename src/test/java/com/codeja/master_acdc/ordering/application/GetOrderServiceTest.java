@@ -28,7 +28,8 @@ class GetOrderServiceTest {
             UUID.randomUUID(),
             UUID.randomUUID(),
             OrderStatus.PAID,
-            List.of(new OrderLine(UUID.randomUUID(), 2)));
+            List.of(new OrderLine(UUID.randomUUID(), 2)),
+            1);
     var scope = new OrderReadScope.Own(order.customerId());
     given(orders.findVisibleById(order.id(), scope)).willReturn(Optional.of(order));
     var result = service.get(order.id(), scope);

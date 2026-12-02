@@ -22,7 +22,7 @@ class OrderWebMapperTest {
   void should_map_product_names_when_mapping_order_detail() {
     UUID id = UUID.randomUUID();
     UUID product = UUID.randomUUID();
-    var order = new OrderDetail(id, OrderStatus.PENDING, List.of(new OrderLine(product, 2)));
+    var order = new OrderDetail(id, OrderStatus.PENDING, List.of(new OrderLine(product, 2)), 1);
     assertThat(
             OrderWebMapper.detail(new OrderDetailWithNames(order, true, Map.of(product, "Actual"))))
         .isEqualTo(
@@ -88,7 +88,7 @@ class OrderWebMapperTest {
   void should_map_public_fields_when_mapping_order_and_summary() {
     var order =
         new OrderDetail(
-            UUID.randomUUID(), OrderStatus.PAID, List.of(new OrderLine(UUID.randomUUID(), 3)));
+            UUID.randomUUID(), OrderStatus.PAID, List.of(new OrderLine(UUID.randomUUID(), 3)), 3);
     assertThat(OrderWebMapper.response(order))
         .isEqualTo(
             new OrderResponse(

@@ -221,6 +221,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/OrderResponse"
           description: Pedido creado
+          headers:
+            ETag:
+              description: Versión final del pedido entre comillas
+              schema:
+                type: string
+                example: '"1"'
+              style: simple
       tags:
       - order-controller
   /api/orders/{id}:
@@ -256,7 +263,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OrderResponse"
-          description: OK
+          description: Pedido cancelado
+          headers:
+            ETag:
+              description: Versión final del pedido entre comillas
+              schema:
+                type: string
+                example: '"2"'
+              style: simple
       tags:
       - order-controller
   /api/orders/{id}/confirmation:
@@ -274,7 +288,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OrderResponse"
-          description: OK
+          description: Pedido confirmado
+          headers:
+            ETag:
+              description: Versión final del pedido entre comillas
+              schema:
+                type: string
+                example: '"3"'
+              style: simple
       tags:
       - order-confirmation-controller
   /api/orders/{id}/refund:
@@ -292,7 +313,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OrderResponse"
-          description: OK
+          description: Pedido reembolsado
+          headers:
+            ETag:
+              description: Versión final del pedido entre comillas
+              schema:
+                type: string
+                example: '"4"'
+              style: simple
       tags:
       - order-refund-controller
   /api/products/{id}/reservations:

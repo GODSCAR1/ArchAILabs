@@ -22,14 +22,21 @@ public interface OrderJpaRepository
 
   @Modifying(flushAutomatically = true)
   @Query(
-      "update OrderJpaEntity o set o.status = 'CANCELLED' "
-          + "where o.id = :orderId and o.customerId = :customerId "
-          + "and o.status in ('PENDING', 'PAID')")
-  int cancelIfCancelable(@Param("orderId") UUID orderId, @Param("customerId") UUID customerId);
+      """
+      update OrderJpaEntity o set o.status = 'CANCELLED', o.version = :version
+      where o.id = :orderId and o.customerId = :customerId
+      and o.status in ('PENDING', 'PAID') and o.version = :version - 1
+      """)
+  int cancelIfCancelable(
+      @Param("orderId") UUID orderId,
+      @Param("customerId") UUID customerId,
+      @Param("version") int version);
 
   @Modifying(flushAutomatically = true)
   @Query(
-      "update OrderJpaEntity o set o.status = 'REFUNDED' "
-          + "where o.id = :orderId and o.status in ('PAID', 'SHIPPED')")
-  int refundIfRefundable(@Param("orderId") UUID orderId);
+      """
+      update OrderJpaEntity o set o.status = 'REFUNDED', o.version = :version
+      where o.id = :orderId and o.status in ('PAID', 'SHIPPED') and o.version = :version - 1
+      """)
+  int refundIfRefundable(@Param("orderId") UUID orderId, @Param("version") int version);
 }

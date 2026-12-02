@@ -37,14 +37,14 @@ public class OrderRepositoryAdapter implements OrderRepository {
   }
 
   @Override
-  public boolean cancelIfCancelable(UUID orderId, UUID customerId) {
-    int updated = orderJpaRepository.cancelIfCancelable(orderId, customerId);
+  public boolean cancelIfCancelable(UUID orderId, UUID customerId, int version) {
+    int updated = orderJpaRepository.cancelIfCancelable(orderId, customerId, version);
     orderJpaRepository.flush();
     return updated > 0;
   }
 
   @Override
-  public boolean refundIfRefundable(UUID orderId) {
-    return orderJpaRepository.refundIfRefundable(orderId) == 1;
+  public boolean refundIfRefundable(UUID orderId, int version) {
+    return orderJpaRepository.refundIfRefundable(orderId, version) == 1;
   }
 }

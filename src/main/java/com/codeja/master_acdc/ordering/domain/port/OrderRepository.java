@@ -19,7 +19,7 @@ public interface OrderRepository {
    * Cancelación condicional: solo afecta si el pedido es del cliente y está en PENDING/PAID.
    * Devuelve true si la actualización afectó a una fila (el cancelador de la carrera).
    */
-  boolean cancelIfCancelable(UUID orderId, UUID customerId);
+  boolean cancelIfCancelable(UUID orderId, UUID customerId, int version);
 
-  boolean refundIfRefundable(UUID orderId);
+  boolean refundIfRefundable(UUID orderId, int version);
 }

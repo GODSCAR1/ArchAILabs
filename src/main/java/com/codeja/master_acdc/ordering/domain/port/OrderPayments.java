@@ -9,9 +9,9 @@ import java.util.UUID;
 public interface OrderPayments {
   Optional<BigDecimal> fixedAmount(UUID orderId, UUID customerId);
 
-  PaymentAttempt startAttempt(UUID orderId, UUID customerId, BigDecimal amount);
+  PaymentAttempt startAttempt(Order order, BigDecimal amount);
 
-  void abandonAttempt(UUID orderId, UUID customerId, boolean declined);
+  void abandonAttempt(Order order, boolean declined);
 
   void settle(Order order);
 }

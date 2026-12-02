@@ -27,7 +27,7 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
             !docs README.md
             api = container "Aplicación de la tienda" "Expone la API y ejecuta los módulos de la tienda." "Spring Boot 4.1.1, Java 25" {
                 inventario = component "Inventario" "Saldos y reservas de stock." "Java / Spring"
-                pedidos = component "Pedidos" "Ciclo del pedido; incluye actualmente pagos y riesgo, el outbox y su relay." "Java / Spring"
+                pedidos = component "Pedidos" "Ciclo versionado del pedido; incluye pagos y riesgo, historial append-only y outbox de confirmación con su relay." "Java / Spring"
                 precios = component "Precios y promociones" "Cálculo de importes y gestión de promociones." "Java"
                 identidad = component "Identidad y acceso" "Cuentas, autenticación y autorización." "Java / Spring Security"
                 exportaciones = component "Exportaciones" "Descarga de archivos; módulo técnico, no bounded context." "Java / Spring"
@@ -96,7 +96,9 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         // catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/config/CatalogSecurityConfiguration.java
         tienda.catalogo -> tienda.api.identidad "Obtiene claves públicas JWKS" "HTTP/JSON"
         tienda.api.inventario -> tienda.postgres "Lee y escribe saldos y reservas" "JPA / JDBC"
-        tienda.api.pedidos -> tienda.postgres "Lee y escribe pedidos, intentos y outbox; el relay procesa confirmaciones" "JPA / JDBC"
+        // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/events/OrderEventsAdapter.java
+        // src/main/java/com/codeja/master_acdc/ordering/application/OrderPaymentPhasesService.java
+        tienda.api.pedidos -> tienda.postgres "Lee y escribe pedidos, versiones, intentos e historial; el relay procesa solo el outbox de confirmaciones" "JPA / JDBC"
         tienda.api.identidad -> tienda.postgres "Lee y escribe cuentas y tokens" "JPA / JDBC"
         tienda.api.identidad -> tienda.redisSesiones "Lee y publica versiones de sesión" "RESP"
         tienda.api.exportaciones -> tienda.archivos "Lee archivos de exportación" "Sistema de archivos"
@@ -126,9 +128,9 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
             tienda.api.pedidos -> tienda.postgres "Lee el pedido y busca un importe fijado"
             consultaPrecios "Si no hay importe fijado, consulta precios"
             tienda.api.pedidos -> tienda.api.precios "Calcula el subtotal"
-            tienda.api.pedidos -> tienda.postgres "Fija el importe e inicia el intento"
+            tienda.api.pedidos -> tienda.postgres "Fija importe e inicia intento; guarda versión y OrderPaymentStarted en una transacción corta"
             tienda.api.pedidos -> tienda.pagos "Solicita autorización; la pasarela responde autorizado"
-            tienda.api.pedidos -> tienda.postgres "Registra PAID y OrderConfirmed en el outbox, en una transacción"
+            tienda.api.pedidos -> tienda.postgres "Registra PAID, versión y OrderConfirmed en ambos outboxes, en una transacción corta"
             tienda.api.pedidos -> tienda.postgres "El relay programado lee el outbox"
             relayStock "El relay solicita publicar la disponibilidad"
             tienda.api.inventario -> tienda.postgres "Consulta el stock actual"
@@ -142,9 +144,9 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
             tienda.api.pedidos -> tienda.postgres "Lee el pedido y busca un importe fijado"
             consultaPrecios "Si no hay importe fijado, consulta precios"
             tienda.api.pedidos -> tienda.api.precios "Calcula el subtotal"
-            tienda.api.pedidos -> tienda.postgres "Fija el importe e inicia el intento"
+            tienda.api.pedidos -> tienda.postgres "Fija importe e inicia intento; guarda versión y OrderPaymentStarted en una transacción corta"
             tienda.api.pedidos -> tienda.pagos "Solicita autorización; la pasarela responde rechazado"
-            tienda.api.pedidos -> tienda.postgres "Abandona el intento, vuelve a PENDING y conserva el importe"
+            tienda.api.pedidos -> tienda.postgres "Vuelve a PENDING, conserva importe y guarda versión y OrderPaymentAbandoned en una transacción corta"
             autoLayout lr
         }
         styles {

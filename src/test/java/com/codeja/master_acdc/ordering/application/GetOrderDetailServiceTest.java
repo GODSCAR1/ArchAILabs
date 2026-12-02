@@ -30,7 +30,7 @@ class GetOrderDetailServiceTest {
   void should_return_names_and_availability_when_catalog_responds_or_fails() {
     UUID id = UUID.randomUUID();
     UUID product = UUID.randomUUID();
-    var order = new OrderDetail(id, OrderStatus.PENDING, List.of(new OrderLine(product, 2)));
+    var order = new OrderDetail(id, OrderStatus.PENDING, List.of(new OrderLine(product, 2)), 1);
     when(orders.get(any(), any())).thenReturn(order);
     when(products.findByIds(List.of(product)))
         .thenReturn(Optional.of(Map.of(product, "Nombre")), Optional.empty());

@@ -24,6 +24,6 @@ public class GetOrderService implements GetOrderUseCase {
         orders
             .findVisibleById(orderId, scope)
             .orElseThrow(() -> new OrderNotFoundException(orderId));
-    return new OrderDetail(order.id(), order.status(), order.lines());
+    return new OrderDetail(order.id(), order.status(), order.lines(), order.version());
   }
 }

@@ -9,7 +9,6 @@ import static com.github.tomakehurst.wiremock.client.WireMock.putRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -135,9 +134,7 @@ class OrderConfirmationOutboxIT extends IntegrationTest {
                         .withStatus(200)
                         .withHeader("Content-Type", "application/json")
                         .withBody("{\"status\":\"AUTHORIZED\"}")));
-    doThrow(new DataIntegrityViolationException("test failure"))
-        .when(spiedOrderEvents)
-        .publish(any());
+    failConfirmationEvent();
 
     assertThatThrownBy(
             () ->
@@ -157,6 +154,18 @@ class OrderConfirmationOutboxIT extends IntegrationTest {
             jdbc.queryForObject(
                 "select available from stock where product_id = ?", Integer.class, product))
         .isEqualTo(7);
+  }
+
+  private void failConfirmationEvent() {
+    doThrow(new DataIntegrityViolationException("test failure"))
+        .when(spiedOrderEvents)
+        .publish(
+            org.mockito.ArgumentMatchers.argThat(
+                events ->
+                    events.stream()
+                        .anyMatch(
+                            com.codeja.master_acdc.ordering.domain.event.OrderConfirmed.class
+                                ::isInstance)));
   }
 
   private void seed(UUID order, UUID customer, UUID product) {

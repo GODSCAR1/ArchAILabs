@@ -66,10 +66,12 @@ class OrderControllerTest {
             new OrderDetail(
                 UUID.randomUUID(),
                 OrderStatus.PENDING,
-                List.of(new OrderLine(UUID.fromString(A), 3))));
+                List.of(new OrderLine(UUID.fromString(A), 3)),
+                1));
 
     perform(CUSTOMER, lines(line(A, "3")))
         .andExpect(status().isCreated())
+        .andExpect(header().string(HttpHeaders.ETAG, "\"1\""))
         .andExpect(header().doesNotExist(HttpHeaders.LOCATION))
         .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
         .andExpect(jsonPath("$.id").isNotEmpty())
@@ -253,7 +255,8 @@ class OrderControllerTest {
             new OrderDetail(
                 UUID.fromString("550e8400-e29b-41d4-a716-446655440000"),
                 OrderStatus.CANCELLED,
-                List.of(new OrderLine(UUID.fromString(A), 3))));
+                List.of(new OrderLine(UUID.fromString(A), 3)),
+                2));
 
     mockMvc
         .perform(
@@ -261,6 +264,7 @@ class OrderControllerTest {
                 .with(jwt())
                 .header("X-Customer-Id", CUSTOMER))
         .andExpect(status().isOk())
+        .andExpect(header().string(HttpHeaders.ETAG, "\"2\""))
         .andExpect(jsonPath("$.status").value("CANCELLED"));
   }
 

@@ -1,5 +1,6 @@
 package com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence;
 
+import static com.codeja.master_acdc.ordering.OrderFixtures.CREATION;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.codeja.master_acdc.IntegrationTest;
@@ -24,7 +25,8 @@ class OrderRepositoryAdapterIT extends IntegrationTest {
 
   @Test
   void should_persist_pending_order_with_lines_when_saved() {
-    Order order = Order.place(CUSTOMER, List.of(new OrderLine(A, 3), new OrderLine(B, 2)));
+    Order order =
+        Order.place(CUSTOMER, List.of(new OrderLine(A, 3), new OrderLine(B, 2)), CREATION);
 
     adapter.save(order);
 
@@ -51,7 +53,8 @@ class OrderRepositoryAdapterIT extends IntegrationTest {
 
   @Test
   void should_find_order_by_id_and_customer_id_when_owned() {
-    Order order = Order.place(CUSTOMER, List.of(new OrderLine(A, 3), new OrderLine(B, 2)));
+    Order order =
+        Order.place(CUSTOMER, List.of(new OrderLine(A, 3), new OrderLine(B, 2)), CREATION);
     adapter.save(order);
 
     var found = adapter.findByIdAndCustomerId(order.id(), CUSTOMER);
@@ -60,11 +63,13 @@ class OrderRepositoryAdapterIT extends IntegrationTest {
     assertThat(found.orElseThrow().customerId()).isEqualTo(order.customerId());
     assertThat(found.orElseThrow().status()).isEqualTo(order.status());
     assertThat(found.orElseThrow().lines()).isEqualTo(order.lines());
+    assertThat(found.orElseThrow().version()).isEqualTo(1);
+    assertThat(found.orElseThrow().pullEvents()).isEmpty();
   }
 
   @Test
   void should_return_empty_when_order_belongs_to_another_customer() {
-    Order order = Order.place(CUSTOMER, List.of(new OrderLine(A, 3)));
+    Order order = Order.place(CUSTOMER, List.of(new OrderLine(A, 3)), CREATION);
     adapter.save(order);
     UUID otherCustomer = UUID.fromString("660e8400-e29b-41d4-a716-446655440000");
 
@@ -73,10 +78,10 @@ class OrderRepositoryAdapterIT extends IntegrationTest {
 
   @Test
   void should_cancel_order_when_status_is_pending() {
-    Order order = Order.place(CUSTOMER, List.of(new OrderLine(A, 3)));
+    Order order = Order.place(CUSTOMER, List.of(new OrderLine(A, 3)), CREATION);
     adapter.save(order);
 
-    boolean cancelled = adapter.cancelIfCancelable(order.id(), CUSTOMER);
+    boolean cancelled = adapter.cancelIfCancelable(order.id(), CUSTOMER, 2);
 
     assertThat(cancelled).isTrue();
     assertThat(
@@ -87,11 +92,11 @@ class OrderRepositoryAdapterIT extends IntegrationTest {
 
   @Test
   void should_not_cancel_order_when_status_is_shipped() {
-    Order order = Order.place(CUSTOMER, List.of(new OrderLine(A, 3)));
+    Order order = Order.place(CUSTOMER, List.of(new OrderLine(A, 3)), CREATION);
     adapter.save(order);
     jdbcTemplate.update("update orders set status = 'SHIPPED' where id = ?", order.id());
 
-    boolean cancelled = adapter.cancelIfCancelable(order.id(), CUSTOMER);
+    boolean cancelled = adapter.cancelIfCancelable(order.id(), CUSTOMER, 2);
 
     assertThat(cancelled).isFalse();
     assertThat(
