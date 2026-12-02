@@ -233,6 +233,7 @@ class CheckoutPaymentIT extends IntegrationTest {
         "insert into orders (id, customer_id, status) values (?, ?, 'PAYING')",
         UUID.randomUUID(),
         otherCustomer);
+    projectFixtureOrders(java.util.Map.of());
     mvc.perform(
             get("/api/orders")
                 .param("status", "PAYING")

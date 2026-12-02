@@ -14,3 +14,6 @@ src/test/resources/archunit_store/** text eol=lf
 */mvnw text eol=lf
 */.mvn/jvm.config text eol=lf
 */src/test/resources/archunit_store/** text eol=lf
+# Lab S21: OpenApiExportIT compara el contrato byte a byte con el generado (LF)
+api/openapi.yaml text eol=lf
+*/api/openapi.yaml text eol=lf

@@ -3,10 +3,10 @@ package com.codeja.master_acdc.ordering;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.codeja.master_acdc.IntegrationTest;
+import com.codeja.master_acdc.ordering.application.port.OrderSummaryQuery;
 import com.codeja.master_acdc.ordering.domain.model.OrderListingCriteria;
 import com.codeja.master_acdc.ordering.domain.model.OrderReadScope;
 import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
-import com.codeja.master_acdc.ordering.domain.port.OrderSummaryQuery;
 import jakarta.persistence.EntityManagerFactory;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -49,28 +49,49 @@ class OrderSummaryProfilingIT extends IntegrationTest {
 
   private void assertMeasuredLoad(int orderCount) {
     insertData(orderCount);
+    projectFixtureOrders(java.util.Map.of());
     var criteria =
-        new OrderListingCriteria(OrderStatus.PAID, OrderReadScope.Global.INSTANCE, "id ASC");
+        new OrderListingCriteria(
+            OrderStatus.PAID, OrderReadScope.Global.INSTANCE, "totalUnits DESC");
     orderSummaryQuery.findByStatus(criteria);
 
     Statistics statistics = statistics();
     statistics.clear();
     long startedAt = System.nanoTime();
-    var summaries = orderSummaryQuery.findByStatus(criteria);
+    OrderMongoCommandCapture.start();
+    java.util.List<com.codeja.master_acdc.ordering.domain.model.OrderSummary> summaries;
+    try (var capture = new OrderReadSqlCapture()) {
+      summaries = orderSummaryQuery.findByStatus(criteria);
+      assertThat(capture.hibernate()).isEmpty();
+      assertThat(capture.jdbc()).isEmpty();
+    }
+    var commands = OrderMongoCommandCapture.commands();
+    OrderMongoCommandCapture.stop();
+    assertThat(commands)
+        .hasSize(orderCount > 101 ? 2 : 1)
+        .allMatch(command -> java.util.Set.of("find", "getMore").contains(command));
+    assertThat(commands.stream().filter("find"::equals).count()).isEqualTo(1);
     long elapsedNanos = System.nanoTime() - startedAt;
+    logMeasurement(orderCount, statistics, elapsedNanos, commands);
+    assertThat(summaries).hasSize(orderCount);
+    assertThat(statistics.getPrepareStatementCount()).isZero();
+    assertThat(statistics.getEntityLoadCount()).isZero();
+  }
 
+  private void logMeasurement(
+      int orderCount, Statistics statistics, long elapsedNanos, List<String> commands) {
     LOGGER
         .atInfo()
         .setMessage(
             "Order summary profiling: N={}, preparedStatements={}, entityLoads={},"
-                + " collectionFetches={}, timeMs={}")
+                + " collectionFetches={}, timeMs={}, mongoCommands={}")
         .addArgument(orderCount)
         .addArgument(statistics.getPrepareStatementCount())
         .addArgument(statistics.getEntityLoadCount())
         .addArgument(statistics.getCollectionFetchCount())
         .addArgument(elapsedNanos / 1_000_000.0)
+        .addArgument(commands)
         .log();
-    assertThat(summaries).hasSize(orderCount);
   }
 
   private void insertData(int orderCount) {

@@ -11,7 +11,6 @@ import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
 import com.codeja.master_acdc.ordering.domain.model.OrderSummary;
 import com.codeja.master_acdc.ordering.domain.model.RequestedOrderLine;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -22,9 +21,14 @@ class OrderWebMapperTest {
   void should_map_product_names_when_mapping_order_detail() {
     UUID id = UUID.randomUUID();
     UUID product = UUID.randomUUID();
-    var order = new OrderDetail(id, OrderStatus.PENDING, List.of(new OrderLine(product, 2)), 1);
     assertThat(
-            OrderWebMapper.detail(new OrderDetailWithNames(order, true, Map.of(product, "Actual"))))
+            OrderWebMapper.detail(
+                new OrderDetailWithNames(
+                    id,
+                    OrderStatus.PENDING,
+                    List.of(new OrderDetailWithNames.Line(product, 2, "Actual")),
+                    1,
+                    true)))
         .isEqualTo(
             new OrderDetailResponse(
                 id,

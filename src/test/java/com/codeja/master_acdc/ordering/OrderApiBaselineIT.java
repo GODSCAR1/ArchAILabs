@@ -19,6 +19,7 @@ import com.codeja.master_acdc.identity.domain.port.AccessTokenIssuer;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,6 +36,7 @@ class OrderApiBaselineIT extends IntegrationTest {
   @Autowired private AccessTokenIssuer issuer;
 
   @Test
+  @DisplayName("GET de pedidos sin lecturas de datos de escritura")
   void should_measure_http_reads_when_customer_has_twenty_paid_orders() throws Exception {
     String token = OrderBearer.issue(jdbc, issuer, customer, "CUSTOMER");
     List<UUID> orders = IntStream.range(0, 20).mapToObj(i -> UUID.randomUUID()).toList();
@@ -57,6 +59,7 @@ class OrderApiBaselineIT extends IntegrationTest {
         get("/api/orders").param("status", "PAID").header("Authorization", "Bearer " + token);
     MockHttpServletRequestBuilder detail =
         get("/api/orders/{id}", orders.getFirst()).header("Authorization", "Bearer " + token);
+    projectFixtureOrders(java.util.Map.of(product, "Producto"));
     mvc.perform(list).andExpect(status().isOk());
     mvc.perform(detail).andExpect(status().isOk());
     measure("list", list, false);
@@ -92,9 +95,10 @@ class OrderApiBaselineIT extends IntegrationTest {
           calls);
       hibernate.forEach(sql -> LOG.info("S21 {} Hibernate SQL: {}", label, sql));
       jdbcStatements.forEach(sql -> LOG.info("S21 {} JDBC SQL: {}", label, sql));
-      assertThat(hibernate).hasSize(2);
+      assertThat(hibernate).hasSize(1).allMatch(sql -> sql.contains("user_account"));
       assertThat(jdbcStatements).isEmpty();
-      assertThat(calls).isEqualTo(detail ? 1 : 0);
+      assertThat(calls).isZero();
+      assertThat(wiremock().getServeEvents()).isEmpty();
     } finally {
       SqlCapture.stop();
       logger.detachAppender(appender);

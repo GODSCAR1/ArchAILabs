@@ -1,4 +1,4 @@
-package com.codeja.master_acdc.ordering.domain.port;
+package com.codeja.master_acdc.ordering.application.port;
 
 import com.codeja.master_acdc.ordering.domain.model.OrderListingCriteria;
 import com.codeja.master_acdc.ordering.domain.model.OrderSummary;

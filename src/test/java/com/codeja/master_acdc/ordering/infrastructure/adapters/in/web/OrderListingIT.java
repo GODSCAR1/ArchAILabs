@@ -46,6 +46,7 @@ class OrderListingIT extends IntegrationTest {
   void should_list_paid_orders_when_paid_orders_exist() throws Exception {
     insertCustomer();
     insertOrder(PAID, "PAID", 3, 2);
+    projectFixtureOrders(java.util.Map.of());
 
     mockMvc
         .perform(
@@ -62,6 +63,7 @@ class OrderListingIT extends IntegrationTest {
   void should_exclude_pending_orders_when_status_is_paid() throws Exception {
     insertOrder(PAID, "PAID", 3);
     insertOrder(PENDING, "PENDING", 2);
+    projectFixtureOrders(java.util.Map.of());
 
     mockMvc
         .perform(
@@ -117,6 +119,7 @@ class OrderListingIT extends IntegrationTest {
   @DisplayName("Pedido cuyo cliente no existe")
   void should_return_null_customer_name_when_customer_is_missing() throws Exception {
     insertOrder(ORPHAN, "PAID", 3);
+    projectFixtureOrders(java.util.Map.of());
 
     mockMvc
         .perform(
@@ -138,6 +141,7 @@ class OrderListingIT extends IntegrationTest {
     insertOrder(PENDING, "PAID", 1);
     jdbcTemplate.update("update orders set customer_id=? where id=?", UUID.randomUUID(), PENDING);
     String customer = OrderBearer.issue(jdbcTemplate, tokenIssuer, CUSTOMER, "CUSTOMER");
+    projectFixtureOrders(java.util.Map.of());
     mockMvc
         .perform(
             get("/api/orders")
@@ -160,6 +164,7 @@ class OrderListingIT extends IntegrationTest {
   void should_return_empty_when_only_foreign_orders_exist() throws Exception {
     insertOrder(PAID, "PAID", 3);
     String customer = OrderBearer.issue(jdbcTemplate, tokenIssuer, UUID.randomUUID(), "CUSTOMER");
+    projectFixtureOrders(java.util.Map.of());
     mockMvc
         .perform(
             get("/api/orders")
@@ -174,6 +179,7 @@ class OrderListingIT extends IntegrationTest {
   void should_return_empty_when_customer_account_is_unlinked() throws Exception {
     insertOrder(PAID, "PAID", 3);
     String customer = OrderBearer.issue(jdbcTemplate, tokenIssuer, null, "CUSTOMER");
+    projectFixtureOrders(java.util.Map.of());
     mockMvc
         .perform(
             get("/api/orders")
@@ -193,6 +199,7 @@ class OrderListingIT extends IntegrationTest {
     jdbcTemplate.update("insert into customers(id,name) values (?, 'Other')", other);
     jdbcTemplate.update("update orders set customer_id=? where id=?", other, PENDING);
     String token = OrderBearer.issue(jdbcTemplate, tokenIssuer, CUSTOMER, "CUSTOMER");
+    projectFixtureOrders(java.util.Map.of());
     mockMvc
         .perform(
             get("/api/orders").header("Authorization", "Bearer " + token).param("status", "PAID"))

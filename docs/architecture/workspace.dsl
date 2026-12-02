@@ -36,7 +36,7 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
             catalogo = container "Servicio de catálogo" "Productos, precios de venta y disponibilidad visible." "Spring Boot 4.1.1, Java 25"
             pagos = container "Servicio de pagos" "Simula la autorización de la pasarela y conserva sus resultados idempotentes." "Spring Boot 4.1.1, Java 25"
             postgres = container "PostgreSQL" "Guarda pedidos, intentos, saldos, cuentas y autorizaciones de la pasarela en esquemas propios." "PostgreSQL 17" "Database"
-            mongo = container "MongoDB" "Guarda productos, reseñas y disponibilidad visible de Catálogo." "MongoDB 7" "Database"
+            mongo = container "MongoDB" "Guarda Catálogo y, en la base ordering, vistas independientes de pedidos." "MongoDB 7" "Database"
             // compose.yaml: redis-catalog y redis-ordering
             redis = container "Redis de catálogo" "Guarda la caché de fichas y distribuye invalidaciones mediante pub/sub." "Redis 7" "Database"
             redisSesiones = container "Redis de sesiones" "Guarda las versiones de sesión de Identidad." "Redis 7" "Database"
@@ -79,7 +79,7 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         administrador -> tienda.api.exportaciones "Descarga exportaciones" "HTTP"
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/catalog/CatalogClient.java
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/catalog/CatalogProductsClient.java
-        consultaPrecios = tienda.api.pedidos -> tienda.catalogo "Consulta precios y nombres con JWT del usuario" "HTTP/JSON"
+        consultaPrecios = tienda.api.pedidos -> tienda.catalogo "Consulta precios al confirmar y captura nombres al crear, con JWT del usuario" "HTTP/JSON"
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/persistence/OrderConfirmationRelay.java
         relayStock = tienda.api.pedidos -> tienda.api.inventario "Solicita publicar el stock desde el relay" "inventory.api.StockProjection" "Deuda"
         // src/main/java/com/codeja/master_acdc/inventory/infrastructure/adapters/out/http/CatalogStockClient.java
@@ -91,6 +91,9 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         tienda.api.identidad -> tienda.api.pedidos "Registra clientes" "CustomerRegistrationFacade.register (puerto publicado)" "Deuda"
         // catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/ProductMongoRepositoryAdapter.java
         tienda.catalogo -> tienda.mongo "Lee y escribe productos y disponibilidad; consulta reseñas" "Protocolo MongoDB"
+        // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/readmodel/OrderSummaryProjector.java
+        // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/readmodel/MongoOrderDetails.java
+        tienda.api.pedidos -> tienda.mongo "Proyecta historial en resúmenes/detalles y sirve consultas sin leer agregados" "Protocolo MongoDB"
         // catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/RedisProductDetailCache.java
         tienda.catalogo -> tienda.redis "Usa caché de fichas y distribuye invalidaciones" "RESP"
         // catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/config/CatalogSecurityConfiguration.java

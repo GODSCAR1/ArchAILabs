@@ -26,6 +26,28 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 // y roles en una clase (ADR 0011); dividirla rompería la lectura de la matriz.
 @SuppressWarnings("PMD.GodClass")
 class SecurityMatrixIT extends SecurityMatrixSupport {
+  @ParameterizedTest(name = "minVersion {0} × {1}")
+  @MethodSource("minVersionMatrix")
+  void should_preserve_permissions_and_ownership_when_minimum_version_is_requested(
+      String target, String role, int code) throws Exception {
+    var request = minVersionRequest(target, role);
+    var before = snapshot();
+    var result = mvc.perform(request).andExpect(status().is(code));
+    if (code >= 400) {
+      assertProblem(result, code);
+      if (code == 503) {
+        result.andExpect(
+            org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                .string("Retry-After", "1"));
+      }
+    } else {
+      result.andExpect(
+          org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.id")
+              .value(("foreign".equals(target) ? foreign : own).toString()));
+    }
+    before.assertSame(snapshot());
+  }
+
   @org.springframework.beans.factory.annotation.Autowired
   private jakarta.persistence.EntityManagerFactory factory;
 

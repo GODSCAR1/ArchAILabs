@@ -39,9 +39,31 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-@WebMvcTest(OrderController.class)
+@WebMvcTest({OrderCommandController.class, OrderQueryController.class})
 @Import({HttpSecurityConfiguration.class, JwtConfiguration.class})
 class OrderControllerTest {
+  @Test
+  void should_translate_pending_and_invalid_minimum_when_detail_service_rejects_query()
+      throws Exception {
+    UUID id = UUID.randomUUID();
+    var scope = com.codeja.master_acdc.ordering.domain.model.OrderReadScope.None.INSTANCE;
+    given(getOrderUseCase.get(id, scope, "3"))
+        .willThrow(
+            new com.codeja.master_acdc.ordering.application.OrderProjectionPendingException());
+    mockMvc
+        .perform(get("/api/orders/{id}", id).param("minVersion", "3").with(jwt()))
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(header().string("Retry-After", "1"))
+        .andExpect(jsonPath("$.type").value(TYPE_BASE + "order-projection-pending"));
+    given(getOrderUseCase.get(id, scope, "0"))
+        .willThrow(
+            new com.codeja.master_acdc.ordering.application.InvalidOrderMinVersionException());
+    mockMvc
+        .perform(get("/api/orders/{id}", id).param("minVersion", "0").with(jwt()))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.type").value(TYPE_BASE + "invalid-order-min-version"));
+  }
+
   @org.springframework.test.context.bean.override.mockito.MockitoBean
   private com.codeja.master_acdc.identity.domain.port.SessionVersions versions;
 

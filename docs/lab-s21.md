@@ -1,5 +1,51 @@
 # Lab S21: historial de eventos de pedidos
 
+## CQRS: contrato aprobado de las vistas
+
+Decisiones completas en [ADR 0018](adr/0018-cqrs-en-ordering.md). Tablas registradas
+antes del código del change `serve-order-queries-from-read-models`:
+
+| Vista | Colección | Clave | Consulta | Índice | Eventos |
+|---|---|---|---|---|---|
+| Resumen | `order_summaries` | `_id=orderId` | Estado obligatorio + snapshot completo + Own/customerId o Global, sin paginar | Global `{status:1,_id:1}` y Own `{customerId:1,status:1,_id:1}`, parciales con snapshotComplete=true | placed, imported, payment-started, payment-abandoned, confirmed, cancelled, refunded |
+
+| Vista | Colección | Clave | Consulta | Índice | Eventos |
+|---|---|---|---|---|---|
+| Detalle | `order_details` | `_id=orderId` | Id, propietario si Own, snapshot completo y minVersion opcional | `_id_` único | Los mismos siete tipos `order.*.v1` |
+
+Dos índices de filtro del resumen, ninguno adicional por sort, también en v2.
+id usa recorrido directo/inverso; customerName/lineCount/totalUnits se ordenan en
+memoria sobre toda la lista filtrada, id ASC para desempatar, O(n log n)/O(n).
+La caracterización manda para nulos, direcciones y nombres. No se promete igualdad
+universal de collations para otros alfabetos, acentos o mayúsculas.
+
+Consistencia eventual, objetivo operativo 5 s en operación sana (no SLA en caída).
+Snapshots inmutables: nombres capturados al crear, no nombres actuales; el indicador
+catalogAvailable no mide disponibilidad actual. Imported tiene nombres de producto
+nulos y catalogAvailable=false. minVersion usa el ETag del comando y evita devolver
+una vista antigua: 503 con Retry-After: 1, sin respaldo SQL ni consulta a Catálogo.
+El SQL user_account del actor sigue siendo seguridad y se medirá separado de datos.
+
+Paso 8, origen de eventos antiguos: V13 importa en versión 1 pedidos sin placed ni
+imported, incluidos los que ya tienen transiciones. El estado inicial viene de
+fromStatus de v2 o del estado actual si no hay eventos; placedAt desconocido es null,
+occurredAt fecha la importación, no la creación. Cancelación v2 gana sobre imported
+PENDING/v1 incluso con llegada invertida, sin repetir liberaciones de stock.
+
+Pausa: enabled=false y drenar la pasada activa; reanudar desde el checkpoint propio.
+Reconstrucción de resúmenes: nombre/colección v2 y checkpoint 0, original disponible;
+pausar comandos y comparar por id al mismo horizonte antes de cambiar lecturas.
+Reconstrucción de detalle: parar/drenar, guardar contenido/horizonte, vaciar solo
+su colección y reiniciar solo su checkpoint; reproducir y comparar historia como
+conjunto. Se conserva todo outbox. BIGSERIAL no ordena commits: la espera de 2 s no
+protege de commits arbitrariamente tardíos detrás del checkpoint (ADR 0018).
+
+Línea base reproducida antes de refactorizar: 36 casos verdes en
+OrderApiCharacterizationIT, OrderListingSortIT y OrderApiBaselineIT.
+Informes preservados en `target/s21-read-model-baseline/` (locales, no versionados).
+Las secciones siguientes describen la implementación anterior, no acreditan aún
+la implementación ni las pruebas nuevas de CQRS.
+
 ## Línea base HTTP
 
 Medición del 2 de diciembre de 2026 sobre la revisión `928d465`, antes de cambios
@@ -110,3 +156,122 @@ como se detalla arriba.
 Al reanudar el cierre, `spotless:apply` terminó en verde sin cambiar archivos.
 Se comprobaron los informes existentes (410 Surefire y 212 Failsafe verdes),
 sin repetir los tests del loop.
+
+## Verificación del change `serve-order-queries-from-read-models`
+
+Ejecuciones del 2 de diciembre de 2026, Docker disponible, sin `--full` (lo
+ejecuta una persona tras cerrar la ventana).
+
+### Contrato HTTP
+
+`OpenApiExportIT` verde (2 casos) y `api/openapi.yaml` copiado del generado:
+`minVersion` opcional (entero 1..2147483647), 400 `invalid-order-min-version`,
+503 `order-projection-pending` con `Retry-After: 1` y esquema `ProblemDetail`;
+los tags pasan a `order-query-controller` y `order-command-controller`. Spectral:
+0 errores (20 avisos de descripciones ya ausentes). oasdiff `breaking` contra
+`origin/main`: sin cambios incompatibles. El cambio semántico que oasdiff no ve
+—nombres capturados, `catalogAvailable` del snapshot y consistencia eventual—
+está en el delta de `ordering` y en el ADR 0018.
+
+### Consultas sin datos de escritura
+
+| Medición | Antes (línea base) | Después |
+|---|---|---|
+| `GET /api/orders?status=PAID` | 1 SQL seguridad + 1 SQL datos + 0 catálogo | 1 SQL seguridad + 0 SQL datos + 0 catálogo |
+| `GET /api/orders/{id}` | 1 SQL seguridad + 1 SQL datos + 1 catálogo | 1 SQL seguridad + 0 SQL datos + 0 catálogo |
+
+`OrderApiBaselineIT` imprime en este pase Hibernate SQL=1 (solo `user_account`),
+JDBC=0 y catálogo=0 para lista y detalle. `OrderAuthorizationQueryCountIT` (4
+casos) conserva 120 filas y propiedad con presupuesto de datos 0 y seguridad 1;
+las peticiones denegadas no consultan. El SQL del actor se cuenta aparte, como
+exige la spec.
+
+`OrderSummaryProfilingIT`: N=7 → 1 `find`, 3,4 ms; N=500 → 1 `find` + 1
+`getMore`, 22,0 ms, 0 sentencias, 0 entidades y 0 colecciones. El `getMore` es
+tamaño de cursor, no N+1; el coste de ordenar en memoria es O(n log n) tiempo y
+O(n) memoria sobre la lista ya filtrada. `OrderReadModelIndexesIT` demuestra con
+explain `IXSCAN` por `order_summary_global` y `order_summary_own`, sin
+`COLLSCAN`, tanto en la colección original como en `order_summaries_v2`, y que
+no hay índices extra de sort.
+
+### Mutación de los proyectores
+
+Ejecución de medida con el umbral por defecto 0; una persona fijó después
+`pit.projections.mutationThreshold=98` en el pom a partir de esta medida. El
+comando de la execution es:
+
+```bash
+bash ./mvnw -B test-compile org.pitest:pitest-maven:mutationCoverage@pit-order-projections
+```
+
+- 90 mutantes generados, 90 KILLED (100 %), 0 supervivientes, 0 sin cobertura
+  y test strength 100 %. `NON_VOID_METHOD_CALLS`: 86/86 KILLED.
+- 630 ejecuciones de test (7 por mutante) en 1 min 55 s; cobertura de línea de
+  las clases mutadas 57/61 (93 %).
+- `scripts/check-order-projection-mutations.py --self-test`: 5 comprobaciones
+  verdes (informe ausente, mutante ausente, superviviente y KILLED). Sobre el
+  informe real: el mutante que elimina el criterio de versión queda KILLED en
+  ambos proyectores por `should_keep_paid_version_when_payment_start_arrives_late`.
+- No hubo supervivientes que clasificar. No se toca el umbral STRONGER de
+  pricing ni sus mutadores.
+
+### IT del change
+
+Verdes en este pase, por suite: proyectores 7+7, runner 10, migración 3,
+recuperación 1, reconstrucción 2, índices 1, consultas Mongo 9+2,
+`OrderMinVersionIT` 10, `OrderDetailIT` 11, `OrderListingIT` 12,
+`OrderListingSortIT` 6, guardián de conteo 1, nombres de catálogo 7,
+caracterización 29, matriz de seguridad 132, `MethodAuthorizationIT` 11,
+línea base 1, profiling 2, conteo de autorización 4 y contrato 2.
+
+`OrderingReadModelArchitectureTest` (4 reglas) y el resto de ArchitectureTest
+pasan; `structurizr validate` es correcto y los diagramas se regeneraron con
+`export`. La exportación incluye cambios del workspace que estaban sin volcar
+desde S23 (gateway y contenedores); no se editaron a mano.
+
+### Fallos detectados por `--full` y su causa
+
+Siete casos de cuatro IT que el modo rápido no ejecuta fallaban por expectativas
+anteriores a ADR 0018. No hubo bug de producción: solo se adaptaron los tests.
+
+- `OrderRefundIT`: su `@AfterEach` exigía `verifyNoInteractions` sobre el puerto de
+  eventos, pero desde `emit-order-events-to-outbox` el reembolso publica
+  `OrderRefunded` por diseño. Ahora el reembolso correcto exige exactamente una
+  publicación con un único `OrderRefunded` y ninguna con `OrderCancelled`; los
+  rechazos no publican nada; el inventario sigue sin interacciones.
+- `CheckoutPaymentIT.should_list_only_owned_orders_when_filtering_paying`: listaba
+  sin haber proyectado sus fixtures. Añadido `projectFixtureOrders` antes del GET.
+- `CatalogOutageOrdersIT.should_read_only_owned_orders_when_catalog_is_down`:
+  esperaba nombres actuales del agregado. Ahora proyecta los fixtures y comprueba
+  la semántica de snapshot: `productName` nulo y `catalogAvailable: false` con
+  Catálogo caído al leer, solo pedidos propios y cero llamadas a Catálogo en las
+  lecturas.
+- `OrderTransactionIT.should_rollback_order_and_stock_when_reservation_fails`:
+  la creación consulta nombres a Catálogo con el JWT del usuario antes de la
+  transacción; `@WithMockUser` no crea un `JwtAuthenticationToken` y el
+  interceptor lo rechazaba. El test autentica al actor con un
+  `JwtAuthenticationToken` real; se mantienen `InsufficientStockException` y las
+  aserciones de rollback.
+
+Tras los arreglos, la ejecución de todos los IT de `ordering` e `identity`
+(`com.codeja.master_acdc.ordering.**.*IT,com.codeja.master_acdc.identity.**.*IT`)
+terminó en verde: 548 casos, 0 fallos, 0 errores, 0 omitidos.
+
+### Verify rápido
+
+`bash ./verify-quality.sh --fast` terminó en verde: 428 tests Surefire y 247
+casos Failsafe, sin fallos, errores ni omitidos, y 1 contexto de integración.
+Pasaron specs y trazabilidad, capa 1 (Spotless, Checkstyle, Error Prone,
+SpotBugs y PMD), capa 2 (Semgrep y Gitleaks), guardianes, gate de ramas de
+Identidad y tests unitarios.
+
+Para llegar a ese estado se adaptaron los fixtures de dos IT de Identidad, sin
+tocar sus aserciones: `AuthHttpSupport` y `SessionVersionQueryCountIT` ahora
+proyectan sus pedidos SQL con `projectFixtureOrders` antes de listar, y el
+segundo dejó de ser `@Transactional` porque `now()` fijo al inicio de la
+transacción impedía que el runner eligiera los eventos (el `flush` previo a la
+medida no era necesario: los fixtures se insertan por JDBC). `CatalogMongoArchitectureTest`
+mantiene la excepción acotada del párrafo anterior.
+
+`--full` (contratos, Structurizr, PIT de pricing y de proyectores, IT de
+proyecciones) queda pendiente de la revisión humana y del cierre de la ventana.

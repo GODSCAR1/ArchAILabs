@@ -82,7 +82,7 @@ contextos futuros.
 
 | # | Upstream → Downstream | Patrón | Se integra por | Desde (código) | Estado |
 |---|---|---|---|---|---|
-| 1 | Catálogo → Pedidos | Cliente-proveedor, Pedidos con ACL | HTTP a catalog-service (`/internal/catalog/prices`, JWT del usuario); antes `catalog.api.CatalogPrices`. Lab S23 paso 8: también el nombre actual de los productos para el detalle de un pedido, lectura degradable (sin catálogo: `productName: null`, `catalogAvailable: false`) | `ordering.infrastructure.adapters.out.catalog`, `config` | ✅ (ADR 0017) |
+| 1 | Catálogo → Pedidos | Cliente-proveedor, Pedidos con ACL | HTTP a catalog-service: precios al confirmar (`/internal/catalog/prices`, JWT del usuario) y nombres capturados al crear (`/internal/catalog/products`); los GET usan snapshots, no consultan Catálogo (ADR 0018) | `ordering.infrastructure.adapters.out.catalog`, `config` | ✅ (ADR 0017, 0018) |
 | 2 | Inventario → Pedidos | Cliente-proveedor, Pedidos con ACL | `inventory.api.InventoryFacade` (`reserve` al crear; `release` desde `OrderCancelledListener`, ADR 0016) | `ordering.infrastructure.adapters.out.inventory`, `config` | ✅ con deuda (abajo) |
 | 3 | Precios ⇄ Pedidos | Shared kernel | `pricing.domain.model` | `ordering.infrastructure.adapters.out.catalog`, `config` | ✅ |
 | 4 | Pedidos → Identidad | Open host service (Pedidos publica `ordering.api` e Identidad lo implementa) | `CurrentOrderActor`, `CustomerRegistrationFacade` (`register` es un efecto síncrono, ADR 0016) | `identity.infrastructure.adapters.out.ordering`, `config` | ✅ |

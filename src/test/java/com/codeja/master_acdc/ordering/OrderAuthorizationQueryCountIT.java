@@ -23,9 +23,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
-@Transactional
 class OrderAuthorizationQueryCountIT extends IdentityIntegrationSupport {
   private static final int ORDER_COUNT = 120;
   private static final int OWN_COUNT = 60;
@@ -36,6 +36,7 @@ class OrderAuthorizationQueryCountIT extends IdentityIntegrationSupport {
   @Autowired private AccessTokenIssuer issuer;
   @Autowired private EntityManager entityManager;
   @Autowired private EntityManagerFactory factory;
+  @Autowired private PlatformTransactionManager manager;
   @Autowired private org.springframework.security.oauth2.jwt.JwtDecoder decoder;
 
   @BeforeEach
@@ -54,6 +55,7 @@ class OrderAuthorizationQueryCountIT extends IdentityIntegrationSupport {
             .toList();
     jdbc.batchUpdate("insert into orders(id,customer_id,status) values (?,?,?)", orders);
     jdbc.batchUpdate("insert into order_lines(order_id,product_id,quantity) values (?,?,?)", lines);
+    projectFixtureOrders(java.util.Map.of());
   }
 
   @ParameterizedTest(name = "{0}: PK de cuenta + proyección")
@@ -64,15 +66,19 @@ class OrderAuthorizationQueryCountIT extends IdentityIntegrationSupport {
     String token = OrderBearer.issue(jdbc, issuer, own ? owner : null, role);
     decoder.decode(token);
     Statistics statistics = clearStatistics();
-    mvc.perform(
-            get("/api/orders").param("status", "PAID").header("Authorization", "Bearer " + token))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.length()").value(own ? OWN_COUNT : ORDER_COUNT))
-        .andExpect(jsonPath("$[0].lineCount").value(1))
-        .andExpect(jsonPath("$[0].totalUnits").value(3));
+    try (var capture = new OrderReadSqlCapture()) {
+      mvc.perform(
+              get("/api/orders").param("status", "PAID").header("Authorization", "Bearer " + token))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.length()").value(own ? OWN_COUNT : ORDER_COUNT))
+          .andExpect(jsonPath("$[0].lineCount").value(1))
+          .andExpect(jsonPath("$[0].totalUnits").value(3));
+      assertThat(capture.hibernate()).hasSize(1).allMatch(sql -> sql.contains("user_account"));
+      assertThat(capture.jdbc()).isEmpty();
+    }
     assertThat(statistics.getPrepareStatementCount())
-        .as("PK de cuenta y proyección; coste independiente de filas")
-        .isLessThanOrEqualTo(2);
+        .as("Solo PK de cuenta; cero SQL de datos de pedidos")
+        .isEqualTo(1);
     assertThat(statistics.getEntityLoadCount()).isZero();
   }
 
@@ -103,8 +109,12 @@ class OrderAuthorizationQueryCountIT extends IdentityIntegrationSupport {
   }
 
   private Statistics clearStatistics() {
-    entityManager.flush();
-    entityManager.clear();
+    new TransactionTemplate(manager)
+        .executeWithoutResult(
+            status -> {
+              entityManager.flush();
+              entityManager.clear();
+            });
     Statistics statistics = factory.unwrap(SessionFactory.class).getStatistics();
     statistics.clear();
     return statistics;

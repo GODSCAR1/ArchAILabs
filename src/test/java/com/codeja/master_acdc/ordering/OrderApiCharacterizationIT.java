@@ -71,6 +71,7 @@ class OrderApiCharacterizationIT extends IntegrationTest {
   @Test
   @DisplayName("Listado devuelve solo los pedidos propios")
   void should_return_owned_summaries_when_listing_orders() {
+    projectFixtureOrders(java.util.Map.of(product, "Producto"));
     assertJson(
         perform(get("/api/orders").param("status", "PENDING"), customerToken, null),
         200,
@@ -90,6 +91,7 @@ class OrderApiCharacterizationIT extends IntegrationTest {
   @Test
   @DisplayName("Detalle devuelve todas las líneas")
   void should_return_order_when_owner_requests_detail() {
+    projectFixtureOrders(java.util.Map.of(product, "Producto"));
     wiremock()
         .register(
             com.github.tomakehurst.wiremock.client.WireMock.get(
@@ -113,6 +115,7 @@ class OrderApiCharacterizationIT extends IntegrationTest {
   @DisplayName("Caracterización de lista y detalle en cuatro estados no cambia")
   void should_preserve_list_and_detail_json_when_order_has_each_status(String state) {
     jdbc.update("update orders set status = ? where id = ?", state, order);
+    projectFixtureOrders(java.util.Map.of(product, "Producto"));
     wiremock()
         .register(
             com.github.tomakehurst.wiremock.client.WireMock.get(

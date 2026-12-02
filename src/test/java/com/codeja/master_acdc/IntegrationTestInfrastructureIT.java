@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import org.bson.Document;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.client.RestClient;
@@ -28,6 +30,7 @@ class IntegrationTestInfrastructureIT extends IntegrationTest {
   private static final UUID ID = UUID.fromString("11111111-1111-1111-1111-111111111111");
   @Autowired private JdbcTemplate jdbc;
   @Autowired private StringRedisTemplate redis;
+  @Autowired private MongoTemplate mongo;
 
   @Autowired
   @Qualifier("wiremock") private GenericContainer<?> wiremock;
@@ -60,6 +63,7 @@ class IntegrationTestInfrastructureIT extends IntegrationTest {
   @Order(1)
   void should_write_all_stores_when_test_starts_clean() {
     jdbc.update("insert into stock (product_id, available) values (?, ?)", ID, 1);
+    mongo.insert(new Document("_id", ID).append("value", "present"), "cleanup_probe");
     redis.opsForValue().set("integration-cleanup", "present");
     wiremock().register(get(urlEqualTo("/cleanup-test")).willReturn(aResponse().withStatus(200)));
     RestClient.create("http://" + wiremock.getHost() + ":" + wiremock.getMappedPort(8080))
@@ -68,6 +72,14 @@ class IntegrationTestInfrastructureIT extends IntegrationTest {
         .retrieve()
         .toBodilessEntity();
     assertThat(jdbc.queryForObject("select count(*) from stock", Long.class)).isEqualTo(1);
+    assertThat(mongo.getDb().getName()).isEqualTo("ordering");
+    assertThat(mongo.getCollection("cleanup_probe").countDocuments()).isEqualTo(1);
+    jdbc.update("update projection_checkpoint set last_event_id = 42");
+    jdbc.update(
+        """
+        insert into projection_failure (event_id, projection_name, error, failed_at)
+        values (1, 'order-summaries', 'invalid-event-payload', now())
+        """);
     assertThat(redis.opsForValue().get("integration-cleanup")).isEqualTo("present");
     assertThat(wiremock().getServeEvents()).hasSize(1);
   }
@@ -76,6 +88,12 @@ class IntegrationTestInfrastructureIT extends IntegrationTest {
   @Order(2)
   void should_clean_all_stores_when_next_test_starts() {
     assertThat(jdbc.queryForObject("select count(*) from stock", Long.class)).isZero();
+    assertThat(mongo.getCollection("cleanup_probe").countDocuments()).isZero();
+    assertThat(jdbc.queryForList("select last_event_id from projection_checkpoint", Long.class))
+        .containsExactlyInAnyOrder(0L, 0L);
+    assertThat(jdbc.queryForObject("select count(*) from projection_failure", Integer.class))
+        .isZero();
+    assertThat(jdbc.queryForObject("select count(*) from outbox_event", Integer.class)).isZero();
     assertThat(redis.hasKey("integration-cleanup")).isFalse();
     assertThat(wiremock().getServeEvents()).isEmpty();
     assertThat(wiremock().allStubMappings().getMappings()).isEmpty();

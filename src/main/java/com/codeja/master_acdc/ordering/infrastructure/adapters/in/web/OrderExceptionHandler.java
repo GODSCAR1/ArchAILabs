@@ -1,5 +1,7 @@
 package com.codeja.master_acdc.ordering.infrastructure.adapters.in.web;
 
+import com.codeja.master_acdc.ordering.application.InvalidOrderMinVersionException;
+import com.codeja.master_acdc.ordering.application.OrderProjectionPendingException;
 import com.codeja.master_acdc.ordering.domain.exception.CatalogCallFailedException;
 import com.codeja.master_acdc.ordering.domain.exception.CatalogUnavailableException;
 import com.codeja.master_acdc.ordering.domain.exception.DuplicateProductException;
@@ -32,13 +34,31 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 /** Traduce los errores de creación de pedido a {@code ProblemDetail} con un type propio. */
 @RestControllerAdvice(
     assignableTypes = {
-      OrderController.class,
+      OrderCommandController.class,
+      OrderQueryController.class,
       OrderConfirmationController.class,
       OrderRefundController.class
     })
 class OrderExceptionHandler {
 
   private static final String TYPE_BASE = "https://api.master-acdc.dev/problems/";
+
+  @ExceptionHandler(InvalidOrderMinVersionException.class)
+  ProblemDetail handleInvalidOrderMinVersion(InvalidOrderMinVersionException exception) {
+    return problem(HttpStatus.BAD_REQUEST, "invalid-order-min-version", exception.getMessage());
+  }
+
+  @ExceptionHandler(OrderProjectionPendingException.class)
+  ResponseEntity<ProblemDetail> handleOrderProjectionPending(
+      OrderProjectionPendingException exception) {
+    return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+        .header("Retry-After", "1")
+        .body(
+            problem(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "order-projection-pending",
+                exception.getMessage()));
+  }
 
   @ExceptionHandler(CatalogCallFailedException.class)
   ProblemDetail handleCatalogCallFailed(CatalogCallFailedException exception) {

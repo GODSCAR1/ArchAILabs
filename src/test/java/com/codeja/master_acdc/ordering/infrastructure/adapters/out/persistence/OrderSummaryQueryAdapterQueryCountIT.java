@@ -3,6 +3,7 @@ package com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.codeja.master_acdc.IntegrationTest;
+import com.codeja.master_acdc.ordering.application.port.OrderSummaryQuery;
 import com.codeja.master_acdc.ordering.domain.model.OrderListingCriteria;
 import com.codeja.master_acdc.ordering.domain.model.OrderReadScope;
 import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
@@ -17,9 +18,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
-@Transactional
 class OrderSummaryQueryAdapterQueryCountIT extends IntegrationTest {
 
   private static final UUID PRODUCT_A = UUID.fromString("11111111-1111-1111-1111-111111111111");
@@ -29,7 +30,8 @@ class OrderSummaryQueryAdapterQueryCountIT extends IntegrationTest {
   @Autowired JdbcTemplate jdbcTemplate;
   @Autowired EntityManager entityManager;
   @Autowired EntityManagerFactory entityManagerFactory;
-  @Autowired OrderSummaryQueryAdapter adapter;
+  @Autowired OrderSummaryQuery adapter;
+  @Autowired PlatformTransactionManager manager;
 
   @BeforeEach
   void cleanDatabase() {
@@ -39,10 +41,15 @@ class OrderSummaryQueryAdapterQueryCountIT extends IntegrationTest {
   }
 
   @Test
-  void should_use_at_most_two_queries_when_listing_one_hundred_twenty_paid_orders() {
+  void should_use_zero_order_queries_when_listing_one_hundred_twenty_paid_orders() {
     insertData();
-    entityManager.flush();
-    entityManager.clear();
+    projectFixtureOrders(java.util.Map.of());
+    new TransactionTemplate(manager)
+        .executeWithoutResult(
+            status -> {
+              entityManager.flush();
+              entityManager.clear();
+            });
     Statistics statistics = statistics();
     statistics.clear();
 
@@ -54,7 +61,13 @@ class OrderSummaryQueryAdapterQueryCountIT extends IntegrationTest {
     assertThat(summaries).hasSize(ORDER_COUNT);
     assertThat(statistics.getPrepareStatementCount())
         .as("findByStatus() no debe depender del número de pedidos; ¿hay un N+1?")
-        .isLessThanOrEqualTo(2);
+        .isZero();
+    assertThat(summaries)
+        .allSatisfy(
+            summary -> {
+              assertThat(summary.lineCount()).isEqualTo(2);
+              assertThat(summary.totalUnits()).isEqualTo(3);
+            });
   }
 
   private void insertData() {

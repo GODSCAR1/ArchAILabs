@@ -49,6 +49,7 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
   UUID blockTarget;
   UUID unblockTarget;
   @Autowired org.springframework.data.redis.core.StringRedisTemplate redis;
+  @Autowired org.springframework.data.mongodb.core.MongoTemplate projectionMongo;
 
   @BeforeEach
   void seed_independent_resources() throws Exception {
@@ -64,6 +65,7 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
     seedManagementTargets();
     seedRecoveryTarget();
     Files.write(exportDirectory.resolve("pedidos.csv"), EXPORT_BYTES);
+    projectFixtureOrders(Map.of());
   }
 
   private void seedRecoveryTarget() {
@@ -211,6 +213,8 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
           case 401 -> "unauthorized";
           case 403 -> "forbidden";
           case 404 -> "order-not-found";
+          case 400 -> "invalid-order-min-version";
+          case 503 -> "order-projection-pending";
           default -> throw new IllegalArgumentException("Unexpected rejection: " + code);
         };
     result
@@ -340,4 +344,59 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
   }
 
   record IdentitySnapshot(List<Map<String, Object>> accounts, List<Map<String, Object>> families) {}
+
+  static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> minVersionMatrix() {
+    var roles = List.of("Anónimo", "CUSTOMER", "CATALOG_MANAGER", "SUPPORT", "ADMIN");
+    Map<String, List<Integer>> matrix =
+        Map.of(
+            "own", List.of(401, 200, 403, 200, 200),
+            "foreign", List.of(401, 404, 403, 200, 200),
+            "missing", List.of(401, 503, 403, 503, 503),
+            "skeleton", List.of(401, 503, 403, 503, 503),
+            "none", List.of(401, 404, 403, 200, 200),
+            "stale", List.of(401, 503, 403, 503, 503),
+            "invalid", List.of(401, 400, 403, 400, 400));
+    return matrix.entrySet().stream()
+        .flatMap(
+            entry ->
+                java.util.stream.IntStream.range(0, roles.size())
+                    .mapToObj(
+                        i ->
+                            org.junit.jupiter.params.provider.Arguments.of(
+                                entry.getKey(), roles.get(i), entry.getValue().get(i))));
+  }
+
+  MockHttpServletRequestBuilder minVersionRequest(String target, String role) {
+    UUID id =
+        switch (target) {
+          case "foreign" -> foreign;
+          case "missing" -> UUID.randomUUID();
+          case "skeleton" -> projectionSkeleton();
+          default -> own;
+        };
+    var request =
+        org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+                "/api/orders/{id}", id)
+            .param(
+                "minVersion", "invalid".equals(target) ? "0" : "stale".equals(target) ? "3" : "1");
+    if (!"Anónimo".equals(role)) {
+      request.header(
+          "Authorization",
+          "none".equals(target)
+              ? "Bearer " + OrderBearer.issue(jdbc, issuer, null, role)
+              : bearer(role));
+    }
+    return request;
+  }
+
+  private UUID projectionSkeleton() {
+    UUID id = UUID.randomUUID();
+    projectionMongo.insert(
+        new org.bson.Document("_id", id)
+            .append("customerId", customer)
+            .append("snapshotComplete", false)
+            .append("version", 0),
+        "order_details");
+    return id;
+  }
 }

@@ -82,13 +82,17 @@ class CatalogOutageOrdersIT extends IntegrationTest {
         "insert into orders (id, customer_id, status) values (?, ?, 'PENDING')",
         foreign,
         otherCustomer);
+    projectFixtureOrders(java.util.Map.of());
+    wiremock().resetRequests();
     mvc.perform(
             org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
                     "/api/orders/{id}", order)
                 .header("Authorization", "Bearer " + bearer))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.id").value(order.toString()))
-        .andExpect(jsonPath("$.customerId").doesNotExist());
+        .andExpect(jsonPath("$.customerId").doesNotExist())
+        .andExpect(jsonPath("$.catalogAvailable").value(false))
+        .andExpect(jsonPath("$.lines[0].productName").value(org.hamcrest.Matchers.nullValue()));
     mvc.perform(
             org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/orders")
                 .param("status", "PENDING")
@@ -96,6 +100,11 @@ class CatalogOutageOrdersIT extends IntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.length()").value(1))
         .andExpect(jsonPath("$[0].id").value(order.toString()));
+    wiremock()
+        .verifyThat(
+            0,
+            com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor(
+                urlPathEqualTo("/internal/catalog/products")));
     assertStock();
   }
 

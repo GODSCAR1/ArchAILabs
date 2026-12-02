@@ -1,6 +1,8 @@
 # Lab S21 — ventana acotada de la zona protegida.
 # Rutas EXACTAS que el agente puede editar mientras esta lista no esté vacía. La abre y la cierra una
 # persona; verify-quality.sh --full falla mientras haya rutas. Cada diff se revisa antes del commit.
-# Cerrada tras la tarea 1.2 de emit-order-events-to-outbox: ampliar la caracterización de lista y detalle
-# a PENDING, PAID, CANCELLED y REFUNDED sin cambiar los esperados existentes.
-# Revisado por una persona: el diff solo añade casos (37 líneas, ninguna borrada).
+# Cerrada tras el apply de serve-order-queries-from-read-models (15 rutas del design). Revisado por una
+# persona: los guardianes solo añaden casos o endurecen (OrderSummaryQueryAdapterQueryCountIT pasa de
+# <= 2 consultas a 0 de pedidos), SchemaIT espera V13, el soporte de integración limpia Mongo, outbox y
+# checkpoints. verify-quality.sh, scripts/check-order-projection-mutations.py, .github/,
+# CatalogMongoArchitectureTest y el umbral de PIT de proyecciones los escribió una persona.

@@ -109,9 +109,14 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/acdc
       SPRING_DATASOURCE_USERNAME: ordering
       SPRING_DATASOURCE_PASSWORD: ${ORDERING_DB_PASSWORD:?ORDERING_DB_PASSWORD requerido}
+      SPRING_MONGODB_URI: mongodb://mongo:27017/ordering?replicaSet=rs0&serverSelectionTimeoutMS=2000&connectTimeoutMS=2000&socketTimeoutMS=2000
       SPRING_DATA_REDIS_HOST: redis-ordering
       SHOP_SERVICES_CATALOG: http://catalog-service:8080
       SHOP_SERVICES_PAYMENTS: http://payments-service:8080
+      # Lab S21 paso 8 (ADR 0018): parar/reanudar proyecciones y reconstrucción v2 desde la línea de comandos
+      SHOP_PROJECTIONS_ENABLED: ${SHOP_PROJECTIONS_ENABLED:-true}
+      SHOP_PROJECTIONS_SUMMARIES_NAME: ${SHOP_PROJECTIONS_SUMMARIES_NAME:-order-summaries}
+      SHOP_PROJECTIONS_SUMMARIES_COLLECTION: ${SHOP_PROJECTIONS_SUMMARIES_COLLECTION:-order_summaries}
       SHOP_JWT_PRIVATE_KEY: /run/secrets/shop-jwt-private-key.pem
       SHOP_OPS_USER: ${SHOP_OPS_USER:?SHOP_OPS_USER requerido}
       SHOP_OPS_PASSWORD_HASH: ${SHOP_OPS_PASSWORD_HASH:?SHOP_OPS_PASSWORD_HASH requerido}
@@ -124,6 +129,8 @@ services:
       postgres:
         condition: service_healthy
       redis-ordering:
+        condition: service_healthy
+      mongo:
         condition: service_healthy
       catalog-service:
         condition: service_healthy

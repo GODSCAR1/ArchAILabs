@@ -15,6 +15,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.test.context.support.WithMockUser;
 
 class OrderTransactionIT extends IntegrationTest {
@@ -43,9 +46,21 @@ class OrderTransactionIT extends IntegrationTest {
   @Autowired CancelOrderUseCase cancelOrderUseCase;
   @Autowired JdbcTemplate jdbcTemplate;
 
+  @org.junit.jupiter.api.AfterEach
+  void clear_authentication() {
+    SecurityContextHolder.clearContext();
+  }
+
   @Test
-  @WithMockUser(username = ACTOR, authorities = "order:create")
   void should_rollback_order_and_stock_when_reservation_fails() {
+    var jwt =
+        org.springframework.security.oauth2.jwt.Jwt.withTokenValue("fixture-jwt")
+            .header("alg", "RS256")
+            .subject(ACTOR)
+            .build();
+    SecurityContextHolder.getContext()
+        .setAuthentication(
+            new JwtAuthenticationToken(jwt, List.of(new SimpleGrantedAuthority("order:create"))));
     stock(A_TEXT, 10);
     stock(B_TEXT, 1);
     assertThatThrownBy(
