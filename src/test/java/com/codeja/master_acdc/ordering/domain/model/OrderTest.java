@@ -16,6 +16,7 @@ import com.codeja.master_acdc.ordering.domain.exception.InvalidQuantityException
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotCancellableException;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotConfirmableException;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotRefundableException;
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -32,6 +33,7 @@ class OrderTest {
   private static final Clock CLOCK =
       Clock.fixed(Instant.parse("2026-12-01T10:00:00Z"), ZoneOffset.UTC);
   private static final Instant NOW = CLOCK.instant();
+  private static final BigDecimal AMOUNT = new BigDecimal("25.30");
   private static final OrderCreation CREATION = new OrderCreation(null, Map.of(), NOW);
 
   @ParameterizedTest
@@ -173,11 +175,23 @@ class OrderTest {
   void should_reject_payment_when_order_is_not_paying(OrderStatus status) {
     Order order =
         Order.restore(UUID.randomUUID(), CUSTOMER, status, List.of(new OrderLine(A, 3)), 5);
-    assertThatThrownBy(() -> order.registerPayment(NOW))
+    assertThatThrownBy(() -> order.registerPayment(NOW, AMOUNT))
         .isInstanceOf(OrderNotConfirmableException.class);
     assertThat(order.status()).isEqualTo(status);
     assertThat(order.version()).isEqualTo(5);
     assertThat(order.pullEvents()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("Confirmación conserva el importe fijado")
+  void should_preserve_fixed_amount_when_payment_is_registered() {
+    Order order = Order.place(CUSTOMER, List.of(new OrderLine(A, 1)), CREATION);
+    order.pullEvents();
+    order.confirm(NOW);
+    order.pullEvents();
+    order.registerPayment(NOW, AMOUNT);
+    assertThat(order.pullEvents())
+        .containsExactly(new OrderConfirmed(order.id(), List.of(A), 3, NOW, AMOUNT));
   }
 
   @Test
@@ -186,7 +200,7 @@ class OrderTest {
     Order order =
         Order.place(CUSTOMER, List.of(new OrderLine(A, 3), new OrderLine(B, 2)), CREATION);
     order.confirm(NOW);
-    order.registerPayment(NOW);
+    order.registerPayment(NOW, AMOUNT);
     assertThat(order.status()).isEqualTo(OrderStatus.PAID);
     order.cancel(NOW);
     assertThat(order.status()).isEqualTo(OrderStatus.CANCELLED);
@@ -194,7 +208,7 @@ class OrderTest {
         .containsExactly(
             new OrderPlaced(order.id(), CUSTOMER, 1, CREATION, order.lines()),
             new OrderPaymentStarted(order.id(), 2, NOW),
-            new OrderConfirmed(order.id(), List.of(A, B), 3, NOW),
+            new OrderConfirmed(order.id(), List.of(A, B), 3, NOW, AMOUNT),
             new OrderCancelled(order.id(), order.lines(), 4, NOW, OrderStatus.PAID));
     assertThat(order.version()).isEqualTo(4);
     assertThat(order.pullEvents()).isEmpty();
@@ -260,7 +274,7 @@ class OrderTest {
     order.confirm(NOW);
     order.abandonPayment(NOW);
     order.confirm(NOW);
-    order.registerPayment(NOW);
+    order.registerPayment(NOW, AMOUNT);
     assertThat(order.version()).isEqualTo(5);
     assertThat(order.status()).isEqualTo(OrderStatus.PAID);
     var events = order.pullEvents();
@@ -269,7 +283,7 @@ class OrderTest {
             new OrderPaymentStarted(order.id(), 2, NOW),
             new OrderPaymentAbandoned(order.id(), 3, NOW),
             new OrderPaymentStarted(order.id(), 4, NOW),
-            new OrderConfirmed(order.id(), List.of(A), 5, NOW));
+            new OrderConfirmed(order.id(), List.of(A), 5, NOW, AMOUNT));
     assertThatThrownBy(events::clear).isInstanceOf(UnsupportedOperationException.class);
     assertThat(order.pullEvents()).isEmpty();
   }

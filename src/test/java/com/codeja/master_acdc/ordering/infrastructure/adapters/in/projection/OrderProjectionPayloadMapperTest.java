@@ -30,6 +30,51 @@ class OrderProjectionPayloadMapperTest {
   }
 
   @Test
+  void should_transport_numeric_fixed_amount_when_confirmed_event_has_it() {
+    UUID id = UUID.randomUUID();
+    var row = confirmedRow(id, "\"fixedAmount\":25.30,");
+    assertThat(OrderProjectionPayloadMapper.fromEnvelope(row).fixedAmount())
+        .hasValueSatisfying(
+            amount -> assertThat(new java.math.BigDecimal(amount)).isEqualByComparingTo("25.30"));
+  }
+
+  @Test
+  void should_keep_fixed_amount_absent_when_confirmed_event_is_legacy() {
+    UUID id = UUID.randomUUID();
+    assertThat(OrderProjectionPayloadMapper.fromEnvelope(confirmedRow(id, "")).fixedAmount())
+        .isEmpty();
+    assertThat(
+            OrderProjectionPayloadMapper.fromEnvelope(confirmedRow(id, "\"fixedAmount\":null,"))
+                .fixedAmount())
+        .isEmpty();
+  }
+
+  @Test
+  void should_transport_raw_value_when_confirmed_amount_is_not_numeric() {
+    UUID id = UUID.randomUUID();
+    assertThat(
+            OrderProjectionPayloadMapper.fromEnvelope(
+                    confirmedRow(id, "\"fixedAmount\":\"not-a-number\","))
+                .fixedAmount())
+        .contains("not-a-number");
+  }
+
+  private static OrderProjectionEnvelope confirmedRow(UUID id, String amountField) {
+    return new OrderProjectionEnvelope(
+        1,
+        id,
+        2,
+        "order.confirmed.v1",
+        """
+        {"type":"order.confirmed.v1","orderId":"%s","aggregateVersion":2,
+         "occurredAt":"2026-12-01T10:00:00Z",%s"fromStatus":"PAYING","toStatus":"PAID"}
+        """
+            .formatted(id, amountField),
+        Instant.parse("2026-12-01T10:00:00Z"),
+        true);
+  }
+
+  @Test
   void should_reject_metadata_mismatch_when_event_is_deserialized() {
     var row =
         new OrderProjectionEnvelope(

@@ -5,11 +5,14 @@ import com.codeja.master_acdc.ordering.application.port.OrderProjectionBatch;
 import com.codeja.master_acdc.ordering.application.port.OrderProjectionControl;
 import com.codeja.master_acdc.ordering.application.port.OrderProjectionProcessor;
 import com.codeja.master_acdc.ordering.application.port.OrderSummaryQuery;
+import com.codeja.master_acdc.ordering.application.port.ProjectDailySales;
 import com.codeja.master_acdc.ordering.application.port.ProjectOrderDetail;
 import com.codeja.master_acdc.ordering.application.port.ProjectOrderSummary;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.projection.OrderDetailProjectionRunner;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.projection.OrderProjectionProcessorAdapter;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.projection.OrderSummaryProjectionRunner;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.out.readmodel.DailySalesIndexInitializer;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.out.readmodel.DailySalesProjector;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.readmodel.MongoOrderDetails;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.readmodel.MongoOrderSummaries;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.readmodel.OrderDetailProjector;
@@ -47,6 +50,24 @@ public class OrderReadModelConfiguration {
       @Value("${shop.projections.summaries.collection:order_summaries}") String summaries,
       @Value("${shop.projections.details.collection:order_details}") String details) {
     return new OrderReadModelIndexInitializer(mongo, summaries, details);
+  }
+
+  @Bean
+  ProjectDailySales dailySalesProjector(
+      MongoTemplate mongo,
+      @Value("${shop.projections.daily-sales.contributions:daily_sales_contributions}")
+          String contributions,
+      @Value("${shop.projections.daily-sales.days:daily_sales}") String days) {
+    return new DailySalesProjector(mongo, contributions, days);
+  }
+
+  @Bean(initMethod = "initialize")
+  DailySalesIndexInitializer dailySalesIndexes(
+      MongoTemplate mongo,
+      @Value("${shop.projections.daily-sales.contributions:daily_sales_contributions}")
+          String contributions,
+      @Value("${shop.projections.daily-sales.days:daily_sales}") String days) {
+    return new DailySalesIndexInitializer(mongo, contributions, days);
   }
 
   @Bean

@@ -4,6 +4,7 @@ import com.codeja.master_acdc.ordering.application.port.ConfirmOrderCommand;
 import com.codeja.master_acdc.ordering.application.port.OrderDetail;
 import com.codeja.master_acdc.ordering.application.port.OrderPaymentPhasesUseCase;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotConfirmableException;
+import com.codeja.master_acdc.ordering.domain.exception.PaymentPriceUnavailableException;
 import com.codeja.master_acdc.ordering.domain.model.Order;
 import com.codeja.master_acdc.ordering.domain.model.PaymentAttempt;
 import com.codeja.master_acdc.ordering.domain.port.OrderPayments;
@@ -46,7 +47,11 @@ public final class OrderPaymentPhasesService implements OrderPaymentPhasesUseCas
   @Override
   public OrderDetail settle(ConfirmOrderCommand command) {
     Order order = load(command);
-    order.registerPayment(clock.instant());
+    BigDecimal fixedAmount =
+        payments
+            .fixedAmount(order.id(), command.customerId())
+            .orElseThrow(PaymentPriceUnavailableException::new);
+    order.registerPayment(clock.instant(), fixedAmount);
     payments.settle(order);
     publish(order);
     return new OrderDetail(order.id(), order.status(), order.lines(), order.version());

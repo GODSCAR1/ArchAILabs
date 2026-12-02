@@ -297,3 +297,113 @@ El orden de la tercera prueba importa: con la proyección activa, el runner pued
 checkpoint antes de vaciar la colección y la vista no se rellena entera (pista del lab). Las tres
 pruebas están además automatizadas en `OrderProjectionRecoveryIT` y `OrderProjectionRebuildIT`,
 que forman parte de `verify-quality.sh --full`.
+
+## Ventas brutas diarias (change `add-daily-sales-read-model`)
+
+`OrderConfirmed` añade al final un `fixedAmount` opcional (aditivo, mismo
+`order.confirmed.v1`). El agregado recibe el importe fijado del intento dentro de
+la transacción final; el servicio no lo recalcula ni consulta precios. Las
+confirmaciones legadas sin campo siguen siendo válidas para resumen, detalle y
+publicación de stock; solo daily-sales las diagnostica. La moneda es COP y la
+precisión de `payment_amount NUMERIC(19,2)`, sin conversión ni multimoneda. Un
+cobro nuevo sin importe se rechaza antes de mutar el pedido; el histórico sin
+importe queda excluido con incidencia, sin backfill.
+
+| Colección | Clave | Campos | Índice |
+|---|---|---|---|
+| `daily_sales_contributions` | `_id=orderId` | paymentVersion, occurredAt, saleDay UTC, fixedAmount | `{saleDay:1}` (`daily_sales_contributions_sale_day`) |
+| `daily_sales` | `_id=YYYY-MM-DD` UTC | paidOrderCount, totalAmount | `_id_` |
+
+La contribución se inserta con `$setOnInsert`; después se agrega el día completo y
+se actualizan juntos contador y total con `$set`. Es idempotente ante duplicados,
+eventos fuera de orden y reintentos tras una escritura parcial. El coste es O(n)
+por confirmación y O(n²) acumulado por día; el índice de `saleDay` acota la
+agregación. No se guardan arrays de ids ni se usa `$inc`, `$push`, `save` o
+reemplazo de documentos.
+
+Pausa y reconstrucción: pausar (`shop.projections.enabled=false`), drenar la pasada
+activa y guardar el horizonte y el resultado; vaciar solo `daily_sales_contributions`
+y `daily_sales`; reiniciar solo el checkpoint `daily-sales` a 0; reproducir el
+historial hasta el mismo horizonte y comparar totales e incidencias. Las
+incidencias se conservan porque su clave `(event_id, projection_name)` evita
+duplicarlas. Rollback: parar el consumidor nuevo y volver al binario anterior
+conservando V14, checkpoint, colecciones y `outbox_event`; los consumidores
+antiguos ignoran el campo opcional. Una vuelta futura reconstruye desde eventos y
+los pagos emitidos sin importe durante el rollback quedan diagnosticados.
+
+### Verificación del change `add-daily-sales-read-model`
+
+Ejecuciones del 2 de diciembre de 2026, con Docker disponible:
+
+- Unitarios y arquitectura: `bash ./mvnw -B test` terminó en verde con 441
+  pruebas, 0 fallos, 0 errores y 0 omitidos. Incluye `OrderTest`,
+  `OrderPaymentPhasesServiceTest`, `OrderEventMapperTest`,
+  `OrderEventsAdapterTest`, `OrderProjectionPayloadMapperTest`,
+  `DailySalesMongoMapperTest`, `OrderingReadModelArchitectureTest`,
+  `HexagonalArchitectureTest`, `ModuleBoundariesTest`, `ContextMapTest` y
+  `TableOwnershipTest`.
+- IT seleccionados: 152 casos verdes, 0 fallos, en 23 suites. Los nuevos son
+  `DailySalesProjectorIT` (8), `DailySalesIndexesIT` (2),
+  `DailySalesProjectionRunnerIT` (10), `DailySalesRebuildIT` (1) y
+  `DailySalesCheckpointMigrationIT` (1). Se repitieron además `SchemaIT`,
+  `IntegrationTestInfrastructureIT`, `OrderApiCharacterizationIT`, los
+  proyectores de resumen y detalle, runner, recuperación, reconstrucción,
+  índices, migración de read models, outbox y atomicidad de confirmación,
+  checkout y reembolso.
+- Capa 1 completa: `spotless:check`, `checkstyle:check`, `compile` con Error
+  Prone/NullAway, `spotbugs:check` y `pmd:check` verdes.
+- `structurizr validate` correcto y `export` regenerado desde
+  `workspace.dsl`; solo cambian la relación Pedidos → Mongo y su etiqueta.
+- `bash ./verify-quality.sh --fast` terminó en verde: specs y trazabilidad,
+  guardianes, SAST/secretos, capa 1, 1 contexto de integración, matriz de
+  seguridad, `SchemaIT` y `OrderApiCharacterizationIT`, con el gate de ramas de
+  Identidad sin cambios.
+
+Límites de esta verificación: el modo `--fast` no ejecuta los pipelines de
+Catálogo, gateway y payments (sin cambios en la rama), ni contratos OpenAPI, ni
+Structurizr, ni los PIT de Precios o de proyecciones. Los 152 IT nuevos y
+afectados se ejecutaron aparte; no se les atribuye cobertura del modo rápido.
+`--full` queda pendiente de la revisión humana y del cierre de la ventana.
+
+Nota de infraestructura de tests: la fila `daily-sales` de
+`IntegrationTest.resetProjectionStores` no se añadió porque el guardián
+protegido `IntegrationTestInfrastructureIT` afirma que el reinicio deja
+exactamente dos checkpoints. Los IT de daily-sales insertan su propia fila tras
+la limpieza común; si se quiere en el reinicio compartido, una persona debe
+autorizar también ese guardián.
+
+## Paso 9: vista `daily_sales` hecha con un agente
+
+Agente: OpenCode con GPT-6 Astra (propose) y el prompt literal del lab, sin pistas sobre `$inc`.
+Decisiones de negocio que pidió y se le dieron: día UTC del evento de pago, ventas brutas
+(cancelaciones y reembolsos posteriores no restan) y solo proyección interna, sin endpoint.
+
+**Primera trampa, el dato que falta.** Antes de diseñar detectó por su cuenta que `OrderConfirmed`
+no llevaba el importe y que el ADR 0018 le impedía leerlo de `orders`. Propuso añadir `fixedAmount`
+al evento como campo opcional (sin tocar los existentes), contar solo confirmaciones que lo traen y
+registrar las históricas sin importe como incidencia (`missing-confirmed-amount`), sin inventarlo.
+Es la pista del lab: si un dato no viene en ningún evento, se añade al evento.
+
+**Segunda trampa, el contador.** No cayó: el design prohíbe `$inc`, `$push`, `save` y reemplazos, y
+descarta de forma explícita "contador incremental más marca separada" por su ventana de doble
+conteo o pérdida. Aplica las dos soluciones correctas del enunciado a la vez:
+
+- Guarda los pedidos ya contados: `daily_sales_contributions` con `_id = orderId` y solo
+  `$setOnInsert` (importe, día y versión del pago). Un duplicado no cambia nada.
+- Recalcula con asignaciones: agrega las contribuciones del día (`count` y `sum` en Decimal128) y
+  escribe `paidOrderCount` y `totalAmount` juntos con `$set`. Recalcula también cuando la
+  contribución ya existía, así que un fallo entre la contribución y el total se repara al repetir.
+
+También vio que el filtro por versión de los otros proyectores no sirve aquí: un reembolso v4 no
+puede descartar una confirmación v3 que llegue después.
+
+**¿Lo detectarían los tests?** Sí. `DailySalesProjectorIT` "Confirmación duplicada cuenta una sola
+venta" fallaría con un `$inc` (el duplicado sumaría dos veces), y "Reembolso llega antes de la
+confirmación" con un filtro por versión. `DailySalesProjectionRunnerIT` cubre además la escritura
+parcial y el fallo del checkpoint. Coste aceptado y documentado: recalcular el día es O(n) por
+confirmación.
+
+**Diferencia con lo previsto.** La fila `daily-sales` no se añadió al reinicio común de
+`IntegrationTest`, porque el guardián `IntegrationTestInfrastructureIT` (fuera de la ventana) exige
+exactamente dos checkpoints. El agente se detuvo en ese límite y sus IT insertan la fila tras la
+limpieza común. Los cinco IT de la vista están en la lista del bloque CQRS de `verify-quality.sh`.

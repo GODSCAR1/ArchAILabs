@@ -373,7 +373,9 @@ if [[ "${1:---fast}" == "--full" ]]; then
   # -newer: solo cuentan informes de este --full (sin clean, target/ conserva los de ejecuciones anteriores).
   for it in OrderSummaryProjectorIT OrderDetailProjectorIT OrderProjectionRunnerIT \
             OrderReadModelMigrationIT OrderProjectionRecoveryIT OrderProjectionRebuildIT \
-            OrderReadModelIndexesIT MongoOrderSummariesIT MongoOrderDetailsIT OrderMinVersionIT; do
+            OrderReadModelIndexesIT MongoOrderSummariesIT MongoOrderDetailsIT OrderMinVersionIT \
+            DailySalesProjectorIT DailySalesIndexesIT DailySalesProjectionRunnerIT \
+            DailySalesRebuildIT DailySalesCheckpointMigrationIT; do
     find target/failsafe-reports -name "TEST-*.$it.xml" -newer "$ACDC_RUN_STAMP" -print -quit | grep -q . \
       || { echo "AC/DC: $it no se ejecutó en este --full (sin informe nuevo). Si se renombró o borró, una persona actualiza esta lista." >&2; exit 1; }
   done

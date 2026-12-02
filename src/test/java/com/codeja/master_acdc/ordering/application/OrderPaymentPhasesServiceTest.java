@@ -16,6 +16,7 @@ import com.codeja.master_acdc.ordering.domain.event.OrderConfirmed;
 import com.codeja.master_acdc.ordering.domain.event.OrderPaymentAbandoned;
 import com.codeja.master_acdc.ordering.domain.event.OrderPaymentStarted;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotConfirmableException;
+import com.codeja.master_acdc.ordering.domain.exception.PaymentPriceUnavailableException;
 import com.codeja.master_acdc.ordering.domain.model.Order;
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
 import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
@@ -27,11 +28,13 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class OrderPaymentPhasesServiceTest {
+  private static final BigDecimal FIXED_AMOUNT = new BigDecimal("25.30");
   private final UUID id = UUID.randomUUID();
   private final UUID customer = UUID.randomUUID();
   private final UUID product = UUID.randomUUID();
@@ -67,17 +70,41 @@ class OrderPaymentPhasesServiceTest {
   @Test
   void should_return_final_version_when_payment_is_settled() {
     Order order = givenOrder(OrderStatus.PAYING);
+    when(payments.fixedAmount(id, customer)).thenReturn(Optional.of(FIXED_AMOUNT));
     var result = service.settle(command);
     assertThat(result.status()).isEqualTo(OrderStatus.PAID);
     assertThat(result.version()).isEqualTo(8);
     assertThat(result.lines()).containsExactly(new OrderLine(product, 2));
     verify(payments).settle(order);
-    verify(events).publish(List.of(new OrderConfirmed(id, List.of(product), 8, NOW)));
+    verify(events).publish(List.of(new OrderConfirmed(id, List.of(product), 8, NOW, FIXED_AMOUNT)));
+  }
+
+  @Test
+  @DisplayName("Confirmación conserva el importe fijado")
+  void should_publish_stored_amount_when_payment_is_settled_after_price_change() {
+    givenOrder(OrderStatus.PAYING);
+    when(payments.fixedAmount(id, customer)).thenReturn(Optional.of(FIXED_AMOUNT));
+    service.settle(command);
+    verify(events).publish(List.of(new OrderConfirmed(id, List.of(product), 8, NOW, FIXED_AMOUNT)));
+  }
+
+  @Test
+  void should_reject_settlement_before_mutating_order_when_fixed_amount_is_missing() {
+    Order order = givenOrder(OrderStatus.PAYING);
+    when(payments.fixedAmount(id, customer)).thenReturn(Optional.empty());
+    assertThatThrownBy(() -> service.settle(command))
+        .isInstanceOf(PaymentPriceUnavailableException.class);
+    assertThat(order.status()).isEqualTo(OrderStatus.PAYING);
+    assertThat(order.version()).isEqualTo(7);
+    assertThat(order.pullEvents()).isEmpty();
+    verifyNoInteractions(events);
+    verify(payments, org.mockito.Mockito.never()).settle(any());
   }
 
   @Test
   void should_not_publish_when_conditional_write_loses() {
     givenOrder(OrderStatus.PAYING);
+    when(payments.fixedAmount(id, customer)).thenReturn(Optional.of(FIXED_AMOUNT));
     doThrow(new OrderNotConfirmableException(id)).when(payments).settle(any());
     assertThatThrownBy(() -> service.settle(command))
         .isInstanceOf(OrderNotConfirmableException.class);

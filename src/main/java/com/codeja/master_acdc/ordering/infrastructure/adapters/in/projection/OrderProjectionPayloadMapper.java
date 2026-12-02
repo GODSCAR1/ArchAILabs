@@ -1,5 +1,10 @@
 package com.codeja.master_acdc.ordering.infrastructure.adapters.in.projection;
 
+import static com.codeja.master_acdc.ordering.infrastructure.adapters.in.projection.OrderProjectionJson.fixedAmount;
+import static com.codeja.master_acdc.ordering.infrastructure.adapters.in.projection.OrderProjectionJson.integer;
+import static com.codeja.master_acdc.ordering.infrastructure.adapters.in.projection.OrderProjectionJson.nullableText;
+import static com.codeja.master_acdc.ordering.infrastructure.adapters.in.projection.OrderProjectionJson.text;
+
 import com.codeja.master_acdc.ordering.application.port.OrderProjectionEvent;
 import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
 import java.time.Instant;
@@ -49,10 +54,10 @@ final class OrderProjectionPayloadMapper {
       case "order.imported.v1" -> snapshot(header, payload, true);
       case "order.payment-started.v1",
           "order.payment-abandoned.v1",
-          "order.confirmed.v1",
           "order.cancelled.v1",
           "order.refunded.v1" ->
           transition(header, payload);
+      case "order.confirmed.v1" -> confirmed(header, payload);
       default -> throw new IllegalArgumentException("unsupported-event-type");
     };
   }
@@ -85,7 +90,8 @@ final class OrderProjectionPayloadMapper {
     return new OrderProjectionEvent(
         header,
         imported ? OrderStatus.valueOf(text(payload, "status")) : OrderStatus.PENDING,
-        Optional.of(snapshot));
+        Optional.of(snapshot),
+        Optional.empty());
   }
 
   private static void validateSnapshot(
@@ -100,34 +106,23 @@ final class OrderProjectionPayloadMapper {
     }
   }
 
+  private static OrderProjectionEvent confirmed(
+      OrderProjectionEvent.Header header, JsonNode payload) {
+    return transition(header, payload, fixedAmount(payload));
+  }
+
   private static OrderProjectionEvent transition(
       OrderProjectionEvent.Header header, JsonNode payload) {
+    return transition(header, payload, Optional.empty());
+  }
+
+  private static OrderProjectionEvent transition(
+      OrderProjectionEvent.Header header, JsonNode payload, Optional<String> fixedAmount) {
     OrderStatus.valueOf(text(payload, "fromStatus"));
     if (header.aggregateVersion() < 2) {
       throw new IllegalArgumentException("invalid-transition-version");
     }
     return new OrderProjectionEvent(
-        header, OrderStatus.valueOf(text(payload, "toStatus")), Optional.empty());
-  }
-
-  private static String text(JsonNode node, String field) {
-    if (!node.path(field).isString()) {
-      throw new IllegalArgumentException("missing-event-field");
-    }
-    return node.path(field).asText();
-  }
-
-  private static String nullableText(JsonNode node, String field) {
-    if (node.path(field).isNull()) {
-      return null;
-    }
-    return text(node, field);
-  }
-
-  private static int integer(JsonNode node, String field) {
-    if (!node.path(field).isIntegralNumber() || !node.path(field).canConvertToInt()) {
-      throw new IllegalArgumentException("invalid-event-integer");
-    }
-    return node.path(field).asInt();
+        header, OrderStatus.valueOf(text(payload, "toStatus")), Optional.empty(), fixedAmount);
   }
 }

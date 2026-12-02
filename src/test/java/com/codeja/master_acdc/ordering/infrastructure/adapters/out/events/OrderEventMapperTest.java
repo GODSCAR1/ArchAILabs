@@ -27,7 +27,7 @@ class OrderEventMapperTest {
     order.confirm(NOW);
     order.abandonPayment(NOW);
     order.confirm(NOW);
-    order.registerPayment(NOW);
+    order.registerPayment(NOW, new java.math.BigDecimal("25.30"));
     order.refund(NOW);
     var rows = order.pullEvents().stream().map(OrderEventMapper::toRow).toList();
     assertThat(rows)
@@ -56,6 +56,7 @@ class OrderEventMapperTest {
     assertThat(confirmed.path("productIds").get(0).asText()).isEqualTo(product.toString());
     assertThat(confirmed.path("fromStatus").asText()).isEqualTo("PAYING");
     assertThat(confirmed.path("toStatus").asText()).isEqualTo("PAID");
+    assertThat(confirmed.path("fixedAmount").decimalValue()).isEqualByComparingTo("25.30");
   }
 
   @Test
@@ -64,7 +65,7 @@ class OrderEventMapperTest {
       var order = Order.place(UUID.randomUUID(), List.of(new OrderLine(product, 2)), CREATION);
       if (paid) {
         order.confirm(NOW);
-        order.registerPayment(NOW);
+        order.registerPayment(NOW, new java.math.BigDecimal("25.30"));
       }
       order.pullEvents();
       order.cancel(NOW);
@@ -99,6 +100,34 @@ class OrderEventMapperTest {
     assertThat(payload.path("customerId").asText()).isEqualTo(order.customerId().toString());
     assertThat(payload.path("customerName").asText()).isEqualTo("Cliente");
     assertThat(payload.path("lines").get(0).path("productName").asText()).isEqualTo("Producto");
+  }
+
+  @Test
+  void should_keep_previous_fields_when_confirmation_has_fixed_amount() {
+    var amount = new java.math.BigDecimal("25.30");
+    var row =
+        OrderEventMapper.toRow(
+            new OrderConfirmed(UUID.randomUUID(), List.of(product), 3, NOW, amount));
+    var payload = JSON.readTree(row.payload());
+    assertThat(row.type()).isEqualTo("order.confirmed.v1");
+    assertThat(row.version()).isEqualTo(3);
+    assertThat(payload.path("orderId").asText()).isEqualTo(row.aggregateId().toString());
+    assertThat(payload.path("occurredAt").asText()).isEqualTo(NOW.toString());
+    assertThat(payload.path("productIds").get(0).asText()).isEqualTo(product.toString());
+    assertThat(payload.path("fromStatus").asText()).isEqualTo("PAYING");
+    assertThat(payload.path("toStatus").asText()).isEqualTo("PAID");
+    assertThat(payload.path("fixedAmount").isNumber()).isTrue();
+    assertThat(payload.path("fixedAmount").decimalValue()).isEqualByComparingTo(amount);
+  }
+
+  @Test
+  void should_omit_fixed_amount_when_confirmation_is_legacy() {
+    var row =
+        OrderEventMapper.toRow(
+            new OrderConfirmed(UUID.randomUUID(), List.of(product), 3, NOW, null));
+    var payload = JSON.readTree(row.payload());
+    assertThat(payload.has("fixedAmount")).isFalse();
+    assertThat(payload.path("toStatus").asText()).isEqualTo("PAID");
   }
 
   @Test

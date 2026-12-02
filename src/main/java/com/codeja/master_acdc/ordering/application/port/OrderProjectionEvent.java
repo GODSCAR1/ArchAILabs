@@ -8,11 +8,13 @@ import java.util.Optional;
 import java.util.UUID;
 
 /** Payload durable validado; no es un evento ni un agregado de dominio. */
-public record OrderProjectionEvent(Header header, OrderStatus status, Optional<Snapshot> snapshot) {
+public record OrderProjectionEvent(
+    Header header, OrderStatus status, Optional<Snapshot> snapshot, Optional<String> fixedAmount) {
   public OrderProjectionEvent {
     Objects.requireNonNull(header, "Validated event header is required");
     Objects.requireNonNull(status, "Validated event status is required");
     Objects.requireNonNull(snapshot, "Snapshot presence must be explicit");
+    Objects.requireNonNull(fixedAmount, "Confirmed amount presence must be explicit");
   }
 
   public record Header(String type, UUID orderId, int aggregateVersion, Instant occurredAt) {

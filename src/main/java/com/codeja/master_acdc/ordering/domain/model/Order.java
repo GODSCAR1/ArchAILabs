@@ -13,6 +13,7 @@ import com.codeja.master_acdc.ordering.domain.exception.InvalidOrderException;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotCancellableException;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotConfirmableException;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotRefundableException;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -133,14 +134,18 @@ public final class Order {
     }
   }
 
-  public void registerPayment(Instant occurredAt) {
+  public void registerPayment(Instant occurredAt, BigDecimal fixedAmount) {
     if (status != OrderStatus.PAYING) {
       throw new OrderNotConfirmableException(id);
     }
     transitionTo(OrderStatus.PAID);
     events.add(
         new OrderConfirmed(
-            id, lines.stream().map(OrderLine::productId).toList(), version, occurredAt));
+            id,
+            lines.stream().map(OrderLine::productId).toList(),
+            version,
+            occurredAt,
+            fixedAmount));
   }
 
   public void abandonPayment(Instant occurredAt) {

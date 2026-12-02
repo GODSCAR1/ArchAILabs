@@ -131,7 +131,8 @@ abstract class OrderProjectorSupport extends IntegrationTest {
                 null,
                 null,
                 List.of(new OrderProjectionEvent.Line(product, 3, null)),
-                true)));
+                true)),
+        Optional.empty());
   }
 
   OrderProjectionEvent placed() {
@@ -144,7 +145,8 @@ abstract class OrderProjectorSupport extends IntegrationTest {
                 "Ana",
                 AT,
                 List.of(new OrderProjectionEvent.Line(product, 3, "Producto")),
-                false)));
+                false)),
+        Optional.empty());
   }
 
   OrderProjectionEvent transition(int version, OrderStatus status) {
@@ -160,6 +162,7 @@ abstract class OrderProjectorSupport extends IntegrationTest {
     return new OrderProjectionEvent(
         new OrderProjectionEvent.Header(type, order, version, AT.plusSeconds(version)),
         status,
+        Optional.empty(),
         Optional.empty());
   }
 

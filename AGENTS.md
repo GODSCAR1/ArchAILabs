@@ -249,6 +249,9 @@ Spring Security 7 — APIs eliminadas (no las uses aunque aparezcan en ejemplos 
 - Checkpoint independiente, lock SKIP LOCKED hasta commit, errores saneados y sin borrar outbox.
   Fallo de almacenamiento revierte progreso; nunca se clasifica como payload corrupto.
 - Reglas y pruebas previstas: `OrderingReadModelArchitectureTest`, IT de proyectores y runners.
+- Un change que cambia cómo se leen o escriben los pedidos (eventos, vistas, fixtures comunes) ejecuta
+  todos los IT de `ordering` e `identity` antes de darse por terminado: el `--fast` solo corre el gate de
+  identity y la caracterización, y en el lab S21 cuatro IT rotos solo aparecieron en el `--full`.
 
 ## Clientes HTTP entre servicios
 

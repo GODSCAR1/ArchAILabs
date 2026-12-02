@@ -1,5 +1,6 @@
 package com.codeja.master_acdc.ordering.infrastructure.adapters.in.projection;
 
+import com.codeja.master_acdc.ordering.application.OrderProjectionRejectedException;
 import com.codeja.master_acdc.ordering.application.port.OrderProjectionEvent;
 import com.codeja.master_acdc.ordering.application.port.OrderProjectionProcessor;
 import java.sql.Timestamp;
@@ -84,17 +85,26 @@ public final class OrderProjectionProcessorAdapter implements OrderProjectionPro
     try {
       payload = OrderProjectionPayloadMapper.fromEnvelope(row);
     } catch (IllegalArgumentException invalidPayload) {
-      jdbc.update(
-          """
-          insert into projection_failure (event_id, projection_name, error, failed_at)
-          values (?, ?, 'invalid-event-payload', ?)
-          on conflict (event_id, projection_name) do nothing
-          """,
-          row.id(),
-          name,
-          Timestamp.from(clock.instant()));
+      recordFailure(row.id(), "invalid-event-payload");
       return;
     }
-    projector.accept(payload);
+    try {
+      projector.accept(payload);
+    } catch (OrderProjectionRejectedException rejected) {
+      recordFailure(row.id(), rejected.code());
+    }
+  }
+
+  private void recordFailure(long eventId, String error) {
+    jdbc.update(
+        """
+        insert into projection_failure (event_id, projection_name, error, failed_at)
+        values (?, ?, ?, ?)
+        on conflict (event_id, projection_name) do nothing
+        """,
+        eventId,
+        name,
+        error,
+        Timestamp.from(clock.instant()));
   }
 }

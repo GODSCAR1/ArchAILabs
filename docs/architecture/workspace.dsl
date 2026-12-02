@@ -93,7 +93,8 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         tienda.catalogo -> tienda.mongo "Lee y escribe productos y disponibilidad; consulta reseñas" "Protocolo MongoDB"
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/readmodel/OrderSummaryProjector.java
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/readmodel/MongoOrderDetails.java
-        tienda.api.pedidos -> tienda.mongo "Proyecta historial en resúmenes/detalles y sirve consultas sin leer agregados" "Protocolo MongoDB"
+        // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/readmodel/DailySalesProjector.java
+        tienda.api.pedidos -> tienda.mongo "Proyecta historial en resúmenes/detalles y ventas brutas diarias; sirve consultas sin leer agregados" "Protocolo MongoDB"
         // catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/RedisProductDetailCache.java
         tienda.catalogo -> tienda.redis "Usa caché de fichas y distribuye invalidaciones" "RESP"
         // catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/config/CatalogSecurityConfiguration.java

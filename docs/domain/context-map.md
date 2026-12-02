@@ -16,8 +16,9 @@ Ningún otro servicio ni módulo accede a esa tabla. El intento de pago (`OrderP
 
 **Datos de ordering para CQRS (lab S21, ADR 0018):** `ordering` es dueño de `outbox_event` (todos los eventos
 del pedido, con su versión; no se borran filas), `projection_checkpoint` y `projection_failure`, y de las
-colecciones de MongoDB de sus read models (`order_summaries`, `order_details` y sus versiones `_v2`). Ningún
-otro módulo ni servicio las lee ni las escribe: quien necesite estos datos reacciona a los eventos.
+colecciones de MongoDB de sus read models (`order_summaries`, `order_details`, `daily_sales_contributions`,
+`daily_sales` y sus versiones `_v2`). Ningún otro módulo ni servicio las lee ni las escribe: quien necesite
+estos datos reacciona a los eventos.
 
 ## Contextos
 

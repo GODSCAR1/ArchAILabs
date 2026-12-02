@@ -33,6 +33,30 @@ La caracterización fija nulos, nombres y desempates; no se promete equivalencia
 universal entre la collation de PostgreSQL y la comparación Java, especialmente
 para acentos, mayúsculas y alfabetos fuera de esos casos.
 
+### Ventas brutas diarias
+
+| Vista | Colección | Clave | Consulta | Índice | Eventos |
+|---|---|---|---|---|---|
+| Contribución | `daily_sales_contributions` | `_id=orderId` | Agregado por `saleDay` | `{saleDay:1}` | confirmed con importe |
+| Ventas | `daily_sales` | `_id=YYYY-MM-DD` UTC | Fila por día con ventas | `_id_` | confirmado por la contribución |
+
+Cada confirmación válida aporta una contribución inmutable por pedido con
+`$setOnInsert`; después se agrega el día completo y se actualizan juntos
+`paidOrderCount` y `totalAmount` con `$set`. No se usan arrays crecientes,
+`$inc`, `$push`, `save` ni reemplazos. El día es la fecha UTC de `occurredAt`,
+nunca la de creación ni la de proceso. Los importes son `Decimal128` y conservan
+la precisión decimal; cero cuenta como pedido y los importes negativos, no
+numéricos o fuera de `NUMERIC(19,2)` se rechazan.
+
+Las cancelaciones y reembolsos no restan ventas brutas. Reprocesar un evento o
+recibir confirmaciones antiguas después de otras transiciones converge al mismo
+resultado. Una confirmación sin importe, o con importe inválido, no suma y deja
+una incidencia en `projection_failure` con código saneado
+(`missing-confirmed-amount` o `invalid-confirmed-amount`). El progreso es
+independiente (`daily-sales`); V14 añade solo esa fila de checkpoint y la
+reconstrucción exige pausa, drenaje y replay desde `outbox_event`. Un fallo de
+almacenamiento no avanza el checkpoint ni se clasifica como evento inválido.
+
 ### Consistencia y snapshots
 
 La consistencia es eventual e independiente por vista. Objetivo operativo del lab:

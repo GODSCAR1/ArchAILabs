@@ -26,7 +26,12 @@ class OrderConfirmationAtomicIT extends IntegrationTest {
   @BeforeEach
   void insert_order() {
     jdbc.update(
-        "insert into orders (id, customer_id, status) values (?, ?, 'PAYING')", id, customer);
+        """
+        insert into orders (id, customer_id, status, payment_amount)
+        values (?, ?, 'PAYING', 25.30)
+        """,
+        id,
+        customer);
   }
 
   @Test
