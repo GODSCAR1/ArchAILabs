@@ -5,7 +5,15 @@ import argparse
 from pathlib import Path
 import tempfile
 import unittest
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # solo para construir informes en el self-test, nunca para parsear
+
+try:
+    # Parser endurecido: rechaza DTD, entidades y referencias externas (XXE y "bombas XML").
+    from defusedxml import ElementTree as SafeET
+    from defusedxml.common import DefusedXmlException
+except ImportError:  # pragma: no cover - entorno sin la dependencia
+    SafeET = None
+    DefusedXmlException = ValueError
 
 
 PROJECTORS = ("OrderSummaryProjector", "OrderDetailProjector")
@@ -15,11 +23,12 @@ CASE = "should_keep_paid_version_when_payment_start_arrives_late"
 def check(report):
     if not report.is_file():
         raise ValueError(f"Falta el informe PIT: {report}")
+    if SafeET is None:
+        raise ValueError("falta defusedxml: python -m pip install -r scripts/requirements.txt")
     try:
-        # El informe lo genera PIT en este mismo build (target/), no es entrada externa; la biblioteca
-        # estándar no resuelve entidades externas y defusedxml añadiría una dependencia al runner de CI.
-        # nosemgrep: python.lang.security.use-defused-xml-parse.use-defused-xml-parse
-        mutations = ET.parse(report).getroot().findall(".//mutation")
+        mutations = SafeET.parse(report).getroot().findall(".//mutation")
+    except DefusedXmlException as error:
+        raise ValueError("Informe PIT con DTD o entidades: rechazado") from error
     except ET.ParseError as error:
         raise ValueError("Informe PIT XML inválido") from error
     evidence = []
@@ -57,6 +66,10 @@ class GateSelfTest(unittest.TestCase):
 
     def test_killed(self):
         self.assert_result(self.report("KILLED"), True)
+
+    def test_rejects_entities(self):
+        bomb = '<?xml version="1.0"?><!DOCTYPE m [<!ENTITY a "x">]><mutations>&a;</mutations>'
+        self.assert_result(bomb, False)
 
     def test_killed_by_another_test_only(self):
         self.assert_result(self.report("KILLED").replace("|example.IT." + CASE, ""), False)

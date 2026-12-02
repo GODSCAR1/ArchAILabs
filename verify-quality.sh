@@ -382,6 +382,8 @@ if [[ "${1:---fast}" == "--full" ]]; then
   PY=""
   for c in python3 python; do command -v "$c" >/dev/null && "$c" -c 'import sys' 2>/dev/null && { PY=$c; break; }; done
   [[ -n "$PY" ]] || { echo "AC/DC: falta Python 3 para comprobar el mutante de versión." >&2; exit 1; }
+  "$PY" -c 'import defusedxml' 2>/dev/null \
+    || { echo "AC/DC: falta defusedxml (parser XML endurecido). Instálalo: $PY -m pip install -r scripts/requirements.txt" >&2; exit 1; }
   "$PY" scripts/check-order-projection-mutations.py --self-test
   if [[ "${GITHUB_ACTIONS:-}" == "true" && "${ACDC_LAYER3_IN_OWN_JOB:-}" == "true" ]]; then
     echo "  (CI: el PIT de proyecciones se ejecuta en el job mutation-testing)"

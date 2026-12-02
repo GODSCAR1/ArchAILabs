@@ -59,6 +59,7 @@ jobs:
           node-version: 22
       - run: npm install -g @fission-ai/openspec@${{ env.OPENSPEC_VERSION }}
       - run: chmod +x mvnw      # el bit de ejecución no viaja desde Windows
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends python3-defusedxml   # lab S21: parser XML endurecido del comprobador de mutantes
       # Lab S16: las imágenes se descargan antes, para que su descarga no cuente como tiempo de test.
       # La lista sale de TestcontainersConfiguration: una sola fuente de verdad.
       - name: Descargar las imágenes de Testcontainers
@@ -126,6 +127,7 @@ jobs:
           java-version: "25"
           cache: maven
       - run: chmod +x mvnw      # el bit de ejecución no viaja desde Windows
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends python3-defusedxml   # lab S21: parser XML endurecido del comprobador de mutantes
       - run: bash scripts/mutation-gate.sh
       - name: Capa 3 de ordering, mutante del filtro de versión de las proyecciones (lab S21, ADR 0018)
         run: |
