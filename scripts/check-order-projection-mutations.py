@@ -16,6 +16,9 @@ def check(report):
     if not report.is_file():
         raise ValueError(f"Falta el informe PIT: {report}")
     try:
+        # El informe lo genera PIT en este mismo build (target/), no es entrada externa; la biblioteca
+        # estándar no resuelve entidades externas y defusedxml añadiría una dependencia al runner de CI.
+        # nosemgrep: python.lang.security.use-defused-xml-parse.use-defused-xml-parse
         mutations = ET.parse(report).getroot().findall(".//mutation")
     except ET.ParseError as error:
         raise ValueError("Informe PIT XML inválido") from error
