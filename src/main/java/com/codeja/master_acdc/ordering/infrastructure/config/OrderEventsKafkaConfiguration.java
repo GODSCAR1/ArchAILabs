@@ -6,7 +6,10 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.TopicBuilder;
 
-/** Declaración del topic de integración de Pedidos; sin productores, consumidores ni DLT. */
+/**
+ * Declaración del topic de integración de Pedidos; el productor vive en
+ * OrderEventsRelayConfiguration.
+ */
 @Configuration
 public class OrderEventsKafkaConfiguration {
   static final String ORDER_EVENTS_TOPIC = "ordering.order-events";

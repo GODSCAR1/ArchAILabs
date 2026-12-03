@@ -2,6 +2,15 @@ package com.codeja.master_acdc.ordering.infrastructure.adapters.out.events;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.codeja.master_acdc.ordering.domain.event.OrderCancelled;
+import com.codeja.master_acdc.ordering.domain.event.OrderConfirmed;
+import com.codeja.master_acdc.ordering.domain.event.OrderEvent;
+import com.codeja.master_acdc.ordering.domain.event.OrderPaymentAbandoned;
+import com.codeja.master_acdc.ordering.domain.event.OrderPaymentStarted;
+import com.codeja.master_acdc.ordering.domain.event.OrderPlaced;
+import com.codeja.master_acdc.ordering.domain.model.OrderCreation;
+import com.codeja.master_acdc.ordering.domain.model.OrderLine;
+import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
 import com.networknt.schema.Error;
 import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaLocation;
@@ -10,6 +19,7 @@ import com.networknt.schema.SchemaRegistryConfig;
 import com.networknt.schema.SpecificationVersion;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -19,6 +29,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -27,6 +38,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.kafka.support.serializer.JacksonJsonSerializer;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -242,6 +254,43 @@ class OrderEventsContractTest {
     payload(confirmation).put("canal", "web");
     ((ObjectNode) ((ArrayNode) payload(confirmation).path("lines")).get(0)).put("unidad", "ud");
     assertThat(errors("OrderConfirmed", confirmation)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("Eventos reales serializados validan contra los esquemas")
+  void should_validate_every_real_event_when_serialized_by_the_producer() {
+    try (var serializer = new JacksonJsonSerializer<JsonNode>()) {
+      serializer.setAddTypeInfo(false);
+      for (var entry : realEvents()) {
+        var message = OrderIntegrationEventMapper.message(entry.getValue(), UUID.randomUUID());
+        assertThat(message).isNotNull();
+        var decoded = JSON.readTree(serializer.serialize("ordering.order-events", message));
+        assertThat(errors(entry.getKey(), decoded)).as(entry.getKey()).isEmpty();
+      }
+    }
+    assertThat(contractFailures(EVENTS)).isEmpty();
+  }
+
+  private static List<Map.Entry<String, OrderEvent>> realEvents() {
+    UUID order = UUID.randomUUID();
+    UUID customer = UUID.randomUUID();
+    UUID product = UUID.randomUUID();
+    List<OrderLine> lines = List.of(new OrderLine(product, 2));
+    Instant now = Instant.parse("2026-12-03T10:00:00Z");
+    return List.of(
+        Map.entry(
+            "OrderPlaced",
+            new OrderPlaced(
+                order,
+                customer,
+                1,
+                new OrderCreation("Cliente", Map.of(product, "Producto"), now),
+                lines)),
+        Map.entry("OrderPaymentStarted", new OrderPaymentStarted(order, 2, now)),
+        Map.entry("OrderPaymentAbandoned", new OrderPaymentAbandoned(order, 3, now)),
+        Map.entry(
+            "OrderConfirmed", new OrderConfirmed(order, lines, 4, now, new BigDecimal("25.30"))),
+        Map.entry("OrderCancelled", new OrderCancelled(order, lines, 5, now, OrderStatus.PAID)));
   }
 
   static List<String> contractFailures(Path directory) {

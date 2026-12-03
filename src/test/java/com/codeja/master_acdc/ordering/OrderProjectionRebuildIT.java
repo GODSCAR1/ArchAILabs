@@ -47,6 +47,31 @@ class OrderProjectionRebuildIT extends OrderProjectionTestSupport {
     assertThat(checkpoint("order-summaries")).isEqualTo(horizon);
   }
 
+  @Test
+  @DisplayName("Las proyecciones siguen leyendo el historial sin cambios")
+  void should_rebuild_same_models_when_history_rows_are_marked_published() {
+    prepareHistory();
+    var summariesBefore = mongo.findAll(Document.class, "order_summaries");
+    var detailsBefore = mongo.findAll(Document.class, "order_details");
+    jdbc.update("update outbox_event set message = payload, published_at = now()");
+    projectionControl.pauseAndRun(
+        () -> {
+          mongo.remove(new Query(), "order_summaries");
+          mongo.remove(new Query(), "order_details");
+          jdbc.update(
+              """
+              update projection_checkpoint set last_event_id = 0
+              where projection_name in ('order-summaries', 'order-details')
+              """);
+        });
+    process("order-summaries", summaries::project, 100);
+    process("order-details", details::project, 100);
+    assertThat(mongo.findAll(Document.class, "order_summaries"))
+        .containsExactlyElementsOf(summariesBefore);
+    assertThat(mongo.findAll(Document.class, "order_details"))
+        .containsExactlyElementsOf(detailsBefore);
+  }
+
   private void prepareHistory() {
     seedPlaced();
     transition("order.payment-started.v1", 2, "PENDING", "PAYING");

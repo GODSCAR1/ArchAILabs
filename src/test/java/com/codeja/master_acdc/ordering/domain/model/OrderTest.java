@@ -191,7 +191,8 @@ class OrderTest {
     order.pullEvents();
     order.registerPayment(NOW, AMOUNT);
     assertThat(order.pullEvents())
-        .containsExactly(new OrderConfirmed(order.id(), List.of(A), 3, NOW, AMOUNT));
+        .containsExactly(
+            new OrderConfirmed(order.id(), List.of(new OrderLine(A, 1)), 3, NOW, AMOUNT));
   }
 
   @Test
@@ -208,7 +209,8 @@ class OrderTest {
         .containsExactly(
             new OrderPlaced(order.id(), CUSTOMER, 1, CREATION, order.lines()),
             new OrderPaymentStarted(order.id(), 2, NOW),
-            new OrderConfirmed(order.id(), List.of(A, B), 3, NOW, AMOUNT),
+            new OrderConfirmed(
+                order.id(), List.of(new OrderLine(A, 3), new OrderLine(B, 2)), 3, NOW, AMOUNT),
             new OrderCancelled(order.id(), order.lines(), 4, NOW, OrderStatus.PAID));
     assertThat(order.version()).isEqualTo(4);
     assertThat(order.pullEvents()).isEmpty();
@@ -283,7 +285,7 @@ class OrderTest {
             new OrderPaymentStarted(order.id(), 2, NOW),
             new OrderPaymentAbandoned(order.id(), 3, NOW),
             new OrderPaymentStarted(order.id(), 4, NOW),
-            new OrderConfirmed(order.id(), List.of(A), 5, NOW, AMOUNT));
+            new OrderConfirmed(order.id(), List.of(new OrderLine(A, 1)), 5, NOW, AMOUNT));
     assertThatThrownBy(events::clear).isInstanceOf(UnsupportedOperationException.class);
     assertThat(order.pullEvents()).isEmpty();
   }

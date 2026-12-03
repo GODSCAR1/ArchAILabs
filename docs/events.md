@@ -19,6 +19,33 @@ En Compose, ordering-service usa `SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:19092` (l
 Desde el IDE se usa el listener externo `SPRING_KAFKA_BOOTSTRAP_SERVERS=localhost:9092`, publicado
 solo en loopback por `compose.local.yaml`.
 
+## Publicación
+
+El historial `outbox_event` es la fuente de publicación. Cada fila guarda el `payload` interno que
+leen las proyecciones del ADR 0018 y, desde la migración V15, tres columnas de integración:
+
+| Columna | Contenido |
+|---|---|
+| `event_id` | UUID estable de la identidad de integración, generado una sola vez al persistir el evento. |
+| `message` | Sobre completo del contrato; `null` en filas históricas y en reembolsos. |
+| `published_at` | Momento en que el relay recibió la confirmación del broker; `null` mientras está pendiente. |
+
+`OrderEventsAdapter` traduce el evento de dominio al sobre en la misma transacción que confirma el
+pedido. Una confirmación sin `fixedAmount` lanza una excepción y revierte la transacción. Los
+reembolsos se conservan con su `event_id` y sin `message`: no se publican en esta versión.
+
+`OutboxKafkaRelay` reclama pendientes con `message IS NOT NULL AND published_at IS NULL` usando
+`FOR UPDATE SKIP LOCKED`, excluye una versión mientras otra anterior del mismo pedido siga
+pendiente, envía con clave `orderId` y espera la confirmación antes de marcar `published_at` en la
+misma transacción. El reembolso sin `message` no es pendiente y no bloquea versiones posteriores.
+
+La entrega es **al menos una vez**. `event_id` no cambia entre reintentos, pero un fallo después del
+envío y antes del commit puede reenviar el mismo mensaje; los consumidores deducen duplicados por
+`eventId`. El histórico anterior a V15 queda marcado como publicado y no se reenvía.
+
+Las propiedades del productor (`acks=all`, `JacksonJsonSerializer`, sin cabeceras de tipo,
+idempotencia y `max.in.flight.requests.per.connection=1`) viven en `application.properties`.
+
 ## Tipos y archivos
 
 Cada tipo tiene un JSON Schema draft 2020-12 y un ejemplo en `api/events/`. Los esquemas son
@@ -93,5 +120,6 @@ Estos cinco tipos no bastan por sí solos para reconstruir todo el histórico:
 - Las confirmaciones históricas incompletas pueden carecer de importe o de cantidades; su replay
   necesita una estrategia acordada antes del paso 9.
 
-Tampoco se incluyen en esta entrega el relay Kafka, los consumidores, el DLT ni la serialización de
-eventos reales.
+Tampoco se incluyen en esta entrega los consumidores, el DLT, el replay histórico completo, la
+publicación de reembolsos ni la migración de las proyecciones a Kafka. La serialización de eventos
+reales, el relay del outbox y el contrato del productor sí están cubiertos por los tests.

@@ -116,6 +116,8 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         tienda.pagos -> tienda.api.identidad "Obtiene claves públicas JWKS" "HTTP/JSON"
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/config/OrderEventsKafkaConfiguration.java
         tienda.api.pedidos -> tienda.kafka "Declara y administra el topic ordering.order-events" "Protocolo Kafka"
+        // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/messaging/OutboxKafkaRelay.java
+        tienda.api.pedidos -> tienda.kafka "Publica los eventos pendientes del historial con clave orderId y entrega al menos una vez" "Protocolo Kafka"
     }
 
     views {

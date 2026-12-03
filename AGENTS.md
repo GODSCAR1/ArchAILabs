@@ -253,6 +253,26 @@ Spring Security 7 — APIs eliminadas (no las uses aunque aparezcan en ejemplos 
   todos los IT de `ordering` e `identity` antes de darse por terminado: el `--fast` solo corre el gate de
   identity y la caracterización, y en el lab S21 cuatro IT rotos solo aparecieron en el `--full`.
 
+## Eventos de Pedidos y relay Kafka (lab S24)
+
+Referencia: [docs/events.md](docs/events.md).
+
+- `KafkaTemplate` y el envío a Kafka solo viven en `ordering.infrastructure.adapters.out.messaging`;
+  `config` declara el `ProducerFactory` y el relay crea su `KafkaTemplate`. `domain` y
+  `application` no dependen de `org.apache.kafka..` ni `org.springframework.kafka..`.
+  (verificador: `OrderingKafkaArchitectureTest`, `ArchitectureTest`)
+- Pendiente significa `message IS NOT NULL AND published_at IS NULL`. El relay reclama con
+  `FOR UPDATE SKIP LOCKED`, excluye una versión posterior mientras otra anterior del mismo pedido
+  siga pendiente, envía con clave `orderId`, espera la confirmación y marca `published_at` en la
+  misma transacción. Un reembolso sin `message` no es pendiente ni bloquea versiones posteriores.
+- `event_id` se genera una sola vez al persistir y no cambia entre reintentos. La entrega es al
+  menos una vez: un fallo después del envío puede reenviar el mismo mensaje y los consumidores
+  deducen duplicados por `eventId`.
+- Una confirmación sin `fixedAmount` revierte la transacción. No se completa un evento leyendo
+  tablas ni otros servicios.
+- Las filas anteriores a V15 se marcan como publicadas sin reenviarse; `payload`, proyecciones y
+  relay HTTP de stock no cambian.
+
 ## Clientes HTTP entre servicios
 
 Referencia: [ADR 0017](docs/adr/0017-separacion-en-servicios-y-llamadas-sincronas.md).
