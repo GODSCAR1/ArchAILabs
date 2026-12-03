@@ -58,7 +58,7 @@ export default Plugin.define({
       const text = label(s)
       if (text !== lastText) {
         lastText = text
-        update({ text })
+        update(draft => { draft.text = text })  // API 2.3.0: el setter recibe una mutación, no un objeto
       }
       // Toast solo en las transiciones que ocurren con la TUI abierta (no al arrancar).
       const key = s?.state ? `${s.state}@${s.startedAt}` : undefined
