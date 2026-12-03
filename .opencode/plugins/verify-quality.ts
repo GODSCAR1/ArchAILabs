@@ -94,6 +94,11 @@ export default {
     const guide = new Map<string, string>()    // contexto de sesión, calculado una vez por sesión
     const pending = new Map<string, string>()  // informe del último Verify fallido de cada sesión
     const checked = new Set<string>()           // sesiones cuyo canario ya se registró en el log
+    // Lab S24: estado y log en vivo del Verify (ver verify()). Antes del return: lo que va después solo
+    // son declaraciones de funciones, que se elevan; las constantes no.
+    const statusDir = path.join(directory, "target", "acdc")
+    const statusFile = path.join(statusDir, "verify-status.json")
+    const logFile = path.join(statusDir, "verify.log")
 
     // Guía dura: zona protegida (≈ PreToolUse)
     await ctx.tool.hook("execute.before", (event: any) => {
@@ -170,20 +175,57 @@ export default {
         .map(d => d.name)
     }
 
+    // Lab S24: estado visible del Verify, que corre en segundo plano y antes no dejaba rastro si pasaba.
+    // target/acdc/verify-status.json: state running | passed | failed | error, paso actual (líneas "▶ ")
+    // y horas. target/acdc/verify.log: salida completa en vivo (Get-Content -Wait). Solo observa: no
+    // cambia qué se ejecuta ni cómo se decide el resultado.
+    function writeStatus(status: Record<string, unknown>): void {
+      try {
+        fs.mkdirSync(statusDir, { recursive: true })
+        fs.writeFileSync(statusFile, JSON.stringify(status, null, 2) + "\n")
+      } catch (err) {
+        console.error("AC/DC: no pude escribir el estado del Verify", err)
+      }
+    }
+
     async function verify(id: string): Promise<void> {
       if (running.has(id)) return
       running.add(id)
+      const startedAt = new Date().toISOString()
+      let step = "spotless:apply"
+      let finished = false
+      let partial = ""
+      const onOutput = (chunk: string): void => {
+        try { fs.appendFileSync(logFile, chunk) } catch { /* el log es solo informativo */ }
+        const lines = (partial + chunk).split(/\r?\n/)
+        partial = lines.pop() ?? ""
+        for (const line of lines) {
+          if (line.startsWith("▶ ")) {
+            step = line.slice(2).trim()
+            writeStatus({ state: "running", step, startedAt, sessionID: id })
+          }
+        }
+      }
       try {
         const changes = await run("git", ["status", "--porcelain", "--", "src", "openspec", ...services()], { cwd: directory })
-        if (changes.stdout.trim() === "") return
+        if (changes.stdout.trim() === "") { finished = true; return }
+
+        fs.mkdirSync(statusDir, { recursive: true })
+        fs.writeFileSync(logFile, `[AC/DC] Verify iniciado ${startedAt} (sesión ${id})\n`)
+        writeStatus({ state: "running", step, startedAt, sessionID: id })
 
         // Formato determinista al final, sobre el estado completo; luego Verify
-        await run("bash", ["./mvnw", "-q", "spotless:apply"], { cwd: directory })
+        await run("bash", ["./mvnw", "-q", "spotless:apply"], { cwd: directory, onOutput })
         // Lab S23: cada servicio tiene su propio build (mismas reglas de formato)
         for (const svc of services()) {
-          await run("bash", ["./mvnw", "-q", "spotless:apply"], { cwd: path.join(directory, svc) })
+          await run("bash", ["./mvnw", "-q", "spotless:apply"], { cwd: path.join(directory, svc), onOutput })
         }
-        const r = await run("bash", ["./verify-quality.sh", "--fast"], { cwd: directory })
+        const r = await run("bash", ["./verify-quality.sh", "--fast"], { cwd: directory, onOutput })
+        finished = true
+        writeStatus({
+          state: r.code === 0 ? "passed" : "failed", step, startedAt,
+          finishedAt: new Date().toISOString(), exitCode: r.code, sessionID: id,
+        })
         if (r.code === 0) {
           attempts.delete(id)
           pending.delete(id)
@@ -200,6 +242,9 @@ export default {
             `Corrige la causa antes de seguir. No desactives reglas, no bajes umbrales, no uses @Disabled ni borres tests. ` +
             `Si una instrucción explícita de la persona te impide corregirlo, no la contradigas: detente y explica el conflicto.`)
       } finally {
+        if (!finished) {
+          writeStatus({ state: "error", step, startedAt, finishedAt: new Date().toISOString(), sessionID: id })
+        }
         running.delete(id)
       }
     }

@@ -12,7 +12,8 @@
 import { spawn, spawnSync } from "node:child_process"
 
 export type RunResult = { code: number; stdout: string; stderr: string }
-type RunOptions = { cwd: string; env?: NodeJS.ProcessEnv; input?: string }
+// onOutput (lab S24): recibe la salida mientras llega, para el log en vivo del Verify.
+type RunOptions = { cwd: string; env?: NodeJS.ProcessEnv; input?: string; onOutput?: (chunk: string) => void }
 
 // Ejecuta un proceso sin bloquear el bucle de eventos (Verify tarda minutos).
 export function run(command: string, args: string[], options: RunOptions): Promise<RunResult> {
@@ -20,10 +21,12 @@ export function run(command: string, args: string[], options: RunOptions): Promi
     const child = spawn(command, args, { cwd: options.cwd, env: options.env ?? process.env, windowsHide: true })
     let stdout = ""
     let stderr = ""
-    child.stdout?.on("data", chunk => (stdout += chunk))
-    child.stderr?.on("data", chunk => (stderr += chunk))
+    child.stdout?.on("data", chunk => { stdout += chunk; options.onOutput?.(String(chunk)) })
+    child.stderr?.on("data", chunk => { stderr += chunk; options.onOutput?.(String(chunk)) })
     child.on("error", err => resolve({ code: 127, stdout, stderr: stderr + String(err) }))
     child.on("close", code => resolve({ code: code ?? 1, stdout, stderr }))
+    // Lab S24: un proceso que termina sin leer stdin provoca EPIPE; sin este manejador, tumba el plugin.
+    child.stdin?.on("error", () => {})
     child.stdin?.end(options.input ?? "")
   })
 }
