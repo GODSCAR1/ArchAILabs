@@ -102,10 +102,14 @@ services:
       SPRING_MONGODB_URI: mongodb://mongo:27017/acdc?replicaSet=rs0
       SPRING_DATA_REDIS_HOST: redis-catalog
       SHOP_SERVICES_ORDERING: http://ordering-service:8080
+      # Lab S24 (docs/events.md): consume ordering.order-events por el listener interno
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
     depends_on:
       mongo:
         condition: service_healthy
       redis-catalog:
+        condition: service_healthy
+      kafka:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://localhost:8080/actuator/health"]
