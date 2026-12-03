@@ -24,3 +24,18 @@ El ciclo `verify` ejecuta Spotless y Checkstyle (fase `validate`), la compilaci�
 NullAway, Surefire, Failsafe, SpotBugs, PMD y el informe de JaCoCo. El umbral de cobertura solo es
 vinculante con `-Dacdc.coverage.gate=true`, que lanza la persona (o `verify-quality.sh --full`); tú
 mide con el aviso de `Rule violated` y no cambies el umbral.
+
+## Eventos de Pedidos (ADR 0019, `docs/events.md`)
+
+- Consumir eventos es un adaptador de entrada: `@KafkaListener` solo vive en
+  `catalog.infrastructure.adapters.in.messaging`; `catalog.domain` y `catalog.application` nunca
+  dependen de Kafka. (verificador: `CatalogKafkaArchitectureTest`)
+- El mensaje propio del consumidor no mapea `customerId` ni `customerName`, aunque el evento los
+  lleve.
+- La proyección es idempotente por `(productId, eventId)`: la comprobación de `appliedEvents` y su
+  efecto van en la misma actualización atómica por producto. Nunca apliques un evento dos veces ni
+  recortes `appliedEvents`.
+- Los fallos permanentes (JSON inválido, `version` distinta de 1 y `fromStatus` no soportado) no se
+  reintentan y van a `ordering.order-events-dlt`; los transitorios se reintentan dos veces.
+- La consulta de más vendidos lee solo la vista `product_sales_view`: no consulta pedidos ni usa el
+  stock para decidir.

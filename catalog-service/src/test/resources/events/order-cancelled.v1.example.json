@@ -1,0 +1,18 @@
+{
+  "eventId": "4f2a3b4c-5d6e-4f7a-8b8c-9d0e1f2a3b4c",
+  "type": "OrderCancelled",
+  "version": 1,
+  "occurredAt": "2026-12-03T10:18:00Z",
+  "orderId": "1f0a0fbb-2f6a-4b6e-9b42-6f6c2b8f5c11",
+  "aggregateVersion": 5,
+  "payload": {
+    "fromStatus": "PAID",
+    "toStatus": "CANCELLED",
+    "lines": [
+      {
+        "productId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+        "quantity": 2
+      }
+    ]
+  }
+}

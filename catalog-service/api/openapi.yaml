@@ -41,6 +41,29 @@ paths:
           description: Producto creado
       tags:
       - product-controller
+  /api/products/best-sellers:
+    get:
+      operationId: bestSellers
+      parameters:
+      - description: Número de productos del ranking
+        in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 10
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/BestSellerResponse"
+          description: OK
+      tags:
+      - best-sellers-controller
   /api/products/{product}:
     get:
       operationId: detail
@@ -181,6 +204,26 @@ paths:
       - catalog-internal-controller
 components:
   schemas:
+    BestSellerResponse:
+      type: object
+      properties:
+        lastOrderAt:
+          type: string
+          format: date-time
+        productId:
+          type: string
+          format: uuid
+        reserved:
+          type: integer
+          format: int64
+        unitsSold:
+          type: integer
+          format: int64
+      required:
+      - lastOrderAt
+      - productId
+      - reserved
+      - unitsSold
     CategoryResponse:
       type: object
       properties:

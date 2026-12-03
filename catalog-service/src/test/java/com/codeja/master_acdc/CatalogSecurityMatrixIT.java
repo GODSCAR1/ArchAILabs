@@ -9,9 +9,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -42,6 +44,8 @@ class CatalogSecurityMatrixIT extends IntegrationTest {
   enum Endpoint {
     PRODUCT("GET /api/products/{sku}", 200, 200, 200, 200, 200, 200),
     SEARCH("GET /api/products", 200, 200, 200, 200, 200, 200),
+    // Lab S24: ranking leído solo de product_sales_view; público como el buscador y la ficha.
+    BEST_SELLERS("GET /api/products/best-sellers", 200, 200, 200, 200, 200, 200),
     REVIEWS("GET /api/products/{sku}/reviews", 200, 200, 200, 200, 200, 200),
     CREATE_PRODUCT("POST /api/products", 401, 403, 201, 403, 201, 403),
     EDIT_PRODUCT("PUT /api/products/{id}", 401, 403, 200, 403, 200, 403),
@@ -63,6 +67,12 @@ class CatalogSecurityMatrixIT extends IntegrationTest {
       return label;
     }
   }
+
+  // Lab S24: con BEST_SELLERS un único switch superaba la complejidad ciclomática de PMD (11 > 10).
+  // Las
+  // peticiones con cuerpo van en su propio método; la matriz y sus casos no cambian.
+  private static final Set<Endpoint> WITH_BODY =
+      EnumSet.of(Endpoint.CREATE_PRODUCT, Endpoint.EDIT_PRODUCT, Endpoint.STOCK);
 
   @Autowired private MockMvc mvc;
   @Autowired private MongoTemplate mongo;
@@ -119,10 +129,24 @@ class CatalogSecurityMatrixIT extends IntegrationTest {
   }
 
   private MockHttpServletRequestBuilder request(Endpoint endpoint) throws Exception {
+    return WITH_BODY.contains(endpoint) ? requestWithBody(endpoint) : requestWithoutBody(endpoint);
+  }
+
+  private MockHttpServletRequestBuilder requestWithoutBody(Endpoint endpoint) {
     return switch (endpoint) {
       case PRODUCT -> get("/api/products/{sku}", SKU);
       case SEARCH -> get("/api/products");
+      case BEST_SELLERS -> get("/api/products/best-sellers");
       case REVIEWS -> get("/api/products/{sku}/reviews", SKU);
+      case PRICES -> get("/internal/catalog/prices").param("ids", product.toString());
+      case PRODUCTS -> get("/internal/catalog/products").param("ids", product.toString());
+      case HEALTH -> get("/actuator/health");
+      default -> throw new IllegalArgumentException("Petición con cuerpo: " + endpoint);
+    };
+  }
+
+  private MockHttpServletRequestBuilder requestWithBody(Endpoint endpoint) throws Exception {
+    return switch (endpoint) {
       case CREATE_PRODUCT ->
           post("/api/products")
               .contentType(MediaType.APPLICATION_JSON)
@@ -133,15 +157,13 @@ class CatalogSecurityMatrixIT extends IntegrationTest {
               .contentType(MediaType.APPLICATION_JSON)
               .content(
                   json.writeValueAsString(Map.of("name", "Editado", "price", 200, "version", 0)));
-      case PRICES -> get("/internal/catalog/prices").param("ids", product.toString());
-      case PRODUCTS -> get("/internal/catalog/products").param("ids", product.toString());
       case STOCK ->
           put("/internal/catalog/stock")
               .contentType(MediaType.APPLICATION_JSON)
               .content(
                   json.writeValueAsString(
                       List.of(Map.of("productId", product.toString(), "available", 5))));
-      case HEALTH -> get("/actuator/health");
+      default -> throw new IllegalArgumentException("Petición sin cuerpo: " + endpoint);
     };
   }
 
