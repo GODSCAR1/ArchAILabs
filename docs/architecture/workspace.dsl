@@ -41,6 +41,8 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
             redis = container "Redis de catálogo" "Guarda la caché de fichas y distribuye invalidaciones mediante pub/sub." "Redis 7" "Database"
             redisSesiones = container "Redis de sesiones" "Guarda las versiones de sesión de Identidad." "Redis 7" "Database"
             archivos = container "Archivos locales" "Contiene archivos de exportación que lee exports." "Sistema de archivos local" "Database"
+            // compose.yaml: kafka; src/main/java/com/codeja/master_acdc/ordering/infrastructure/config/OrderEventsKafkaConfiguration.java
+            kafka = container "Kafka" "Conserva indefinidamente el historial de pedidos ordering.order-events, sin compactación." "Apache Kafka 4.2.1"
         }
 
         operario -> tienda.api "Gestiona mercancía y prepara pedidos" "Protocolo por definir" "Futuro"
@@ -112,6 +114,8 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         tienda.pagos -> tienda.postgres "Registra autorizaciones en su esquema" "JPA / JDBC"
         // payments-service/src/main/java/com/codeja/master_acdc/payments/infrastructure/config/PaymentsSecurityConfiguration.java
         tienda.pagos -> tienda.api.identidad "Obtiene claves públicas JWKS" "HTTP/JSON"
+        // src/main/java/com/codeja/master_acdc/ordering/infrastructure/config/OrderEventsKafkaConfiguration.java
+        tienda.api.pedidos -> tienda.kafka "Declara y administra el topic ordering.order-events" "Protocolo Kafka"
     }
 
     views {

@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shop.example/events/order-payment-abandoned.v1.schema.json",
+  "title": "OrderPaymentAbandoned v1",
+  "description": "Transición del pedido a PENDING cuando el intento de pago no prospera.",
+  "type": "object",
+  "required": [
+    "eventId",
+    "type",
+    "version",
+    "occurredAt",
+    "orderId",
+    "aggregateVersion",
+    "payload"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "type": {
+      "const": "OrderPaymentAbandoned"
+    },
+    "version": {
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "orderId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "aggregateVersion": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 2147483647
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "fromStatus",
+        "toStatus"
+      ],
+      "properties": {
+        "fromStatus": {
+          "$ref": "#/$defs/status"
+        },
+        "toStatus": {
+          "const": "PENDING"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "status": {
+      "type": "string",
+      "enum": [
+        "PENDING",
+        "PAYING",
+        "PAID",
+        "SHIPPED",
+        "CANCELLED",
+        "REFUNDED"
+      ]
+    }
+  }
+}

@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shop.example/events/order-cancelled.v1.schema.json",
+  "title": "OrderCancelled v1",
+  "description": "Cancelación de un pedido con las líneas que conserva el historial.",
+  "type": "object",
+  "required": [
+    "eventId",
+    "type",
+    "version",
+    "occurredAt",
+    "orderId",
+    "aggregateVersion",
+    "payload"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "type": {
+      "const": "OrderCancelled"
+    },
+    "version": {
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "orderId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "aggregateVersion": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 2147483647
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "fromStatus",
+        "toStatus",
+        "lines"
+      ],
+      "properties": {
+        "fromStatus": {
+          "$ref": "#/$defs/status"
+        },
+        "toStatus": {
+          "const": "CANCELLED"
+        },
+        "lines": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "productId",
+              "quantity"
+            ],
+            "properties": {
+              "productId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "quantity": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "status": {
+      "type": "string",
+      "enum": [
+        "PENDING",
+        "PAYING",
+        "PAID",
+        "SHIPPED",
+        "CANCELLED",
+        "REFUNDED"
+      ]
+    }
+  }
+}

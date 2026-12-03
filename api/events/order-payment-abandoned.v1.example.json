@@ -1,0 +1,12 @@
+{
+  "eventId": "2d0e1f2a-3b4c-4d5e-8f6a-7b8c9d0e1f2a",
+  "type": "OrderPaymentAbandoned",
+  "version": 1,
+  "occurredAt": "2026-12-03T10:16:30Z",
+  "orderId": "1f0a0fbb-2f6a-4b6e-9b42-6f6c2b8f5c11",
+  "aggregateVersion": 3,
+  "payload": {
+    "fromStatus": "PAYING",
+    "toStatus": "PENDING"
+  }
+}

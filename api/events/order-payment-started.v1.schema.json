@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shop.example/events/order-payment-started.v1.schema.json",
+  "title": "OrderPaymentStarted v1",
+  "description": "Transición del pedido a PAYING al iniciar el intento de pago.",
+  "type": "object",
+  "required": [
+    "eventId",
+    "type",
+    "version",
+    "occurredAt",
+    "orderId",
+    "aggregateVersion",
+    "payload"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "type": {
+      "const": "OrderPaymentStarted"
+    },
+    "version": {
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "orderId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "aggregateVersion": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 2147483647
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "fromStatus",
+        "toStatus"
+      ],
+      "properties": {
+        "fromStatus": {
+          "$ref": "#/$defs/status"
+        },
+        "toStatus": {
+          "const": "PAYING"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "status": {
+      "type": "string",
+      "enum": [
+        "PENDING",
+        "PAYING",
+        "PAID",
+        "SHIPPED",
+        "CANCELLED",
+        "REFUNDED"
+      ]
+    }
+  }
+}
