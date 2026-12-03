@@ -99,6 +99,7 @@ export default {
     const statusDir = path.join(directory, "target", "acdc")
     const statusFile = path.join(statusDir, "verify-status.json")
     const logFile = path.join(statusDir, "verify.log")
+    let verifyQueue: Promise<void> = Promise.resolve()  // ver verify()
 
     // Guía dura: zona protegida (≈ PreToolUse)
     await ctx.tool.hook("execute.before", (event: any) => {
@@ -126,7 +127,11 @@ export default {
 
     // Verify + Solve al terminar el turno (≈ Stop)
     return subscribe(ctx, (event: any) => {
-      if (event?.type === "session.execution.succeeded" && event.data?.sessionID) return verify(event.data.sessionID)
+      if (event?.type === "session.execution.succeeded" && event.data?.sessionID) {
+        return sessionDirectory(event).then(dir => {
+          if (dir === undefined || sameDirectory(dir, directory)) return verify(event.data.sessionID)
+        })
+      }
     })
 
     // Canario: en la primera herramienta de la sesión todos los plugins ya han pasado por el hook
@@ -179,6 +184,45 @@ export default {
     // target/acdc/verify-status.json: state running | passed | failed | error, paso actual (líneas "▶ ")
     // y horas. target/acdc/verify.log: salida completa en vivo (Get-Content -Wait). Solo observa: no
     // cambia qué se ejecuta ni cómo se decide el resultado.
+    // Lab S24: OpenCode 2.3 admite un mensaje sintético que reanuda la sesión (ctx.session.synthetic, con
+    // resume): si Verify falla, el agente recibe el informe y corrige sin esperar a que la persona escriba,
+    // como en V1. La sonda del lab S16 no lo encontró; si esta versión no lo tiene, el informe sigue yendo en
+    // el contexto de la siguiente petición (comportamiento anterior).
+    // Lab S24: los worktrees de un mismo repo son el mismo proyecto de OpenCode, y la suscripción entrega
+    // los eventos de todas sus carpetas. Sin este filtro, el plugin de cada worktree ejecutaba Verify en SU
+    // carpeta al terminar el turno de una sesión de OTRA, y le enviaba a esa sesión un informe ajeno.
+    // El evento puede no traer la ubicación: entonces se pregunta a la sesión (SessionInfo.location). Si
+    // tampoco se sabe, se mantiene el comportamiento anterior (verificar).
+    async function sessionDirectory(event: any): Promise<string | undefined> {
+      const fromEvent = event?.location?.directory
+      if (typeof fromEvent === "string" && fromEvent !== "") return fromEvent
+      try {
+        const info = await (ctx.session as any).get({ sessionID: event.data.sessionID })
+        const dir = info?.location?.directory
+        return typeof dir === "string" && dir !== "" ? dir : undefined
+      } catch {
+        return undefined
+      }
+    }
+
+    function sameDirectory(a: string, b: string): boolean {
+      const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
+      return norm(a) === norm(b)
+    }
+
+    async function wake(id: string, text: string): Promise<void> {
+      const synthetic = (ctx.session as any)?.synthetic
+      if (typeof synthetic !== "function" || text === "") return
+      try {
+        await synthetic.call(ctx.session, {
+          sessionID: id, text, description: "AC/DC Verify", delivery: "queue", resume: true,
+        })
+        pending.delete(id)  // ya va en la conversación: no se repite en el contexto
+      } catch (err) {
+        console.error("AC/DC: no pude reanudar la sesión con el informe de Verify", err)
+      }
+    }
+
     function writeStatus(status: Record<string, unknown>): void {
       try {
         fs.mkdirSync(statusDir, { recursive: true })
@@ -188,9 +232,21 @@ export default {
       }
     }
 
-    async function verify(id: string): Promise<void> {
-      if (running.has(id)) return
+    // Lab S24: un solo Verify a la vez por carpeta. Antes, dos sesiones de la misma carpeta que terminaban
+    // turno a la vez lanzaban dos verify-quality.sh sobre el mismo target/: uno borraba los informes y el
+    // jacoco.exec del otro y el fallo resultante (cobertura parcial, informes bloqueados) no era del código.
+    // Las peticiones se encolan; dos procesos de OpenCode en la misma carpeta siguen sin coordinarse.
+    function verify(id: string): Promise<void> {
+      if (running.has(id)) return verifyQueue
       running.add(id)
+      verifyQueue = verifyQueue
+        .then(() => runVerify(id))
+        .catch(err => console.error("AC/DC: Verify", err))
+        .finally(() => running.delete(id))
+      return verifyQueue
+    }
+
+    async function runVerify(id: string): Promise<void> {
       const startedAt = new Date().toISOString()
       let step = "spotless:apply"
       let finished = false
@@ -211,7 +267,7 @@ export default {
         if (changes.stdout.trim() === "") { finished = true; return }
 
         fs.mkdirSync(statusDir, { recursive: true })
-        fs.writeFileSync(logFile, `[AC/DC] Verify iniciado ${startedAt} (sesión ${id})\n`)
+        fs.writeFileSync(logFile, `[AC/DC] Verify iniciado ${startedAt} (sesión ${id}, carpeta ${directory}, plugin lab S24 v3)\n`)
         writeStatus({ state: "running", step, startedAt, sessionID: id })
 
         // Formato determinista al final, sobre el estado completo; luego Verify
@@ -241,11 +297,13 @@ export default {
             `que se ejecutó al terminar tu último turno falló.\n${report}\n` +
             `Corrige la causa antes de seguir. No desactives reglas, no bajes umbrales, no uses @Disabled ni borres tests. ` +
             `Si una instrucción explícita de la persona te impide corregirlo, no la contradigas: detente y explica el conflicto.`)
+        // Lab S24: reanuda la sesión con el informe (el ciclo de V1). El aviso de DETENTE se entrega una sola
+        // vez; después el informe solo queda en el contexto, para no reanudar indefinidamente.
+        if (n <= MAX_ATTEMPTS + 1) await wake(id, pending.get(id) ?? "")
       } finally {
         if (!finished) {
           writeStatus({ state: "error", step, startedAt, finishedAt: new Date().toISOString(), sessionID: id })
         }
-        running.delete(id)
       }
     }
   },

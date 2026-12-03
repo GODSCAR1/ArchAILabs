@@ -51,7 +51,7 @@ for home in "${CATALOG_HOMES[@]}"; do
   SCHEMA_VALIDATOR="$CAT_SRC/infrastructure/adapters/out/mongo/CatalogSchemaValidator.java"
   [[ -f "$SCHEMA_VALIDATOR" ]] \
     || { echo "AC/DC: falta $SCHEMA_VALIDATOR (validador \$jsonSchema). Restáuralo; solo una persona puede retirarlo." >&2; exit 1; }
-  MONGO_BAD=$(grep -rnE 'Document\.class|getCollection\(|,[[:space:]]*"(catalog_products|reviews)"' "$CAT_SRC" --include=*.java | grep -v 'CatalogSchemaValidator.java' || true)
+  MONGO_BAD=$(grep -rnE '(^|[^[:alnum:]_])Document\.class|getCollection\(|,[[:space:]]*"(catalog_products|reviews)"' "$CAT_SRC" --include=*.java | grep -v 'CatalogSchemaValidator.java' || true)
   if [[ -n "$MONGO_BAD" ]]; then
     echo "AC/DC: consultas o agregaciones del catálogo con el nombre de la colección o Document.class. Usa la clase de entrada (CatalogProduct.class, CatalogReview.class) y una proyección si solo necesitas campos:" >&2
     echo "$MONGO_BAD" >&2; exit 1
