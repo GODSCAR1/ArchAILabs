@@ -185,6 +185,7 @@ abstract class AuthSessionVersionScenarios extends AuthHttpConcurrencyScenarios 
   @DisplayName("Fallo al poblar clave no autentica")
   void should_reject_and_log_when_reconstruction_cannot_write() throws Exception {
     var browser = session();
+    assertThat(redis.hasKey(RedisSessionVersions.PREFIX + browser.user())).isFalse();
     withWarning(
         browser,
         () -> {
@@ -268,13 +269,15 @@ abstract class AuthSessionVersionScenarios extends AuthHttpConcurrencyScenarios 
   }
 
   private void pauseRedis(String mode) {
+    // 10 s (not 2 s): con la suite completa un parón de scheduling mayor que la pausa dejaría
+    // pasar la escritura y el escenario perdería su condición. Se reanuda en finally.
     redis.execute(
         (RedisCallback<Object>)
             connection ->
                 connection.execute(
                     "CLIENT",
                     "PAUSE".getBytes(StandardCharsets.UTF_8),
-                    "2000".getBytes(StandardCharsets.UTF_8),
+                    "10000".getBytes(StandardCharsets.UTF_8),
                     mode.getBytes(StandardCharsets.UTF_8)));
   }
 
