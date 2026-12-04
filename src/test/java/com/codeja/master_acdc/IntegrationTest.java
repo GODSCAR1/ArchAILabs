@@ -8,17 +8,23 @@ import com.codeja.master_acdc.inventory.api.InventoryFacade;
 import com.codeja.master_acdc.inventory.domain.port.StockReservationRepository;
 import com.codeja.master_acdc.ordering.OrderReadModelFixtures;
 import com.codeja.master_acdc.ordering.api.CurrentOrderActor;
-import com.codeja.master_acdc.ordering.application.port.OrderProjectionBatch;
-import com.codeja.master_acdc.ordering.application.port.OrderProjectionControl;
 import com.codeja.master_acdc.ordering.application.port.OrderSummaryQuery;
 import com.codeja.master_acdc.ordering.domain.port.OrderRepository;
 import com.codeja.master_acdc.ordering.domain.port.PaymentGateway;
 import com.codeja.master_acdc.ordering.domain.port.PublishOrderEvents;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.in.projection.LegacyOrderProjectionPass;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.OutboxKafkaRelay;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.OffsetSpec;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.parallel.ResourceLock;
@@ -32,6 +38,7 @@ import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.testcontainers.containers.GenericContainer;
@@ -52,6 +59,10 @@ import org.testcontainers.containers.GenericContainer;
 public abstract class IntegrationTest {
   // La limpieza de cada test vacía los almacenes compartidos por todas las subclases.
   static final String INTEGRATION_STORES = "integration-stores";
+  // Lab S24 paso 9: las proyecciones de ordering consumen el topic con un grupo cada una.
+  private static final String ORDER_EVENTS_TOPIC = "ordering.order-events";
+  private static final List<String> PROJECTION_GROUPS =
+      List.of("order-summary-projector", "order-detail-projector", "daily-sales-projector");
   static final String TRUNCATE_DOMAIN =
       """
       TRUNCATE TABLE customers, inventory_stock_outbox, order_confirmation_outbox, order_lines, orders, outbox_event, projection_checkpoint, projection_failure, password_reset_token, refresh_token, stock, user_account
@@ -74,21 +85,18 @@ public abstract class IntegrationTest {
   @Autowired private JdbcTemplate cleanupJdbc;
   @Autowired private StringRedisTemplate cleanupRedis;
   @Autowired private MongoTemplate cleanupMongo;
-  @Autowired protected OrderProjectionControl projectionControl;
-
-  @Autowired
-  @Qualifier("summaryProjectionBatch") private OrderProjectionBatch summaryBatch;
-
-  @Autowired
-  @Qualifier("detailProjectionBatch") private OrderProjectionBatch detailBatch;
+  @Autowired private OutboxKafkaRelay orderEventsRelay;
+  @Autowired private LegacyOrderProjectionPass legacyProjectionPass;
+  @Autowired private KafkaAdmin kafkaAdmin;
 
   @Autowired
   @Qualifier("wiremock") private GenericContainer<?> wiremock;
 
   @BeforeEach
   void cleanStores() {
-    projectionControl.setEnabled(false);
-    projectionControl.pauseAndRun(this::resetProjectionStores);
+    // Ningún evento de un test anterior se proyecta después de vaciar los almacenes.
+    awaitProjectionConsumers();
+    resetProjectionStores();
     cleanupRedis.execute(
         (RedisCallback<Void>)
             connection -> {
@@ -101,11 +109,6 @@ public abstract class IntegrationTest {
 
   private void resetProjectionStores() {
     cleanupJdbc.execute(TRUNCATE_DOMAIN);
-    cleanupJdbc.update(
-        """
-        insert into projection_checkpoint (projection_name, last_event_id)
-        values ('order-summaries', 0), ('order-details', 0)
-        """);
     cleanupMongo.getCollectionNames().forEach(name -> cleanupMongo.remove(new Query(), name));
   }
 
@@ -124,29 +127,68 @@ public abstract class IntegrationTest {
     awaitOrderProjections();
   }
 
+  /**
+   * Proyecta todo lo escrito hasta ahora: publica en el topic lo pendiente del outbox, aplica la
+   * pasada legada (filas sin {@code message}, como las de {@link OrderReadModelFixtures}) y espera
+   * a que los tres grupos de proyección no tengan lag.
+   */
   protected void awaitOrderProjections() {
-    projectionControl.setEnabled(true);
-    try {
-      long horizon =
-          cleanupJdbc.queryForObject("select coalesce(max(id), 0) from outbox_event", Long.class);
+    org.awaitility.Awaitility.await()
+        .atMost(Duration.ofSeconds(30))
+        .until(
+            () -> {
+              orderEventsRelay.publishPending();
+              return cleanupJdbc.queryForObject(
+                      "select count(*) from outbox_event"
+                          + " where message is not null and published_at is null",
+                      Long.class)
+                  == 0L;
+            });
+    legacyProjectionPass.run();
+    awaitProjectionConsumers();
+  }
+
+  /** Espera a que los grupos de proyección hayan confirmado todo lo publicado en el topic. */
+  protected void awaitProjectionConsumers() {
+    try (Admin admin = Admin.create(kafkaAdmin.getConfigurationProperties())) {
       org.awaitility.Awaitility.await()
           .atMost(Duration.ofSeconds(60))
-          .untilAsserted(
-              () -> {
-                summaryBatch.run();
-                detailBatch.run();
-                org.assertj.core.api.Assertions.assertThat(
-                        cleanupJdbc.queryForList(
-                            """
-                            select last_event_id from projection_checkpoint
-                            where projection_name in ('order-summaries', 'order-details')
-                            """,
-                            Long.class))
-                    .containsExactlyInAnyOrder(horizon, horizon);
-              });
-    } finally {
-      projectionControl.setEnabled(false);
+          .pollInterval(Duration.ofMillis(100))
+          .until(() -> projectionLag(admin) == 0L);
     }
+  }
+
+  private static long projectionLag(Admin admin) throws Exception {
+    List<TopicPartition> partitions =
+        admin
+            .describeTopics(List.of(ORDER_EVENTS_TOPIC))
+            .allTopicNames()
+            .get()
+            .get(ORDER_EVENTS_TOPIC)
+            .partitions()
+            .stream()
+            .map(partition -> new TopicPartition(ORDER_EVENTS_TOPIC, partition.partition()))
+            .toList();
+    Map<TopicPartition, OffsetSpec> latest = new HashMap<>();
+    Map<TopicPartition, OffsetSpec> earliest = new HashMap<>();
+    partitions.forEach(
+        partition -> {
+          latest.put(partition, OffsetSpec.latest());
+          earliest.put(partition, OffsetSpec.earliest());
+        });
+    var ends = admin.listOffsets(latest).all().get();
+    var starts = admin.listOffsets(earliest).all().get();
+    long lag = 0;
+    for (String group : PROJECTION_GROUPS) {
+      Map<TopicPartition, OffsetAndMetadata> committed =
+          admin.listConsumerGroupOffsets(group).partitionsToOffsetAndMetadata().get();
+      for (TopicPartition partition : partitions) {
+        OffsetAndMetadata position = committed.get(partition);
+        long consumed = position == null ? starts.get(partition).offset() : position.offset();
+        lag += Math.max(0L, ends.get(partition).offset() - consumed);
+      }
+    }
+    return lag;
   }
 
   @AfterEach

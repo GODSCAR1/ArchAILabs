@@ -15,7 +15,6 @@ class OrderProjectionPayloadMapperTest {
     String at = "2026-12-01T10:00:00.123456789Z";
     var row =
         new OrderProjectionEnvelope(
-            1,
             id,
             2,
             "order.confirmed.v1",
@@ -24,8 +23,7 @@ class OrderProjectionPayloadMapperTest {
              "occurredAt":"%s","fromStatus":"PAYING","toStatus":"PAID"}
             """
                 .formatted(id, at),
-            Instant.parse("2026-12-01T10:00:00.123457Z"),
-            true);
+            Instant.parse("2026-12-01T10:00:00.123457Z"));
     assertThat(OrderProjectionPayloadMapper.fromEnvelope(row).header().occurredAt())
         .isEqualTo(Instant.parse(at));
   }
@@ -79,7 +77,6 @@ class OrderProjectionPayloadMapperTest {
 
   private static OrderProjectionEnvelope confirmedRow(UUID id, String amountField) {
     return new OrderProjectionEnvelope(
-        1,
         id,
         2,
         "order.confirmed.v1",
@@ -88,15 +85,13 @@ class OrderProjectionPayloadMapperTest {
          "occurredAt":"2026-12-01T10:00:00Z",%s"fromStatus":"PAYING","toStatus":"PAID"}
         """
             .formatted(id, amountField),
-        Instant.parse("2026-12-01T10:00:00Z"),
-        true);
+        Instant.parse("2026-12-01T10:00:00Z"));
   }
 
   @Test
   void should_reject_metadata_mismatch_when_event_is_deserialized() {
     var row =
         new OrderProjectionEnvelope(
-            1,
             UUID.randomUUID(),
             2,
             "order.confirmed.v1",
@@ -105,8 +100,7 @@ class OrderProjectionPayloadMapperTest {
              "aggregateVersion":2,"occurredAt":"2026-12-01T10:00:00Z",
              "fromStatus":"PAYING","toStatus":"PAID"}
             """,
-            Instant.parse("2026-12-01T10:00:00Z"),
-            true);
+            Instant.parse("2026-12-01T10:00:00Z"));
     assertThatThrownBy(() -> OrderProjectionPayloadMapper.fromEnvelope(row))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("inconsistent-event-envelope");

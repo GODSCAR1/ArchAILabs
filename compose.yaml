@@ -149,10 +149,10 @@ services:
       SHOP_SERVICES_PAYMENTS: http://payments-service:8080
       # Lab S24 (docs/events.md): listener interno; el IDE usa localhost:9092 por compose.local.yaml
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
-      # Lab S21 paso 8 (ADR 0018): parar/reanudar proyecciones y reconstrucción v2 desde la línea de comandos
-      SHOP_PROJECTIONS_ENABLED: ${SHOP_PROJECTIONS_ENABLED:-true}
-      SHOP_PROJECTIONS_SUMMARIES_NAME: ${SHOP_PROJECTIONS_SUMMARIES_NAME:-order-summaries}
+      # Lab S24 paso 9: las proyecciones consumen ordering.order-events (pausa = parar el servicio; reconstrucción =
+      # vaciar la colección, --reset-offsets del grupo y, para la historia fuera del topic, la pasada legada).
       SHOP_PROJECTIONS_SUMMARIES_COLLECTION: ${SHOP_PROJECTIONS_SUMMARIES_COLLECTION:-order_summaries}
+      SHOP_PROJECTIONS_LEGACY_REBUILD_ON_STARTUP: ${SHOP_PROJECTIONS_LEGACY_REBUILD_ON_STARTUP:-false}
       SHOP_JWT_PRIVATE_KEY: /run/secrets/shop-jwt-private-key.pem
       SHOP_OPS_USER: ${SHOP_OPS_USER:?SHOP_OPS_USER requerido}
       SHOP_OPS_PASSWORD_HASH: ${SHOP_OPS_PASSWORD_HASH:?SHOP_OPS_PASSWORD_HASH requerido}

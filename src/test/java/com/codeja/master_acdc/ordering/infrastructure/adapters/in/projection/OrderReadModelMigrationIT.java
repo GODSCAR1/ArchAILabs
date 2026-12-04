@@ -1,16 +1,15 @@
-package com.codeja.master_acdc.ordering;
+package com.codeja.master_acdc.ordering.infrastructure.adapters.in.projection;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.codeja.master_acdc.IntegrationTest;
+import com.codeja.master_acdc.ordering.application.port.OrderProjectionEvent;
+import com.codeja.master_acdc.ordering.application.port.ProjectDailySales;
 import com.codeja.master_acdc.ordering.application.port.ProjectOrderDetail;
 import com.codeja.master_acdc.ordering.application.port.ProjectOrderSummary;
-import com.codeja.master_acdc.ordering.infrastructure.adapters.in.projection.OrderProjectionProcessorAdapter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 import org.bson.Document;
@@ -24,9 +23,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -37,6 +34,7 @@ class OrderReadModelMigrationIT extends IntegrationTest {
   @Autowired private JdbcTemplate admin;
   @Autowired private ProjectOrderSummary summaries;
   @Autowired private ProjectOrderDetail details;
+  @Autowired private ProjectDailySales dailySales;
   @Autowired private MongoTemplate mongo;
   private JdbcTemplate jdbc;
   private final UUID customer = UUID.randomUUID();
@@ -181,19 +179,24 @@ class OrderReadModelMigrationIT extends IntegrationTest {
   }
 
   private void replayImportedSnapshots() {
-    jdbc.update("update outbox_event set created_at = now() - interval '3 seconds'");
-    var processor =
-        new OrderProjectionProcessorAdapter(
-            jdbc,
-            event -> {
-              summaries.project(event);
-              details.project(event);
-            },
-            Clock.fixed(Instant.parse("2026-12-01T10:00:00Z"), ZoneOffset.UTC),
-            "order-summaries",
-            100);
-    new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource()))
-        .executeWithoutResult(status -> processor.process());
+    for (OrderProjectionEnvelope envelope :
+        jdbc.query(
+            """
+            select aggregate_id, aggregate_version, event_type, payload::text, occurred_at
+            from outbox_event order by id
+            """,
+            (row, index) ->
+                new OrderProjectionEnvelope(
+                    row.getObject("aggregate_id", UUID.class),
+                    row.getInt("aggregate_version"),
+                    row.getString("event_type"),
+                    row.getString("payload"),
+                    row.getTimestamp("occurred_at").toInstant()))) {
+      OrderProjectionEvent event = OrderProjectionPayloadMapper.fromEnvelope(envelope);
+      summaries.project(event);
+      details.project(event);
+      dailySales.project(event);
+    }
   }
 
   private void assertImportedViews(JsonNode payload) {

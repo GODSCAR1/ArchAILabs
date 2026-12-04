@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lab S24, pasos 7 y 8: comandos contra el stack de compose a través del gateway (localhost:8000).
+"""Lab S24, pasos 7, 8 y 9: comandos contra el stack de compose a través del gateway (localhost:8000).
 
 Uso (desde la raíz del repo, con las variables de ~/.acdc-secrets/compose.env.sh cargadas):
   python docker/lab-s24.py preparar            cliente y dos productos con stock (guarda el estado)
@@ -13,6 +13,10 @@ Uso (desde la raíz del repo, con las variables de ~/.acdc-secrets/compose.env.s
   python docker/lab-s24.py outbox              últimas filas de outbox_event (tipo, versión, publicado)
   python docker/lab-s24.py mas-vendidos        GET /api/products/best-sellers por el gateway
   python docker/lab-s24.py ficha               stock de la ficha (gateway) frente al saldo y la versión de Inventario
+  python docker/lab-s24.py exportar-vista COLECCION FICHERO   vista de ordering (order_details, order_summaries,
+                                               daily_sales...) ordenada, con history ordenado, en target/lab-s24/
+  python docker/lab-s24.py vaciar-vista COLECCION              borra los documentos de una vista de ordering
+  python docker/lab-s24.py fuentes             filas de outbox_event en el topic (message) y fuera de él (pasada legada)
 """
 import json
 import os
@@ -166,6 +170,32 @@ def exportar(name):
     print(f"{path}: {len(json.loads(out))} documentos")
 
 
+def ordering_mongo(script):
+    return compose("exec", "-T", "mongo", "mongosh", "--quiet", "ordering", "--eval", script).strip()
+
+
+def exportar_vista(collection, name):
+    # history se acumula con $addToSet: tras una reconstrucción el orden de llegada cambia, el conjunto no.
+    out = ordering_mongo(
+        f"print(EJSON.stringify(db.getCollection('{collection}').find().sort({{_id: 1}}).toArray()"
+        ".map(d => d.history ? Object.assign(d, {history: d.history.slice().sort((a, b) =>"
+        " EJSON.stringify(a) < EJSON.stringify(b) ? -1 : 1)}) : d), null, 2))")
+    path = Path("target/lab-s24") / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(out + "\n")
+    print(f"{path}: {len(json.loads(out))} documentos de {collection}")
+
+
+def vaciar_vista(collection):
+    print(ordering_mongo(f"printjson(db.getCollection('{collection}').deleteMany({{}}))"))
+
+
+def fuentes():
+    print(sql("SELECT 'en el topic: ' || count(*) FILTER (WHERE message IS NOT NULL)"
+              " || ' | pasada legada (message nulo): ' || count(*) FILTER (WHERE message IS NULL)"
+              " || ' | pedidos: ' || count(DISTINCT aggregate_id) FROM outbox_event;"))
+
+
 def lag_total(group):
     out = kafka_groups("--describe", "--group", group)
     total, rows = 0, 0
@@ -235,6 +265,9 @@ COMMANDS = {
     "outbox": lambda a: outbox(),
     "mas-vendidos": lambda a: mas_vendidos(),
     "ficha": lambda a: ficha(),
+    "exportar-vista": lambda a: exportar_vista(a[0], a[1]),
+    "vaciar-vista": lambda a: vaciar_vista(a[0]),
+    "fuentes": lambda a: fuentes(),
 }
 
 if __name__ == "__main__":

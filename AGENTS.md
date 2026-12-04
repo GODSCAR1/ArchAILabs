@@ -272,6 +272,13 @@ Referencia: [docs/events.md](docs/events.md).
   tablas ni otros servicios.
 - Las filas anteriores a V15 se marcan como publicadas sin reenviarse; `payload`, proyecciones y
   relay HTTP de stock no cambian.
+- Las proyecciones de CQRS consumen el topic con `@KafkaListener` solo en
+  `ordering.infrastructure.adapters.in.messaging`, con un grupo fijo por vista
+  (`order-summary-projector`, `order-detail-projector`, `daily-sales-projector`). La idempotencia la
+  garantizan los proyectores (filtro de versión y contribución por pedido), así que reaplicar un
+  evento es inofensivo. `LegacyOrderProjectionPass` procesa solo las filas con `message IS NULL` y
+  no guarda estado ni checkpoint; la dispara `shop.projections.legacy-rebuild-on-startup`.
+  (verificador: `OrderingKafkaArchitectureTest`, `LegacyOrderProjectionPassIT`)
 
 ## Stock de Inventario y relay Kafka (ADR 0020)
 
