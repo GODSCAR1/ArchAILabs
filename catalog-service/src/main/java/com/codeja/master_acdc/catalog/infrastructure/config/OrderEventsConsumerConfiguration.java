@@ -23,18 +23,22 @@ import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.support.serializer.DelegatingByTypeSerializer;
 import org.springframework.kafka.support.serializer.JacksonJsonSerializer;
-import org.springframework.util.backoff.FixedBackOff;
+import org.springframework.util.backoff.ExponentialBackOff;
 
 /**
- * Consumidor de eventos de Pedidos: topic de fallos, reintentos y listener. Los fallos permanentes
- * del contrato no se reintentan; los transitorios sí y, si persisten, van al topic de fallos.
+ * Consumidor de eventos de Pedidos y de stock: topic de fallos, reintentos y listener (zona
+ * protegida, lab S24 paso 11). Veneno (mensaje ilegible o rechazado por el mapper) al topic de
+ * fallos sin reintentos; cualquier otro fallo (por ejemplo, Mongo caído) se reintenta sin límite
+ * con espera exponencial y nunca va al topic de fallos: bloquear la partición conserva el evento.
  */
 @Configuration
 public class OrderEventsConsumerConfiguration {
   static final String ORDER_EVENTS_DLT = "ordering.order-events-dlt";
   static final String STOCK_LEVELS_DLT = "inventory.stock-levels-dlt";
   private static final int DLT_PARTITIONS = 6;
-  private static final long RETRIES = 2L;
+  private static final long INITIAL_INTERVAL_MS = 500L;
+  private static final double MULTIPLIER = 2.0;
+  private static final long MAX_INTERVAL_MS = 30_000L;
 
   @Bean
   NewTopic orderEventsDlt() {
@@ -59,10 +63,19 @@ public class OrderEventsConsumerConfiguration {
         new DeadLetterPublishingRecoverer(
             deadLetterTemplate(connectionDetails),
             (record, failure) -> new TopicPartition(record.topic() + "-dlt", record.partition()));
-    DefaultErrorHandler handler = new DefaultErrorHandler(recoverer, new FixedBackOff(0L, RETRIES));
+    DefaultErrorHandler handler = new DefaultErrorHandler(recoverer, infrastructureBackOff());
+    // DeserializationException ya es no reintentable por defecto en DefaultErrorHandler.
     handler.addNotRetryableExceptions(
         OrderEventRejectedException.class, StockLevelEventRejectedException.class);
     return handler;
+  }
+
+  /** Espera de los fallos de infraestructura: 0,5 s, factor 2, máximo 30 s y sin agotamiento. */
+  static ExponentialBackOff infrastructureBackOff() {
+    ExponentialBackOff backOff = new ExponentialBackOff(INITIAL_INTERVAL_MS, MULTIPLIER);
+    backOff.setMaxInterval(MAX_INTERVAL_MS);
+    backOff.setMaxElapsedTime(Long.MAX_VALUE);
+    return backOff;
   }
 
   @Bean

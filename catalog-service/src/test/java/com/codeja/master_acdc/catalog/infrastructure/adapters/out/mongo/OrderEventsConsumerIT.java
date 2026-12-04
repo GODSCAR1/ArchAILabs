@@ -3,12 +3,13 @@ package com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import com.codeja.master_acdc.IntegrationTest;
-import com.codeja.master_acdc.catalog.domain.port.ProductSalesView;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -19,6 +20,7 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -37,7 +39,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.kafka.autoconfigure.KafkaConnectionDetails;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.kafka.core.KafkaAdmin;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import tools.jackson.databind.json.JsonMapper;
 
 class OrderEventsConsumerIT extends IntegrationTest {
@@ -48,7 +49,6 @@ class OrderEventsConsumerIT extends IntegrationTest {
   @Autowired private MongoTemplate mongo;
   @Autowired private KafkaConnectionDetails kafkaConnectionDetails;
   @Autowired private KafkaAdmin kafkaAdmin;
-  @MockitoSpyBean private ProductSalesView spiedProductSalesView;
 
   private final JsonMapper json = JsonMapper.builder().build();
 
@@ -65,9 +65,9 @@ class OrderEventsConsumerIT extends IntegrationTest {
       send(producer, key, orderPlaced(validEvent, validProduct, 1));
     }
 
-    Optional<ConsumerRecord<String, byte[]>> deadLetter = awaitDlt(key, Duration.ofSeconds(30));
-    assertThat(deadLetter).isPresent();
-    assertThat(deadLetter.orElseThrow().value()).isEqualTo(invalid);
+    List<ConsumerRecord<String, byte[]>> copies = awaitDltCopies(key);
+    assertThat(copies).hasSize(1);
+    assertThat(copies.getFirst().value()).isEqualTo(invalid);
     Awaitility.await()
         .atMost(Duration.ofSeconds(30))
         .untilAsserted(() -> assertThat(document(validProduct).reserved()).isEqualTo(1L));
@@ -78,13 +78,51 @@ class OrderEventsConsumerIT extends IntegrationTest {
   void should_send_unsupported_version_to_dlt_when_contract_version_is_not_one() throws Exception {
     String key = UUID.randomUUID().toString();
     UUID productId = UUID.randomUUID();
+    UUID eventId = UUID.randomUUID();
+    byte[] unsupportedVersion = orderPlaced(eventId, productId, 1, 99);
 
     try (KafkaProducer<String, byte[]> producer = producer()) {
-      send(producer, key, orderPlaced(UUID.randomUUID(), productId, 1, 99));
+      send(producer, key, unsupportedVersion);
     }
 
-    assertThat(awaitDlt(key, Duration.ofSeconds(30))).isPresent();
+    List<ConsumerRecord<String, byte[]>> copies = awaitDltCopies(key);
+    assertThat(copies).hasSize(1);
+    var deadLetter = json.readTree(copies.getFirst().value());
+    assertThat(deadLetter.path("eventId").asText()).isEqualTo(eventId.toString());
+    assertThat(deadLetter.path("type").asText()).isEqualTo("OrderPlaced");
+    assertThat(deadLetter.path("version").asInt()).isEqualTo(99);
+    assertThat(deadLetter.path("payload").path("lines").get(0).path("productId").asText())
+        .isEqualTo(productId.toString());
     assertThat(mongo.findById(productId, ProductSalesDocument.class)).isNull();
+    verify(spiedProductSalesView, never()).recordReservation(any(), anyInt(), any(), any());
+  }
+
+  @Test
+  @DisplayName("Cancelación con estado previo no soportado es un fallo permanente")
+  void should_send_unsupported_cancellation_to_dlt_when_previous_status_is_not_supported()
+      throws Exception {
+    String key = UUID.randomUUID().toString();
+    UUID productId = UUID.randomUUID();
+    UUID eventId = UUID.randomUUID();
+    UUID validProduct = UUID.randomUUID();
+    byte[] cancelled = cancelled(eventId, productId, "SHIPPED");
+
+    try (KafkaProducer<String, byte[]> producer = producer()) {
+      send(producer, key, cancelled);
+      send(producer, key, orderPlaced(UUID.randomUUID(), validProduct, 1));
+    }
+
+    List<ConsumerRecord<String, byte[]>> copies = awaitDltCopies(key);
+    assertThat(copies).hasSize(1);
+    var deadLetter = json.readTree(copies.getFirst().value());
+    assertThat(deadLetter.path("eventId").asText()).isEqualTo(eventId.toString());
+    assertThat(deadLetter.path("type").asText()).isEqualTo("OrderCancelled");
+    assertThat(deadLetter.path("payload").path("fromStatus").asText()).isEqualTo("SHIPPED");
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(30))
+        .untilAsserted(() -> assertThat(document(validProduct).reserved()).isEqualTo(1L));
+    assertThat(mongo.findById(productId, ProductSalesDocument.class)).isNull();
+    verify(spiedProductSalesView, times(1)).recordReservation(any(), anyInt(), any(), any());
   }
 
   @Test
@@ -92,7 +130,10 @@ class OrderEventsConsumerIT extends IntegrationTest {
   void should_apply_once_when_storage_fails_on_first_attempt() throws Exception {
     UUID productId = UUID.randomUUID();
     UUID eventId = UUID.randomUUID();
-    doThrow(new IllegalStateException("transient storage failure"))
+    doAnswer(
+            invocation -> {
+              throw new IllegalStateException("transient storage failure");
+            })
         .doCallRealMethod()
         .when(spiedProductSalesView)
         .recordReservation(any(), anyInt(), any(), any());
@@ -106,6 +147,47 @@ class OrderEventsConsumerIT extends IntegrationTest {
         .atMost(Duration.ofSeconds(30))
         .untilAsserted(() -> assertThat(document(productId).reserved()).isEqualTo(2L));
     verify(spiedProductSalesView, times(2)).recordReservation(any(), anyInt(), any(), any());
+    assertThat(awaitDlt(key, Duration.ofSeconds(2))).isEmpty();
+  }
+
+  @Test
+  @DisplayName(
+      "Mongo caído no manda eventos de pedidos al topic de fallos y al volver se proyectan")
+  void should_retry_without_dlt_when_storage_is_down_and_project_after_recovery() throws Exception {
+    UUID productId = UUID.randomUUID();
+    UUID sentinelProduct = UUID.randomUUID();
+    UUID eventId = UUID.randomUUID();
+    byte[] event = orderPlaced(eventId, productId, 2);
+    AtomicBoolean storageDown = new AtomicBoolean(true);
+    stubStorageFailure(storageDown);
+
+    try {
+      sendToPartition0(event, productId.toString());
+      awaitAttempts();
+      sendToPartition0(
+          orderPlaced(UUID.randomUUID(), sentinelProduct, 1), sentinelProduct.toString());
+
+      assertThat(awaitDlt(productId.toString(), Duration.ofSeconds(2))).isEmpty();
+      assertNoView(productId);
+      assertNoView(sentinelProduct);
+
+      storageDown.set(false);
+      awaitReserved(productId, 2);
+      awaitReserved(sentinelProduct, 1);
+      ProductSalesDocument projected = document(productId);
+      assertThat(projected.unitsSold()).isZero();
+      assertThat(projected.appliedEvents()).containsExactly(eventId);
+
+      UUID afterProduct = UUID.randomUUID();
+      sendToPartition0(event, productId.toString());
+      sendToPartition0(orderPlaced(UUID.randomUUID(), afterProduct, 1), afterProduct.toString());
+      awaitReserved(afterProduct, 1);
+      assertThat(document(productId).reserved()).isEqualTo(2);
+      assertThat(document(productId).appliedEvents()).containsExactly(eventId);
+      assertThat(awaitDlt(productId.toString(), Duration.ofSeconds(2))).isEmpty();
+    } finally {
+      storageDown.set(false);
+    }
   }
 
   @Test
@@ -125,6 +207,43 @@ class OrderEventsConsumerIT extends IntegrationTest {
         .untilAsserted(() -> assertThat(document(sentinelProduct).reserved()).isEqualTo(1L));
     assertThat(mongo.findById(ignoredProduct, ProductSalesDocument.class)).isNull();
     assertThat(awaitDlt(key, Duration.ofSeconds(2))).isEmpty();
+  }
+
+  private void stubStorageFailure(AtomicBoolean storageDown) {
+    doAnswer(
+            invocation -> {
+              if (storageDown.get()) {
+                throw new IllegalStateException("transient storage failure");
+              }
+              return invocation.callRealMethod();
+            })
+        .when(spiedProductSalesView)
+        .recordReservation(any(), anyInt(), any(), any());
+  }
+
+  private void awaitAttempts() {
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(60))
+        .untilAsserted(
+            () ->
+                verify(spiedProductSalesView, atLeast(4))
+                    .recordReservation(any(), anyInt(), any(), any()));
+  }
+
+  private void sendToPartition0(byte[] value, String key) throws Exception {
+    try (KafkaProducer<String, byte[]> producer = producer()) {
+      send(producer, 0, key, value);
+    }
+  }
+
+  private void awaitReserved(UUID productId, long reserved) {
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(60))
+        .untilAsserted(() -> assertThat(document(productId).reserved()).isEqualTo(reserved));
+  }
+
+  private void assertNoView(UUID productId) {
+    assertThat(mongo.findById(productId, ProductSalesDocument.class)).isNull();
   }
 
   private ProductSalesDocument document(UUID productId) {
@@ -172,10 +291,42 @@ class OrderEventsConsumerIT extends IntegrationTest {
     }
   }
 
+  private List<ConsumerRecord<String, byte[]>> awaitDltCopies(String key) {
+    try (KafkaConsumer<String, byte[]> consumer = dltConsumer()) {
+      consumer.subscribe(List.of(DLT));
+      List<ConsumerRecord<String, byte[]>> matches = new ArrayList<>();
+      long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+      long grace = Long.MAX_VALUE;
+      while (System.nanoTime() < deadline) {
+        consumer
+            .poll(Duration.ofMillis(200))
+            .forEach(
+                record -> {
+                  if (key.equals(record.key())) {
+                    matches.add(record);
+                  }
+                });
+        if (!matches.isEmpty() && grace == Long.MAX_VALUE) {
+          grace = System.nanoTime() + Duration.ofSeconds(2).toNanos();
+        }
+        if (System.nanoTime() >= grace) {
+          return List.copyOf(matches);
+        }
+      }
+      return List.copyOf(matches);
+    }
+  }
+
   private void send(KafkaProducer<String, byte[]> producer, String key, byte[] value)
       throws Exception {
     kafkaAdmin.createOrModifyTopics(new NewTopic(TOPIC, 6, (short) 1));
     producer.send(new ProducerRecord<>(TOPIC, key, value)).get(10, TimeUnit.SECONDS);
+  }
+
+  private void send(KafkaProducer<String, byte[]> producer, int partition, String key, byte[] value)
+      throws Exception {
+    kafkaAdmin.createOrModifyTopics(new NewTopic(TOPIC, 6, (short) 1));
+    producer.send(new ProducerRecord<>(TOPIC, partition, key, value)).get(10, TimeUnit.SECONDS);
   }
 
   private byte[] orderPlaced(UUID eventId, UUID productId, int quantity) {
@@ -188,6 +339,20 @@ class OrderEventsConsumerIT extends IntegrationTest {
 
   private byte[] unknownType(UUID eventId, UUID productId) {
     return envelope(eventId, "OrderImported", 1, linesPayload(productId, 1));
+  }
+
+  private byte[] cancelled(UUID eventId, UUID productId, String fromStatus) {
+    return envelope(
+        eventId,
+        "OrderCancelled",
+        1,
+        Map.of(
+            "fromStatus",
+            fromStatus,
+            "toStatus",
+            "CANCELLED",
+            "lines",
+            List.of(line(productId, 1))));
   }
 
   private Map<String, Object> placedPayload(UUID productId, int quantity) {

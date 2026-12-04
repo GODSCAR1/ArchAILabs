@@ -38,7 +38,8 @@ mide con el aviso de `Rule violated` y no cambies el umbral.
   PIT `pit-sales-view` con `scripts/check-sales-view-mutations.py`: el mutante que quita el filtro de
   `appliedEvents` muere por el test de duplicado y ningún mutante del adaptador sobrevive)
 - Los fallos permanentes (JSON inválido, `version` distinta de 1 y `fromStatus` no soportado) no se
-  reintentan y van a `ordering.order-events-dlt`; los transitorios se reintentan dos veces.
+  reintentan y van a `ordering.order-events-dlt`; los transitorios se reintentan sin límite, con
+  espera exponencial de hasta 30 s y nunca van al topic de fallos (misma política que stock).
 - La consulta de más vendidos lee solo la vista `product_sales_view`: no consulta pedidos ni usa el
   stock para decidir.
 
