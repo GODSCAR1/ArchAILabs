@@ -157,3 +157,30 @@ Medido el 2 de diciembre de 2026 (detalle en `docs/lab-s21.md`):
 - Arquitectura: guardián CQRS verde, `structurizr validate` correcto y diagramas
   regenerados por export. `Verify --fast` verde; `--full` queda para la revisión
   humana y el cierre de la ventana.
+
+## Enmienda (4 de diciembre de 2026, lab S24 paso 9): transporte por Kafka
+
+Los proyectores, sus filtros y sus vistas no cambian; cambia cómo les llegan los eventos. Sustituye a
+"Consumo, fallos y límites" y a "Despliegue, reconstrucción y rollback" en lo que contradigan:
+
+- **Consumo.** Un `@KafkaListener` por vista sobre `ordering.order-events` (grupos `order-summary-projector`,
+  `order-detail-projector` y `daily-sales-projector`, desde `earliest`). El orden por pedido lo da la
+  partición (clave `orderId`); desaparecen los runners, el checkpoint por proyección y el margen de antigüedad.
+  Reaplicar es inofensivo: filtro de versión en resumen y detalle, contribución por pedido en ventas diarias.
+- **Fallos.** Un mensaje ilegible o rechazado por el mapper va a `ordering.order-events-dlt` sin reintentos; un
+  fallo de infraestructura (Mongo caído) se reintenta con backoff exponencial sin límite y nunca va al DLT, como
+  antes no avanzaba el checkpoint. `projection_failure` deja de escribirse.
+- **Historia fuera del topic.** Las filas de `outbox_event` con `message` nulo (anteriores a V15, importados,
+  confirmaciones históricas incompletas y reembolsos anteriores al paso 10) las proyecta `LegacyOrderProjectionPass`,
+  una pasada sin estado que se dispara a mano (`shop.projections.legacy-rebuild-on-startup`). Topic y pasada son
+  fuentes disjuntas; el orden entre ellas no importa.
+- **Pausa y reconstrucción.** Pausar es parar el servicio (o el contenedor del listener). Reconstruir una vista es
+  vaciarla, mover su grupo al principio (`kafka-consumer-groups --reset-offsets --to-earliest --execute`) y arrancar
+  con la pasada legada. La retención del topic es infinita (`retention.ms=-1`), así que el topic conserva toda la
+  historia publicada.
+- **Expandir-contraer.** `projection_checkpoint` y `projection_failure` siguen existiendo y no se leen: durante un
+  despliegue gradual pueden convivir runners viejos y listeners nuevos, y un rollback retoma desde el checkpoint
+  congelado. Su `DROP` (y el ajuste de `SchemaIT` y `db/checks/daily_sales_checkpoint.sql`) va en un change posterior.
+
+Verificación: `project-order-events-in-ordering`; prueba manual en `docs/lab-s24.md` (paso 9).
+
