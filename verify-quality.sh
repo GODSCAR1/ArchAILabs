@@ -118,6 +118,24 @@ if git rev-parse -q --verify origin/main >/dev/null; then
 else
   echo "  (sin origin/main: no se comprueba)"
 fi
+echo "▶ Contratos de eventos (lab S24 paso 11, docs/events.md)"
+# api/events/ es la fuente de los contratos. Un servicio que copia un ejemplo para sus tests lo copia tal cual:
+# si el contrato cambia y la copia no, el consumidor se prueba contra un mensaje que ya no existe.
+EVENT_COPIES=0
+for copy in */src/test/resources/events/*.example.json; do
+  [[ -f "$copy" ]] || continue
+  source_example="api/events/$(basename "$copy")"
+  [[ -f "$source_example" ]] \
+    || { echo "AC/DC: $copy no tiene contrato en api/events/. Un ejemplo de test sale de un contrato publicado." >&2; exit 1; }
+  diff -q --strip-trailing-cr "$source_example" "$copy" >/dev/null \
+    || { echo "AC/DC: $copy difiere de $source_example. Copia el ejemplo del contrato; no lo edites en el servicio." >&2; exit 1; }
+  EVENT_COPIES=$((EVENT_COPIES + 1))
+done
+for example in api/events/*.example.json; do
+  [[ -f "${example%.example.json}.schema.json" ]] \
+    || { echo "AC/DC: $example no tiene esquema hermano en api/events/." >&2; exit 1; }
+done
+echo "  $EVENT_COPIES copias de ejemplos idénticas a api/events/"
 echo "▶ Capa 2: SAST y secretos (lab S13, docs/lab-s13.md)"
 # Segunda capa: no depende de que los hooks del agente hayan funcionado.
 if [[ "${GITHUB_ACTIONS:-}" == "true" && "${ACDC_LAYER2_IN_OWN_JOB:-}" == "true" ]]; then
@@ -326,8 +344,13 @@ if [[ "${1:---fast}" == "--full" ]]; then
       mkdir -p target
       base_file="target/openapi-base-$(echo "$name" | tr -c 'a-z0-9-' '_').yaml"
       git show "$base_ref:$contract" > "$base_file"
+      # Lab S24 paso 11: un cambio incompatible solo pasa si una persona lo acepta en <servicio>/api/oasdiff-accepted.txt
+      # (una línea por cambio, con el texto de oasdiff). Se retira la línea cuando main ya tiene el cambio.
+      accepted="$svc/api/oasdiff-accepted.txt"; accepted=${accepted#./}
+      ignore_args=()
+      [[ -f "$accepted" ]] && ignore_args=(--err-ignore "$accepted")
       MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT_W:/work" -w /work tufin/oasdiff:v1.12.2 \
-        breaking "$base_file" "$contract" --fail-on ERR \
+        breaking "$base_file" "$contract" --fail-on ERR ${ignore_args[@]+"${ignore_args[@]}"} \
         || { echo "AC/DC: oasdiff detecta un cambio incompatible en el contrato de $name respecto a $base_ref. No quites campos requeridos ni hagas obligatorio un parámetro: versiona (v2 o campo nuevo + deprecated). Esa decisión es de una persona." >&2; exit 1; }
       echo "  $name: contrato al día, Spectral y oasdiff (base $base_ref) en verde"
     else
@@ -375,7 +398,8 @@ if [[ "${1:---fast}" == "--full" ]]; then
             OrderReadModelMigrationIT OrderProjectionRecoveryIT OrderProjectionRebuildIT \
             OrderReadModelIndexesIT MongoOrderSummariesIT MongoOrderDetailsIT OrderMinVersionIT \
             DailySalesProjectorIT DailySalesIndexesIT DailySalesProjectionRunnerIT \
-            DailySalesRebuildIT DailySalesCheckpointMigrationIT; do
+            DailySalesRebuildIT DailySalesCheckpointMigrationIT \
+            LegacyOrderProjectionPassIT OrderProjectionSourcesIT OrderEventsDeadLetterIT; do
     find target/failsafe-reports -name "TEST-*.$it.xml" -newer "$ACDC_RUN_STAMP" -print -quit | grep -q . \
       || { echo "AC/DC: $it no se ejecutó en este --full (sin informe nuevo). Si se renombró o borró, una persona actualiza esta lista." >&2; exit 1; }
   done
@@ -390,5 +414,16 @@ if [[ "${1:---fast}" == "--full" ]]; then
   else
     ./mvnw -B -q test-compile org.pitest:pitest-maven:mutationCoverage@pit-order-projections
     "$PY" scripts/check-order-projection-mutations.py
+  fi
+  # Lab S24 paso 11: la idempotencia del consumidor de catalog-service. Muere el mutante que elimina el
+  # filtro appliedEvents (y lo mata el test de duplicado por Kafka); ningún mutante del adaptador sobrevive.
+  echo "▶ Idempotencia de la vista de ventas de catalog-service: PIT (lab S24 paso 11)"
+  "$PY" scripts/check-sales-view-mutations.py --self-test
+  if [[ "${GITHUB_ACTIONS:-}" == "true" && "${ACDC_LAYER3_IN_OWN_JOB:-}" == "true" ]]; then
+    echo "  (CI: el PIT de la vista de ventas se ejecuta en el job mutation-testing)"
+  else
+    (cd catalog-service && ./mvnw -B -q test-compile org.pitest:pitest-maven:mutationCoverage@pit-sales-view) \
+      || { echo "AC/DC: PIT de pit-sales-view falló en catalog-service." >&2; exit 1; }
+    "$PY" scripts/check-sales-view-mutations.py
   fi
 fi

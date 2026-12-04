@@ -34,7 +34,9 @@ mide con el aviso de `Rule violated` y no cambies el umbral.
   lleve.
 - La proyección es idempotente por `(productId, eventId)`: la comprobación de `appliedEvents` y su
   efecto van en la misma actualización atómica por producto. Nunca apliques un evento dos veces ni
-  recortes `appliedEvents`.
+  recortes `appliedEvents`. (verificador: `ProductSalesViewIdempotencyIT` y, en `verify-quality.sh --full`, el
+  PIT `pit-sales-view` con `scripts/check-sales-view-mutations.py`: el mutante que quita el filtro de
+  `appliedEvents` muere por el test de duplicado y ningún mutante del adaptador sobrevive)
 - Los fallos permanentes (JSON inválido, `version` distinta de 1 y `fromStatus` no soportado) no se
   reintentan y van a `ordering.order-events-dlt`; los transitorios se reintentan dos veces.
 - La consulta de más vendidos lee solo la vista `product_sales_view`: no consulta pedidos ni usa el
@@ -56,3 +58,16 @@ mide con el aviso de `Rule violated` y no cambies el umbral.
   `ProductDetail`, y no cambia los índices de MongoDB.
 - El PUT `/internal/catalog/stock` ya no existe: la ruta se deniega y la disponibilidad se alimenta
   solo por eventos.
+
+## Contratos y zona protegida de eventos (lab S24 paso 11)
+
+- Los contratos viven en `api/events/` (raíz), que es zona protegida: un tipo o una versión nueva se propone
+  como tarea PERSONA con su esquema y su ejemplo; nunca se edita un esquema publicado.
+- Los ejemplos de `src/test/resources/events/` son copias exactas de `api/events/`: se copian, no se editan.
+  (verificador: "Contratos de eventos" en `verify-quality.sh`)
+- La configuración de errores del consumidor (`config/OrderEventsConsumerConfiguration.java`: DLT, reintentos y
+  excepciones no reintentables) es zona protegida.
+- Un cambio incompatible del contrato HTTP solo pasa si una persona lo acepta en `api/oasdiff-accepted.txt`.
+- Plantillas: un consumidor nuevo copia `OrderEventsListener` (traduce con su mapper y llama al puerto de
+  aplicación; el mapper rechaza con una excepción no reintentable) y su `*ConsumerIT` (JSON inválido, versión
+  no soportada, duplicado, reintento y tipo desconocido).

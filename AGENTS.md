@@ -228,7 +228,7 @@ Spring Security 7 — APIs eliminadas (no las uses aunque aparezcan en ejemplos 
 - Antes de dar por terminado el encargo de la persona (no cada casilla de `tasks.md`): `bash ./verify-quality.sh --fast` en verde; resume su resultado (la salida completa queda en el log). Entre tareas de un mismo encargo, ejecuta solo los tests de la tarea.
 - Si Verify falla: corrige la CAUSA indicada (archivo, línea, regla).
 - PROHIBIDO para ponerlo en verde: desactivar reglas, bajar umbrales, `@Disabled`, borrar o debilitar tests, excluir archivos, `git commit --no-verify`.
-- PROHIBIDO editar `config/`, `.mvn/`, `.claude/`, `.opencode/`, `.github/`, `pom.xml` (incluye dependencias nuevas), `.env*`, `verify-quality.sh`, `scripts/`, `semgrep-rules/`, `.semgrepignore`, `.gitleaks.toml`, `gitleaks-baseline.json`, `.acdc/open-findings.md`, `lefthook.yml`, `openspec/config.yaml`, `src/main/resources/application*`, `CatalogSchemaValidator.java`, `CacheTtlPolicy.java`, `ProductDetailCache.java`, `HttpSecurityConfiguration.java`, `JwtTokenAdapter.java`, `JwtDecoderFactory.java`, `SessionVersionValidator.java`, `Role.java`, las reglas de ArchUnit (`src/test/java/com/codeja/master_acdc/arch/` y `architecture/`), `src/test/resources/archunit.properties`, `src/test/resources/archunit_store/`, los ADR (`docs/adr/`), el mapa de contextos (`docs/domain/context-map.md`) y, en todos los servicios, sus `pom.xml`, `application*` y reglas de ArchUnit. Lab S23: también `.spectral.yaml` (reglas de los contratos) y, en el gateway, `GatewayRoutes.java`, `GatewaySecurity.java` y `GatewayIdentityHeadersFilter.java` (rutas, seguridad y cabeceras de identidad), además de su `application.yaml`. Si hace falta, detente y pide permiso a una persona.
+- PROHIBIDO editar `config/`, `.mvn/`, `.claude/`, `.opencode/`, `.github/`, `pom.xml` (incluye dependencias nuevas), `.env*`, `verify-quality.sh`, `scripts/`, `semgrep-rules/`, `.semgrepignore`, `.gitleaks.toml`, `gitleaks-baseline.json`, `.acdc/open-findings.md`, `lefthook.yml`, `openspec/config.yaml`, `src/main/resources/application*`, `CatalogSchemaValidator.java`, `CacheTtlPolicy.java`, `ProductDetailCache.java`, `HttpSecurityConfiguration.java`, `JwtTokenAdapter.java`, `JwtDecoderFactory.java`, `SessionVersionValidator.java`, `Role.java`, las reglas de ArchUnit (`src/test/java/com/codeja/master_acdc/arch/` y `architecture/`), `src/test/resources/archunit.properties`, `src/test/resources/archunit_store/`, los ADR (`docs/adr/`), el mapa de contextos (`docs/domain/context-map.md`) y, en todos los servicios, sus `pom.xml`, `application*` y reglas de ArchUnit. Lab S23: también `.spectral.yaml` (reglas de los contratos) y, en el gateway, `GatewayRoutes.java`, `GatewaySecurity.java` y `GatewayIdentityHeadersFilter.java` (rutas, seguridad y cabeceras de identidad), además de su `application.yaml`. Lab S24 paso 11: también los contratos de eventos (`api/events/`), las aceptaciones de oasdiff (`<servicio>/api/oasdiff-accepted.txt`) y los manejadores de errores de los consumidores de Kafka (`OrderProjectionsConsumerConfiguration.java` y `OrderEventsDeadLetters.java` en ordering, `OrderEventsConsumerConfiguration.java` en catalog-service). Si hace falta, detente y pide permiso a una persona.
 - Ventana acotada (lab S23): si `.acdc/protected-window.txt` lista rutas, una persona te autoriza a editar ESAS rutas exactas, y solo para la tarea que indica su cabecera. El harness lo respeta. Cambios mínimos y justificados, sin relajar reglas ni aserciones ajenas a la tarea; la persona revisa cada diff y cierra la ventana (la vacía). El fichero solo lo edita una persona. Borrar un directorio que contiene una ruta protegida de la ventana también está cubierto. (verificador: plugin y `protect-verify.sh`; `verify-quality.sh --full` falla con la ventana abierta)
 
 ## graphify
@@ -264,14 +264,14 @@ Referencia: [docs/events.md](docs/events.md).
 - Pendiente significa `message IS NOT NULL AND published_at IS NULL`. El relay reclama con
   `FOR UPDATE SKIP LOCKED`, excluye una versión posterior mientras otra anterior del mismo pedido
   siga pendiente, envía con clave `orderId`, espera la confirmación y marca `published_at` en la
-  misma transacción. Un reembolso sin `message` no es pendiente ni bloquea versiones posteriores.
+  misma transacción. Una fila sin `message` (historia anterior a V15 o reembolsos anteriores al paso 10)
+  no es pendiente ni bloquea versiones posteriores.
 - `event_id` se genera una sola vez al persistir y no cambia entre reintentos. La entrega es al
   menos una vez: un fallo después del envío puede reenviar el mismo mensaje y los consumidores
   deducen duplicados por `eventId`.
 - Una confirmación sin `fixedAmount` revierte la transacción. No se completa un evento leyendo
   tablas ni otros servicios.
-- Las filas anteriores a V15 se marcan como publicadas sin reenviarse; `payload`, proyecciones y
-  relay HTTP de stock no cambian.
+- Las filas anteriores a V15 no se reenvían al topic; las proyecciones las cubren con la pasada legada.
 - Las proyecciones de CQRS consumen el topic con `@KafkaListener` solo en
   `ordering.infrastructure.adapters.in.messaging`, con un grupo fijo por vista
   (`order-summary-projector`, `order-detail-projector`, `daily-sales-projector`). La idempotencia la
@@ -279,6 +279,14 @@ Referencia: [docs/events.md](docs/events.md).
   evento es inofensivo. `LegacyOrderProjectionPass` procesa solo las filas con `message IS NULL` y
   no guarda estado ni checkpoint; la dispara `shop.projections.legacy-rebuild-on-startup`.
   (verificador: `OrderingKafkaArchitectureTest`, `LegacyOrderProjectionPassIT`)
+- Errores de los consumidores: un mensaje ilegible o rechazado por el mapper va a
+  `ordering.order-events-dlt` sin reintentos; un fallo de infraestructura (Mongo caído) se reintenta
+  sin límite y nunca va al DLT. La configuración es zona protegida. (verificador: `OrderEventsDeadLetterIT`,
+  `OrderProjectionRunnerIT`, `DailySalesProjectionRunnerIT`)
+- Plantillas: un relay nuevo copia `OutboxKafkaRelay` (bloqueo durante el envío, pendiente por `message`,
+  orden por clave); un listener nuevo copia `OrderSummaryProjectionListener` (solo traduce y llama al
+  puerto, grupo propio, sin transacción ni lógica). Un tipo o versión de evento nuevo empieza por su
+  esquema y su ejemplo en `api/events/` (zona protegida: tarea PERSONA) y su fila en `docs/events.md`.
 
 ## Stock de Inventario y relay Kafka (ADR 0020)
 

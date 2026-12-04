@@ -64,11 +64,16 @@ Prueba con Docker Compose (comandos de `docker/lab-s24.py`). Datos: 14 pedidos; 
 | Prueba | Procedimiento | Resultado |
 |---|---|---|
 | Cambio de transporte | Exportar `order_details` y `order_summaries` con la imagen anterior; desplegar la nueva (grupos nuevos desde `earliest`) | Lag 0 en los tres grupos (16,7 s el primero, con el arranque); 14 = 14 documentos, exportaciones **idénticas** |
-| Reconstrucción | Parar, vaciar `order_details` (14 borrados), `--reset-offsets --to-earliest --execute` de `order-detail-projector`, arrancar con `SHOP_PROJECTIONS_LEGACY_REBUILD_ON_STARTUP=true` | Lag 0 en **19,7 s** desde el arranque; la pasada legada informa 2 rechazos; 14 documentos, **idéntica** a la de antes |
+| Reconstrucción | Parar, vaciar `order_details` (14 borrados), `--reset-offsets --to-earliest --execute` de `order-detail-projector`, arrancar con `SHOP_PROJECTIONS_LEGACY_REBUILD_ON_STARTUP=true` | Lag 0 en **19,7 s** desde el arranque; la pasada legada informa 2 rechazos (ver abajo); 14 documentos, **idéntica** a la de antes |
 | Reprocesar sin vaciar | Parar, reset al principio, arrancar sin la pasada | Lag 0 en 16,5 s; **idéntica** |
 
 La exportación ordena `history`: se acumula con `$addToSet` y al reconstruir cambia el orden de llegada, no el
 conjunto.
+
+Los 2 rechazos son las filas 3 y 6 del outbox: `order.confirmed.v1` históricas sin `fixedAmount` (de las 9 filas
+con `message` nulo: 4 creaciones, 2 inicios de pago, 2 confirmaciones y 1 cancelación). Las rechaza solo ventas
+diarias, que necesita el importe; resumen y detalle las aplican, por eso la reconstrucción del detalle es idéntica.
+Es el comportamiento que tenía la incidencia en `projection_failure`, ahora como aviso en el log de la pasada.
 
 Qué detectó Verify: en el primer turno del apply, PMD (`CloseResource`) en `IntegrationTest`, en el código que
 escribí yo como prerrequisito protegido (un `Admin` de Kafka cacheado sin cerrar). El agente se detuvo sin tocarlo;
