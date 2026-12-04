@@ -48,7 +48,8 @@ class OrderTest {
     assertThat(order.lines()).containsExactly(new OrderLine(A, 3));
     assertThat(order.status()).isEqualTo(OrderStatus.REFUNDED);
     assertThat(order.version()).isEqualTo(8);
-    assertThat(order.pullEvents()).containsExactly(new OrderRefunded(order.id(), 8, NOW, status));
+    assertThat(order.pullEvents())
+        .containsExactly(new OrderRefunded(order.id(), order.lines(), 8, NOW, status));
   }
 
   @ParameterizedTest

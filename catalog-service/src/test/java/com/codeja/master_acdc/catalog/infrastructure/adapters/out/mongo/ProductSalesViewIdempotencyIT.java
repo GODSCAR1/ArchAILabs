@@ -67,6 +67,31 @@ class ProductSalesViewIdempotencyIT extends IntegrationTest {
   }
 
   @Test
+  @DisplayName("El mismo reembolso dos veces aplica una sola vez")
+  void should_apply_refund_once_when_same_refund_is_delivered_twice() throws Exception {
+    UUID refundedProduct = UUID.randomUUID();
+    UUID refundEvent = UUID.randomUUID();
+    UUID sentinelProduct = UUID.randomUUID();
+    String key = UUID.randomUUID().toString();
+    mongo.save(new ProductSalesDocument(refundedProduct, 5, 0, OCCURRED_AT, List.of()));
+    byte[] refunded = orderRefunded(refundEvent, refundedProduct, 2);
+    byte[] sentinel = orderPlaced(UUID.randomUUID(), sentinelProduct, 1);
+
+    try (KafkaProducer<String, byte[]> producer = producer()) {
+      send(producer, key, refunded);
+      send(producer, key, refunded);
+      send(producer, key, sentinel);
+    }
+
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(30))
+        .untilAsserted(() -> assertThat(document(sentinelProduct)).isNotNull());
+    ProductSalesDocument document = document(refundedProduct);
+    assertThat(document.unitsSold()).isEqualTo(3);
+    assertThat(document.appliedEvents()).containsExactly(refundEvent);
+  }
+
+  @Test
   @DisplayName("El mismo evento desde dos hilos aplica una sola vez")
   void should_apply_once_when_same_event_is_projected_from_two_threads() throws Exception {
     UUID productId = UUID.randomUUID();
@@ -118,6 +143,32 @@ class ProductSalesViewIdempotencyIT extends IntegrationTest {
       throws Exception {
     kafkaAdmin.createOrModifyTopics(new NewTopic(TOPIC, 6, (short) 1));
     producer.send(new ProducerRecord<>(TOPIC, key, value)).get(10, TimeUnit.SECONDS);
+  }
+
+  private byte[] orderRefunded(UUID eventId, UUID productId, int quantity) {
+    Map<String, Object> event =
+        Map.of(
+            "eventId",
+            eventId.toString(),
+            "type",
+            "OrderRefunded",
+            "version",
+            1,
+            "occurredAt",
+            OCCURRED_AT.toString(),
+            "orderId",
+            UUID.randomUUID().toString(),
+            "aggregateVersion",
+            4,
+            "payload",
+            Map.of(
+                "fromStatus",
+                "PAID",
+                "toStatus",
+                "REFUNDED",
+                "lines",
+                List.of(Map.of("productId", productId.toString(), "quantity", quantity))));
+    return json.writeValueAsBytes(event);
   }
 
   private byte[] orderPlaced(UUID eventId, UUID productId, int quantity) {

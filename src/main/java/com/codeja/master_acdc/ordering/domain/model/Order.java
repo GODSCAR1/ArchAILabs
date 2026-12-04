@@ -119,7 +119,7 @@ public final class Order {
     }
     OrderStatus previous = status;
     transitionTo(OrderStatus.REFUNDED);
-    events.add(new OrderRefunded(id, version, occurredAt, previous));
+    events.add(new OrderRefunded(id, lines, version, occurredAt, previous));
   }
 
   public void confirm(Instant occurredAt) {

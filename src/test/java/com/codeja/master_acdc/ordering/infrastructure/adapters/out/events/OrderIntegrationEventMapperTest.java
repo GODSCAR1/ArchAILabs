@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 class OrderIntegrationEventMapperTest {
@@ -40,11 +41,13 @@ class OrderIntegrationEventMapperTest {
     var abandoned = new OrderPaymentAbandoned(ORDER, 3, NOW);
     var confirmed = new OrderConfirmed(ORDER, LINES, 4, NOW, new BigDecimal("25.30"));
     var cancelled = new OrderCancelled(ORDER, LINES, 5, NOW, OrderStatus.PAID);
+    var refunded = new OrderRefunded(ORDER, LINES, 6, NOW, OrderStatus.PAID);
     assertMessage(placed, "OrderPlaced", 1);
     assertMessage(started, "OrderPaymentStarted", 2);
     assertMessage(abandoned, "OrderPaymentAbandoned", 3);
     assertMessage(confirmed, "OrderConfirmed", 4);
     assertMessage(cancelled, "OrderCancelled", 5);
+    assertMessage(refunded, "OrderRefunded", 6);
   }
 
   @Test
@@ -69,9 +72,27 @@ class OrderIntegrationEventMapperTest {
   }
 
   @Test
-  void should_return_no_message_when_event_is_a_refund() {
-    var event = new OrderRefunded(ORDER, 6, NOW, OrderStatus.PAID);
-    assertThat(OrderIntegrationEventMapper.message(event, UUID.randomUUID())).isNull();
+  @DisplayName("El reembolso publica su sobre con líneas")
+  void should_write_refund_envelope_when_event_is_a_refund() {
+    var event = new OrderRefunded(ORDER, LINES, 6, NOW, OrderStatus.PAID);
+    var message = OrderIntegrationEventMapper.message(event, UUID.randomUUID());
+    assertThat(message).isNotNull();
+    assertThat(message.path("type").asText()).isEqualTo("OrderRefunded");
+    var payload = message.path("payload");
+    assertThat(payload.path("toStatus").asText()).isEqualTo("REFUNDED");
+    assertThat(payload.path("fromStatus").asText()).isEqualTo("PAID");
+    assertThat(payload.path("lines").get(0).path("productId").asText())
+        .isEqualTo(PRODUCT.toString());
+    assertThat(payload.path("lines").get(0).path("quantity").asInt()).isEqualTo(2);
+    assertThat(payload.has("fixedAmount")).isFalse();
+  }
+
+  @Test
+  @DisplayName("Reembolso sin líneas revierte la transacción")
+  void should_reject_refund_when_lines_are_empty() {
+    var event = new OrderRefunded(ORDER, List.of(), 6, NOW, OrderStatus.PAID);
+    assertThatThrownBy(() -> OrderIntegrationEventMapper.message(event, UUID.randomUUID()))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 
   private void assertMessage(OrderEvent event, String type, int aggregateVersion) {

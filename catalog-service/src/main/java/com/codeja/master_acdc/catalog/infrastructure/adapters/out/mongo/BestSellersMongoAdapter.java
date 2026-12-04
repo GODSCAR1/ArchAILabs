@@ -5,6 +5,7 @@ import com.codeja.master_acdc.catalog.domain.port.BestSellersRepository;
 import java.util.List;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 
 /** Ranking de más vendidos leído de la vista de ventas, ordenado por unidades vendidas. */
@@ -17,7 +18,10 @@ public final class BestSellersMongoAdapter implements BestSellersRepository {
 
   @Override
   public List<ProductSales> findTop(int limit) {
-    Query query = new Query().with(Sort.by(Sort.Direction.DESC, "unitsSold")).limit(limit);
+    Query query =
+        new Query(Criteria.where("unitsSold").gte(0))
+            .with(Sort.by(Sort.Direction.DESC, "unitsSold"))
+            .limit(limit);
     return mongo.find(query, ProductSalesDocument.class).stream()
         .map(
             document ->

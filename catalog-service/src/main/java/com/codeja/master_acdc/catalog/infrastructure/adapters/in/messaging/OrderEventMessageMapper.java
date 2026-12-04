@@ -20,6 +20,7 @@ final class OrderEventMessageMapper {
       case "OrderPlaced" -> Optional.of(command(message, SalesAction.RESERVE));
       case "OrderConfirmed" -> Optional.of(command(message, SalesAction.SELL));
       case "OrderCancelled" -> Optional.of(command(message, cancellationAction(message)));
+      case "OrderRefunded" -> Optional.of(command(message, SalesAction.REVERT));
       case "OrderPaymentStarted", "OrderPaymentAbandoned" -> Optional.empty();
       default -> Optional.empty();
     };

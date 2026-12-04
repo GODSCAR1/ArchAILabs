@@ -49,7 +49,7 @@ final class OrderIntegrationEventMapper {
               OrderStatus.PENDING);
       case OrderConfirmed confirmed -> confirmed(confirmed, eventId);
       case OrderCancelled cancelled -> cancelled(cancelled, eventId);
-      case OrderRefunded ignored -> null;
+      case OrderRefunded refunded -> refunded(refunded, eventId);
     };
   }
 
@@ -107,6 +107,20 @@ final class OrderIntegrationEventMapper {
             requireVersion(event.aggregateVersion()),
             requireTime(event.occurredAt())),
         transitionPayload(from, OrderStatus.CANCELLED, event.lines()));
+  }
+
+  private static ObjectNode refunded(OrderRefunded event, UUID eventId) {
+    if (event.lines().isEmpty()) {
+      throw new IllegalArgumentException("OrderRefunded requires its lines");
+    }
+    return envelope(
+        header(
+            eventId,
+            "OrderRefunded",
+            event.orderId(),
+            event.aggregateVersion(),
+            event.occurredAt()),
+        transitionPayload(event.fromStatus(), OrderStatus.REFUNDED, event.lines()));
   }
 
   private static ObjectNode transition(Envelope envelope, OrderStatus from, OrderStatus to) {

@@ -66,6 +66,8 @@ class OrderEventsContractDocumentationTest {
             "order-payment-abandoned.v1.schema.json",
             "order-confirmed.v1.schema.json",
             "order-cancelled.v1.schema.json",
+            "order-refunded.v1.schema.json",
+            "order-refunded.v1.example.json",
             "header.type",
             "header.orderId",
             "aggregateVersion",
@@ -76,7 +78,9 @@ class OrderEventsContractDocumentationTest {
             "importados",
             "OrderRefunded",
             "históricas incompletas",
-            "reconstruir todo el histórico");
+            "reconstruir todo el histórico",
+            "`message` nulo",
+            "no están en el topic");
     assertThat(EVENTS.resolve("order-placed.v1.schema.json")).exists();
     assertThat(EVENTS.resolve("order-cancelled.v1.example.json")).exists();
   }

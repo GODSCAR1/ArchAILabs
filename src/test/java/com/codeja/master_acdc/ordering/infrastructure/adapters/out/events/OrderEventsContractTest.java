@@ -8,6 +8,7 @@ import com.codeja.master_acdc.ordering.domain.event.OrderEvent;
 import com.codeja.master_acdc.ordering.domain.event.OrderPaymentAbandoned;
 import com.codeja.master_acdc.ordering.domain.event.OrderPaymentStarted;
 import com.codeja.master_acdc.ordering.domain.event.OrderPlaced;
+import com.codeja.master_acdc.ordering.domain.event.OrderRefunded;
 import com.codeja.master_acdc.ordering.domain.model.OrderCreation;
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
 import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
@@ -64,7 +65,7 @@ class OrderEventsContractTest {
       List.of("PENDING", "PAYING", "PAID", "SHIPPED", "CANCELLED", "REFUNDED");
 
   @Test
-  @DisplayName("Los cinco tipos tienen contrato y ejemplo")
+  @DisplayName("Los seis tipos tienen contrato y ejemplo")
   void should_have_schema_and_example_when_inspecting_initial_contract() {
     assertThat(CONTRACTS.keySet())
         .containsExactly(
@@ -72,7 +73,8 @@ class OrderEventsContractTest {
             "OrderPaymentStarted",
             "OrderPaymentAbandoned",
             "OrderConfirmed",
-            "OrderCancelled");
+            "OrderCancelled",
+            "OrderRefunded");
     assertThat(contractFailures(EVENTS)).isEmpty();
     CONTRACTS.forEach(
         (type, file) -> {
@@ -80,7 +82,7 @@ class OrderEventsContractTest {
           assertThat(schema.path("properties").path("type").path("const").asText()).isEqualTo(type);
           assertThat(schema.path("properties").path("version").path("const").asInt()).isEqualTo(1);
         });
-    assertThat(CONTRACTS.keySet()).doesNotContain("OrderRefunded", "OrderImported");
+    assertThat(CONTRACTS.keySet()).doesNotContain("OrderImported");
   }
 
   @Test
@@ -174,7 +176,11 @@ class OrderEventsContractTest {
   void should_admit_every_known_origin_when_validating_each_transition() {
     for (String type :
         List.of(
-            "OrderPaymentStarted", "OrderPaymentAbandoned", "OrderConfirmed", "OrderCancelled")) {
+            "OrderPaymentStarted",
+            "OrderPaymentAbandoned",
+            "OrderConfirmed",
+            "OrderCancelled",
+            "OrderRefunded")) {
       for (String status : STATUSES) {
         var event = example(type);
         ((ObjectNode) event.path("payload")).put("fromStatus", status);
@@ -194,10 +200,15 @@ class OrderEventsContractTest {
     assertRejected(
         "OrderConfirmed", event -> payload(event).put("toStatus", "SHIPPED"), "toStatus");
     assertRejected("OrderCancelled", event -> payload(event).put("toStatus", "PAID"), "toStatus");
+    assertRejected("OrderRefunded", event -> payload(event).put("toStatus", "PAID"), "toStatus");
     assertRejected("OrderCancelled", event -> event.put("aggregateVersion", 1), "aggregateVersion");
     assertRejected("OrderCancelled", event -> event.put("aggregateVersion", 0), "aggregateVersion");
     assertRejected(
         "OrderCancelled", event -> event.put("aggregateVersion", 1.5), "aggregateVersion");
+    assertRejected("OrderRefunded", event -> event.put("aggregateVersion", 0), "aggregateVersion");
+    assertRejected("OrderRefunded", event -> event.put("aggregateVersion", 1), "aggregateVersion");
+    assertRejected(
+        "OrderRefunded", event -> event.put("aggregateVersion", 1.5), "aggregateVersion");
   }
 
   @Test
@@ -290,7 +301,8 @@ class OrderEventsContractTest {
         Map.entry("OrderPaymentAbandoned", new OrderPaymentAbandoned(order, 3, now)),
         Map.entry(
             "OrderConfirmed", new OrderConfirmed(order, lines, 4, now, new BigDecimal("25.30"))),
-        Map.entry("OrderCancelled", new OrderCancelled(order, lines, 5, now, OrderStatus.PAID)));
+        Map.entry("OrderCancelled", new OrderCancelled(order, lines, 5, now, OrderStatus.PAID)),
+        Map.entry("OrderRefunded", new OrderRefunded(order, lines, 6, now, OrderStatus.PAID)));
   }
 
   static List<String> contractFailures(Path directory) {
@@ -408,6 +420,7 @@ class OrderEventsContractTest {
     contracts.put("OrderPaymentAbandoned", "order-payment-abandoned.v1");
     contracts.put("OrderConfirmed", "order-confirmed.v1");
     contracts.put("OrderCancelled", "order-cancelled.v1");
+    contracts.put("OrderRefunded", "order-refunded.v1");
     return contracts;
   }
 }

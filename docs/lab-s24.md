@@ -42,6 +42,44 @@ Matar ordering "justo después de confirmar y antes del relay" no se puede hacer
 segundo. Se fuerza el hueco pausando Kafka (`docker compose pause kafka`); al reanudarlo, el healthcheck tarda
 en volver a `healthy` y compose no arranca ordering hasta entonces.
 
+## Paso 10: `OrderRefunded` con un agente (4 de diciembre de 2026)
+
+Change `publish-order-refunded-event`, propuesto y aplicado por el agente en `lab/s24`, primero en
+ordering-service y después en catalog-service. Sin migración ni cambios en la zona protegida.
+
+Decisiones que el agente preguntó antes de cerrar la propuesta:
+
+| Pregunta | Decisión |
+|---|---|
+| El evento de dominio no llevaba líneas | `OrderRefunded` gana `lines` (como `OrderCancelled`); `Order.refund()` las rellena |
+| Filas de reembolso con `message` nulo | Se quedan sin publicar; hueco documentado en `docs/events.md` para el paso 9 |
+| Catálogo ignora tipos desconocidos y confirma el offset | Desplegar catalog-service antes que ordering-service |
+| Reembolso de unidades que la vista no tiene | `unitsSold` puede quedar negativo (suma conmutativa: igual tras un replay); el ranking excluye negativos |
+
+Revisión con las preguntas del enunciado: esquema y ejemplo nuevos (`order-refunded.v1.*`) sin tocar los
+cinco existentes; traducción en `OrderIntegrationEventMapper`, que rechaza un reembolso sin líneas;
+consumidor idempotente con test de duplicado por Kafka (`ProductSalesViewIdempotencyIT`, el mismo
+reembolso dos veces resta una vez); tabla de `docs/events.md` actualizada.
+
+Qué detectó Verify:
+
+- `OrderEventsConsumerIT."Un tipo desconocido no cambia la vista"` falló en el pipeline de catalog-service:
+  el test usaba `OrderRefunded` como tipo desconocido y ahora se proyecta. El agente lo cambió por
+  `OrderImported`.
+- El guardián de la shell bloqueó `./verify-quality.sh --fast > /tmp/verify.log` como si escribiera en la
+  zona protegida: falso positivo del harness ante una redirección en un comando que nombra el script. El
+  agente lo relanzó sin redirección.
+
+Qué corregí yo (en la revisión, antes del apply y al final):
+
+- El ranking filtraba `unitsSold > 0`, lo que sacaba también productos con cero ventas que hoy aparecen
+  (solo reservas o venta cancelada desde PAID). Pasó a `>= 0`.
+- La propuesta quitaba los reembolsos de "Pendientes antes de migrar las proyecciones"; se mantienen
+  reescritos, porque el replay del paso 9 no ve los reembolsos anteriores.
+- Un requisito de la spec (reembolso sin líneas revierte la transacción) no tenía tarea ni test.
+- `docs/events.md` conservaba texto desfasado: catalog-service como consumidor "futuro", "no se incluyen
+  consumidores ni DLT" y referencias relativas a "este change".
+
 ## Corte de la publicación HTTP
 
 1. Desplegar V16 (`stock_version`, `inventory_stock_outbox` y carga inicial) junto con el nuevo

@@ -19,7 +19,8 @@ class OrderEventMessageContractTest {
           "order-payment-started",
           "order-payment-abandoned",
           "order-confirmed",
-          "order-cancelled");
+          "order-cancelled",
+          "order-refunded");
   private static final UUID FIRST_PRODUCT = UUID.fromString("a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d");
   private static final UUID SECOND_PRODUCT =
       UUID.fromString("b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e");
@@ -62,7 +63,7 @@ class OrderEventMessageContractTest {
     OrderEventMessage unknown =
         new OrderEventMessage(
             message.eventId(),
-            "OrderRefunded",
+            "OrderImported",
             message.version(),
             message.occurredAt(),
             message.orderId(),

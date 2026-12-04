@@ -187,7 +187,7 @@ class OrderEventsConsumerIT extends IntegrationTest {
   }
 
   private byte[] unknownType(UUID eventId, UUID productId) {
-    return envelope(eventId, "OrderRefunded", 1, linesPayload(productId, 1));
+    return envelope(eventId, "OrderImported", 1, linesPayload(productId, 1));
   }
 
   private Map<String, Object> placedPayload(UUID productId, int quantity) {

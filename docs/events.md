@@ -9,7 +9,7 @@ correspondencia con las proyecciones del ADR 0018. La decisión sobre datos pers
 
 | Topic | Clave | Productor | Particiones | Retención | Consumidores previstos | Tipos |
 |---|---|---|---|---|---|---|
-| `ordering.order-events` | `orderId` | ordering-service | 6 | `retention.ms=-1`, `retention.bytes=-1`, `cleanup.policy=delete`, sin compactación | catalog-service (futuro) y proyecciones internas de ordering (futuro) | cinco tipos de esta versión |
+| `ordering.order-events` | `orderId` | ordering-service | 6 | `retention.ms=-1`, `retention.bytes=-1`, `cleanup.policy=delete`, sin compactación | catalog-service y proyecciones internas de ordering (futuro) | seis tipos de esta versión |
 
 La declaración vive en
 `src/main/java/com/codeja/master_acdc/ordering/infrastructure/config/OrderEventsKafkaConfiguration.java`.
@@ -28,17 +28,18 @@ leen las proyecciones del ADR 0018 y, desde la migración V15, tres columnas de 
 | Columna | Contenido |
 |---|---|
 | `event_id` | UUID estable de la identidad de integración, generado una sola vez al persistir el evento. |
-| `message` | Sobre completo del contrato; `null` en filas históricas y en reembolsos. |
+| `message` | Sobre completo del contrato; `null` en filas históricas anteriores a V15. |
 | `published_at` | Momento en que el relay recibió la confirmación del broker; `null` mientras está pendiente. |
 
 `OrderEventsAdapter` traduce el evento de dominio al sobre en la misma transacción que confirma el
-pedido. Una confirmación sin `fixedAmount` lanza una excepción y revierte la transacción. Los
-reembolsos se conservan con su `event_id` y sin `message`: no se publican en esta versión.
+pedido. Una confirmación sin `fixedAmount` o un reembolso sin líneas lanzan una excepción y revierten
+la transacción. Desde la publicación de reembolsos (lab S24, paso 10), los reembolsos se publican como cualquier
+otra transición; las filas anteriores con `message` nulo se conservan sin publicar.
 
 `OutboxKafkaRelay` reclama pendientes con `message IS NOT NULL AND published_at IS NULL` usando
 `FOR UPDATE SKIP LOCKED`, excluye una versión mientras otra anterior del mismo pedido siga
 pendiente, envía con clave `orderId` y espera la confirmación antes de marcar `published_at` en la
-misma transacción. El reembolso sin `message` no es pendiente y no bloquea versiones posteriores.
+misma transacción. Una fila con `message` nulo no es pendiente y no bloquea versiones posteriores.
 
 La entrega es **al menos una vez**. `event_id` no cambia entre reintentos, pero un fallo después del
 envío y antes del commit puede reenviar el mismo mensaje; los consumidores deducen duplicados por
@@ -50,7 +51,7 @@ idempotencia y `max.in.flight.requests.per.connection=1`) viven en `application.
 ## Tipos y archivos
 
 Cada tipo tiene un JSON Schema draft 2020-12 y un ejemplo en `api/events/`. Los esquemas son
-autónomos: no hay un sexto esquema compartido ni referencias remotas.
+autónomos: no hay un esquema común compartido ni referencias remotas.
 
 | Tipo de integración | Esquema | Ejemplo |
 |---|---|---|
@@ -59,6 +60,7 @@ autónomos: no hay un sexto esquema compartido ni referencias remotas.
 | OrderPaymentAbandoned | `order-payment-abandoned.v1.schema.json` | `order-payment-abandoned.v1.example.json` |
 | OrderConfirmed | `order-confirmed.v1.schema.json` | `order-confirmed.v1.example.json` |
 | OrderCancelled | `order-cancelled.v1.schema.json` | `order-cancelled.v1.example.json` |
+| OrderRefunded | `order-refunded.v1.schema.json` | `order-refunded.v1.example.json` |
 
 El sobre requiere `eventId`, `type`, `version`, `occurredAt`, `orderId`, `aggregateVersion` y
 `payload`. `version` es la versión del contrato y siempre vale 1; `aggregateVersion` identifica la
@@ -67,9 +69,9 @@ tienen un entero mayor que 1.
 
 En las transiciones, `fromStatus` admite los seis estados actuales de `OrderStatus` (`PENDING`,
 `PAYING`, `PAID`, `SHIPPED`, `CANCELLED` y `REFUNDED`) y `toStatus` fija el destino del tipo:
-`PAYING`, `PENDING`, `PAID` o `CANCELLED`. `OrderConfirmed` y `OrderCancelled` llevan líneas no
-vacías con `productId` y `quantity`; `OrderConfirmed` añade `fixedAmount`, decimal no negativo con
-hasta dos decimales y diecisiete dígitos enteros.
+`PAYING`, `PENDING`, `PAID`, `CANCELLED` o `REFUNDED`. `OrderConfirmed`, `OrderCancelled` y
+`OrderRefunded` llevan líneas no vacías con `productId` y `quantity`; `OrderConfirmed` añade
+`fixedAmount`, decimal no negativo con hasta dos decimales y diecisiete dígitos enteros.
 
 ## Datos personales
 
@@ -90,7 +92,7 @@ existentes sin cambiar su resultado:
 
 | Entrada de `OrderProjectionEvent` | Fuente de integración |
 |---|---|
-| `header.type` | Traducción explícita de los cinco tipos anteriores; necesaria para `DailySalesProjector`. |
+| `header.type` | Traducción explícita de los seis tipos anteriores; necesaria para `DailySalesProjector`. |
 | `header.orderId`, `aggregateVersion`, `occurredAt` | Campos homónimos del sobre, sin reinterpretar `version` ni usar offsets. |
 | `status` | `PENDING` para la creación; `payload.toStatus` para las transiciones. |
 | `snapshot` | Solo la creación: cliente, nombres, `placedAt` y líneas; `imported=false` derivado, sin exponerlo en el contrato. |
@@ -114,16 +116,17 @@ obliga a cambiar los esquemas.
 
 ## Pendientes antes de migrar las proyecciones
 
-Estos cinco tipos no bastan por sí solos para reconstruir todo el histórico:
+Estos seis tipos no bastan por sí solos para reconstruir todo el histórico:
 
 - Los pedidos importados no tienen un tipo de importación en esta versión.
-- Los reembolsos (`OrderRefunded`) quedan para el paso 10.
+- Los reembolsos anteriores a la publicación de reembolsos (lab S24, paso 10) tienen `message`
+  nulo y no están en el topic: un replay desde Kafka no los ve.
 - Las confirmaciones históricas incompletas pueden carecer de importe o de cantidades; su replay
   necesita una estrategia acordada antes del paso 9.
 
-Tampoco se incluyen en esta entrega los consumidores, el DLT, el replay histórico completo, la
-publicación de reembolsos ni la migración de las proyecciones a Kafka. La serialización de eventos
-reales, el relay del outbox y el contrato del productor sí están cubiertos por los tests.
+Tampoco se incluyen en esta entrega el replay histórico completo ni la migración de las
+proyecciones de ordering a Kafka. La serialización de eventos reales, el relay del outbox y el
+contrato del productor sí están cubiertos por los tests.
 
 # Eventos de stock
 

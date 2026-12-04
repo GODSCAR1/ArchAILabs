@@ -81,13 +81,20 @@ class OrderEventsAdapterTest {
   }
 
   @Test
-  @DisplayName("Reembolso no se publica pero se conserva")
-  void should_keep_refund_without_message_when_refund_is_published() {
-    var event = new OrderRefunded(UUID.randomUUID(), 4, NOW, OrderStatus.PAID);
+  @DisplayName("El reembolso se escribe en el outbox")
+  void should_write_outbox_when_refund_is_published() {
+    var event =
+        new OrderRefunded(
+            UUID.randomUUID(),
+            List.of(new OrderLine(UUID.randomUUID(), 1)),
+            4,
+            NOW,
+            OrderStatus.PAID);
     adapter.publish(List.of(event));
     Object[] parameters = outboxParameters();
     assertThat(parameters[5]).isInstanceOf(UUID.class);
-    assertThat(parameters[6]).isNull();
+    assertThat(JSON.readTree((String) parameters[6]).path("type").asText())
+        .isEqualTo("OrderRefunded");
     verifyNoInteractions(publisher);
   }
 

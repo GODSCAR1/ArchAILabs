@@ -89,9 +89,25 @@ class OrderEventMessageMapperTest {
   }
 
   @Test
+  @DisplayName("El reembolso revierte la venta")
+  void should_map_revert_when_order_refunded_arrives() {
+    for (String fromStatus : List.of("PAID", "SHIPPED")) {
+      Optional<ProjectOrderEventCommand> command = map(message("OrderRefunded", 1, fromStatus));
+      assertThat(command)
+          .get()
+          .extracting(ProjectOrderEventCommand::action)
+          .isEqualTo(SalesAction.REVERT);
+      assertThat(command.get().lines())
+          .containsExactly(
+              new ProjectOrderEventCommand.Line(PRODUCT_ID, 2),
+              new ProjectOrderEventCommand.Line(OTHER_PRODUCT_ID, 1));
+    }
+  }
+
+  @Test
   @DisplayName("Un tipo desconocido no cambia la vista")
   void should_ignore_when_event_type_is_unknown() {
-    assertThat(map(message("OrderRefunded", 1, null))).isEmpty();
+    assertThat(map(message("OrderImported", 1, null))).isEmpty();
   }
 
   @Test

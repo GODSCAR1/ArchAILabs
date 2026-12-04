@@ -184,8 +184,8 @@ class OrderEventsKafkaPublicationIT extends OrderEventSupport {
   }
 
   @Test
-  @DisplayName("El reembolso no bloquea la publicación de otras versiones")
-  void should_publish_later_version_when_refund_has_no_message() throws Exception {
+  @DisplayName("Reembolso publica un registro válido contra el esquema")
+  void should_publish_refund_record_when_order_is_refunded() throws Exception {
     UUID id = create();
     command(id, "confirmation").andExpect(status().isOk());
     command(id, "refund").andExpect(status().isOk());
@@ -193,7 +193,7 @@ class OrderEventsKafkaPublicationIT extends OrderEventSupport {
             jdbc.queryForObject(
                 """
                 select count(*) from outbox_event
-                where aggregate_id = ? and event_type = 'order.refunded.v1' and message is null
+                where aggregate_id = ? and event_type = 'order.refunded.v1' and message is not null
                 """,
                 Integer.class,
                 id))
@@ -201,11 +201,14 @@ class OrderEventsKafkaPublicationIT extends OrderEventSupport {
 
     publishAll();
 
-    var records = recordsFor(id, 3);
-    assertThat(records).extracting(this::type).doesNotContain("OrderRefunded");
+    var records = recordsFor(id, 4);
+    var refunded = only(records, "OrderRefunded");
+    assertThat(refunded.key()).isEqualTo(id.toString());
+    assertThat(JSON.readTree(refunded.value()).path("aggregateVersion").asInt()).isEqualTo(4);
+    assertThat(schemaErrors("order-refunded", refunded.value())).isEmpty();
     assertThat(records)
         .extracting(record -> JSON.readTree(record.value()).path("aggregateVersion").asInt())
-        .containsExactly(1, 2, 3);
+        .containsExactly(1, 2, 3, 4);
   }
 
   private void publishAll() {
