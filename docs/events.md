@@ -9,12 +9,12 @@ correspondencia con las proyecciones del ADR 0018. La decisión sobre datos pers
 
 | Topic | Clave | Productor | Particiones | Retención | Consumidores previstos | Tipos |
 |---|---|---|---|---|---|---|
-| `ordering.order-events` | `orderId` | ordering-service | 6 | `retention.ms=-1`, `retention.bytes=-1`, `cleanup.policy=delete`, sin compactación | catalog-service y proyecciones internas de ordering (futuro) | seis tipos de esta versión |
+| `ordering.order-events` | `orderId` | ordering-service | 6 | `retention.ms=-1`, `retention.bytes=-1`, `cleanup.policy=delete`, sin compactación | catalog-service (`catalog-service`) y proyecciones de ordering (`order-summary-projector`, `order-detail-projector`, `daily-sales-projector`) | seis tipos de esta versión |
 
 La declaración vive en
 `src/main/java/com/codeja/master_acdc/ordering/infrastructure/config/OrderEventsKafkaConfiguration.java`.
-No declara `ordering.order-events-dlt`: el dead letter topic es responsabilidad de catalog-service
-en otro change.
+`ordering.order-events-dlt` lo declaran sus consumidores con la misma configuración (catalog-service y,
+desde el paso 9, las proyecciones de ordering en `OrderProjectionsConsumerConfiguration`).
 
 En Compose, ordering-service usa `SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:19092` (listener interno).
 Desde el IDE se usa el listener externo `SPRING_KAFKA_BOOTSTRAP_SERVERS=localhost:9092`, publicado
@@ -76,7 +76,7 @@ En las transiciones, `fromStatus` admite los seis estados actuales de `OrderStat
 ## Datos personales
 
 `customerId` y `customerName` de `OrderPlaced` son **datos personales**. Solo los necesitan las
-proyecciones internas de ordering de resumen y detalle; ventas diarias no los usa. El futuro
+proyecciones internas de ordering de resumen y detalle; ventas diarias no los usa. El
 `OrderEventMessage` de catalog-service no mapea `customerId` ni `customerName`, aunque eso no
 impide que un consumidor autorizado reciba los bytes del topic.
 
@@ -99,8 +99,8 @@ existentes sin cambiar su resultado:
 | `fixedAmount` | Decimal exacto de la confirmación; ausente en los otros tipos. |
 
 `placedAt` coincide como instante con `occurredAt` y los productos no se repiten en las líneas. JSON
-Schema no expresa esas dos relaciones; las comprueba el test de contrato y el futuro productor
-deberá garantizarlas.
+Schema no expresa esas dos relaciones; las comprueba el test de contrato, el productor las garantiza y
+el mapper de las proyecciones de ordering rechaza un mensaje que no las cumpla.
 
 ## Evolución
 
@@ -114,19 +114,17 @@ reglas del dominio. El enum de estados fija el vocabulario conocido: añadir un 
 revisar la evolución del contrato; permitir una transición nueva entre estados ya conocidos no
 obliga a cambiar los esquemas.
 
-## Pendientes antes de migrar las proyecciones
+## Historia fuera del topic (paso 9)
 
-Estos seis tipos no bastan por sí solos para reconstruir todo el histórico:
-
-- Los pedidos importados no tienen un tipo de importación en esta versión.
-- Los reembolsos anteriores a la publicación de reembolsos (lab S24, paso 10) tienen `message`
-  nulo y no están en el topic: un replay desde Kafka no los ve.
-- Las confirmaciones históricas incompletas pueden carecer de importe o de cantidades; su replay
-  necesita una estrategia acordada antes del paso 9.
-
-Tampoco se incluyen en esta entrega el replay histórico completo ni la migración de las
-proyecciones de ordering a Kafka. La serialización de eventos reales, el relay del outbox y el
-contrato del productor sí están cubiertos por los tests.
+El topic por sí solo no basta para reconstruir todo el histórico: los pedidos importados no tienen
+tipo de integración, las filas anteriores a V15 y los reembolsos anteriores a la publicación de
+reembolsos (lab S24, paso 10) tienen `message` nulo y no están en el topic, y hay confirmaciones
+históricas incompletas, sin importe. Las proyecciones de
+ordering cubren esas filas con `LegacyOrderProjectionPass`, una pasada sin estado que se dispara a
+mano (`shop.projections.legacy-rebuild-on-startup`). Topic y pasada son fuentes disjuntas: una fila
+del outbox tiene `message` (va al topic) o no lo tiene (la cubre la pasada). Ventas diarias rechaza
+las confirmaciones sin importe y lo registra en el log; resumen y detalle las aplican. Procedimiento
+de reconstrucción: ADR 0018 (enmienda) y `docs/lab-s24.md`.
 
 # Eventos de stock
 
@@ -186,7 +184,8 @@ Catálogo usa un container factory propio (`stockLevelEventsContainerFactory`), 
 el mismo `DefaultErrorHandler` que los eventos de Pedidos. El destino del DLT se resuelve por topic
 de origen: `ordering.order-events → ordering.order-events-dlt` e
 `inventory.stock-levels → inventory.stock-levels-dlt`. `StockLevelEventRejectedException` no se
-reintenta; un fallo transitorio se reintenta dos veces.
+reintenta; un fallo transitorio (por ejemplo, Mongo caído) se reintenta sin límite con espera
+exponencial de hasta 30 s y nunca va al DLT: la partición conserva el evento hasta poder proyectarlo.
 
 La proyección usa un único `findAndModify` por evento sobre `catalog_products`: filtra por `_id` y
 `stockVersion` menor o ausente, fija `availableStock` y `stockVersion` juntos y devuelve la

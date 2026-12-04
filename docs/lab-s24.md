@@ -122,6 +122,43 @@ Qué corregí yo (en la revisión, antes del apply y al final):
 - `docs/events.md` conservaba texto desfasado: catalog-service como consumidor "futuro", "no se incluyen
   consumidores ni DLT" y referencias relativas a "este change".
 
+## Paso 11: proteger el loop (4 de diciembre de 2026)
+
+| Capa | Qué se añadió |
+|---|---|
+| Guide | `docs/events.md` al día (seis tipos, publicación de reembolsos, pendientes reales); en `AGENTS.md` de la raíz y de catalog-service, reglas de listeners, grupos, idempotencia y errores, y plantillas (`OutboxKafkaRelay`, `OrderSummaryProjectionListener`, `OrderEventsListener` y sus `*ConsumerIT`). Enmienda del ADR 0018. |
+| Verify (tests) | Testcontainers de productor (`OrderEventsKafkaPublicationIT`, `InventoryStockKafkaPublicationIT`) y consumidores (`OrderEventsConsumerIT`, `StockLevelEventsConsumerIT`, ITs de proyección de ordering): clave, orden, DLT, reintento, duplicado, concurrencia, caída de Mongo y fuentes disjuntas. Los ITs nuevos del paso 9 entran en la lista de CQRS de `--full`. |
+| Verify (contratos) | Tests de esquema del productor (`OrderEventsContractTest`) y de ejemplos del consumidor (`OrderEventMessageContractTest`); gate nuevo "Contratos de eventos": las copias de ejemplos de un servicio son idénticas a `api/events/` y todo ejemplo tiene esquema. |
+| Verify (idempotencia) | `scripts/check-sales-view-mutations.py` en `--full`: muere el mutante que quita el filtro de `appliedEvents` y lo mata el test de duplicado por Kafka; ningún mutante del adaptador sobrevive (9/9). |
+| Verify (arquitectura) | ArchUnit en los dos servicios: `KafkaTemplate` solo en `adapters.out.messaging`, `@KafkaListener` solo en `adapters.in.messaging`, núcleo sin Kafka. |
+| Verify (zona protegida) | `api/events/`, `<servicio>/api/oasdiff-accepted.txt` y los manejadores de errores (`OrderProjectionsConsumerConfiguration`, `OrderEventsDeadLetters`, `OrderEventsConsumerConfiguration`) en los dos harness y en `AGENTS.md`. |
+| Verify (OpenAPI) | oasdiff acepta solo los cambios incompatibles que una persona lista en `<servicio>/api/oasdiff-accepted.txt` (aquí, el `PUT /internal/catalog/stock` retirado; la línea se quita cuando `main` lo tenga). |
+
+Corrección de fondo detectada al proteger el loop: el manejador de errores de catalog-service (`FixedBackOff(0, 2)`)
+mandaba al DLT eventos válidos durante una caída de Mongo, y la spec lo exigía. Change
+`retry-catalog-infrastructure-failures`: veneno al DLT sin reintentos; infraestructura con backoff exponencial sin
+límite (máximo 30 s), nunca al DLT, igual que ordering. Configuración y spy común los hice yo (zona protegida); specs
+y tests, el agente.
+
+Harness: el guardián de la shell bloqueaba `./verify-quality.sh --fast > /tmp/verify.log` como escritura en la zona
+protegida. Ahora una redirección a `/tmp/` o `target/` (sin `..`) no cuenta como escritura en el repo.
+
+Qué detectó Verify en el cierre:
+
+- `--fast`: `AuthFlowIT."Fallo al poblar clave no autentica"` intermitente (la pausa de Redis de 2 s vencía antes de
+  la petición con la suite completa). El agente la subió a 10 s (se levanta en `finally`) y añadió la aserción de la
+  premisa; commit aparte.
+- `--full` (los 645 tests de la raíz; `--fast` corre 247):
+  - `IntegrationTestInfrastructureIT` esperaba los checkpoints sembrados que retiré en el paso 9; ahora comprueba que
+    la limpieza vacía `projection_checkpoint` como cualquier otra tabla.
+  - `DailySalesRebuildIT` contaba 3 ventas en vez de 2: la reconstrucción vuelve a `earliest` y el topic (contenedor
+    reutilizado, retención infinita) conserva las confirmaciones de ejecuciones anteriores con la misma fecha fija.
+    La fecha pasa a ser única por ejecución. Con un topic de historia infinita, "fecha única por test" no aísla: hace
+    falta "única por ejecución".
+  - oasdiff: la línea aceptada no casaba con el mensaje real (`api path removed without deprecation`).
+- `--full` final en verde: contratos, Spectral, oasdiff, Structurizr, CQRS y PIT (pricing, proyecciones y vista de
+  ventas 9/9).
+
 ## Corte de la publicación HTTP
 
 1. Desplegar V16 (`stock_version`, `inventory_stock_outbox` y carga inicial) junto con el nuevo
