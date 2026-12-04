@@ -83,6 +83,8 @@ jobs:
           path: |
             target/surefire-reports/
             target/failsafe-reports/
+            */target/surefire-reports/
+            */target/failsafe-reports/
           retention-days: 7
 
   schema-compat:

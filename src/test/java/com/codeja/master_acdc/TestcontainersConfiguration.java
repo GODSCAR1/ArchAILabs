@@ -92,6 +92,7 @@ public class TestcontainersConfiguration {
   @ServiceConnection
   KafkaContainer kafka() {
     return new KafkaContainer(DockerImageName.parse("apache/kafka:4.2.1"))
+        .withEnv("KAFKA_AUTO_CREATE_TOPICS_ENABLE", "false")
         .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("container.kafka")))
         .withReuse(true);
   }
