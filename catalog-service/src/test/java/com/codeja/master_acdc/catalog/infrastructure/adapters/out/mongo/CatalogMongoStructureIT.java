@@ -6,8 +6,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.codeja.master_acdc.IntegrationTest;
 import com.mongodb.MongoWriteException;
 import com.mongodb.client.MongoClient;
+import java.util.Date;
 import java.util.List;
+import java.util.UUID;
+import org.bson.BsonBinary;
 import org.bson.Document;
+import org.bson.types.Decimal128;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -62,6 +66,44 @@ class CatalogMongoStructureIT extends IntegrationTest {
                     .insertOne(new Document("sku", "SKU-INVALID")))
         .isInstanceOf(MongoWriteException.class);
     assertThat(template.getCollection("catalog_products").countDocuments()).isZero();
+  }
+
+  // Lab S24 (ADR 0020): stockVersion es opcional (documentos anteriores a los eventos de stock) y,
+  // si
+  // está, es un entero no negativo.
+  @Test
+  @DisplayName("Versión de stock opcional y entera")
+  void should_validate_stock_version_when_schema_validator_is_active() {
+    new CatalogSchemaValidator(template).initialize();
+    new CatalogIndexInitializer(template).initialize();
+    var products = template.getCollection("catalog_products");
+
+    products.insertOne(product("SKU-LEGACY"));
+    products.insertOne(product("SKU-VERSIONED").append("stockVersion", 3L));
+
+    assertThatThrownBy(
+            () -> products.insertOne(product("SKU-NEGATIVE").append("stockVersion", -1L)))
+        .isInstanceOf(MongoWriteException.class);
+    assertThatThrownBy(() -> products.insertOne(product("SKU-DECIMAL").append("stockVersion", 1.5)))
+        .isInstanceOf(MongoWriteException.class);
+    assertThat(products.countDocuments()).isEqualTo(2);
+  }
+
+  private static Document product(String sku) {
+    return new Document("sku", sku)
+        .append("name", "Producto " + sku)
+        .append("price", 100L)
+        .append("status", "ACTIVE")
+        .append("createdAt", new Date())
+        .append("version", 0L)
+        .append(
+            "category",
+            new Document("_id", new BsonBinary(UUID.randomUUID())).append("name", "Categoría"))
+        .append("variants", List.of())
+        .append("attributes", new Document())
+        .append("availableStock", 5L)
+        .append("rating", new Document("average", Decimal128.parse("0")).append("count", 0L))
+        .append("latestReviews", List.of());
   }
 
   @Test

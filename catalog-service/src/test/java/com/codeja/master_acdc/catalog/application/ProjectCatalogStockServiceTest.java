@@ -17,7 +17,7 @@ class ProjectCatalogStockServiceTest {
   void should_publish_product_change_when_stock_projection_updates_product() {
     var repository = mock(ProjectStock.class);
     var publisher = mock(ProductChangedPublisher.class);
-    var levels = List.of(new StockLevel(UUID.randomUUID(), 5));
+    var levels = List.of(new StockLevel(UUID.randomUUID(), 5, 1));
     when(repository.update(levels)).thenReturn(List.of("SKU"));
 
     new ProjectCatalogStockService(repository, publisher).project(levels);

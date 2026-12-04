@@ -54,6 +54,36 @@ services:
       timeout: 5s
       retries: 12
 
+  # Lab S24 (docs/events.md): un nodo KRaft. INTERNAL para contenedores, EXTERNAL para el IDE.
+  kafka:
+    image: apache/kafka:4.2.1
+    container_name: acdc-kafka
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:19092,EXTERNAL://:9092,CONTROLLER://:19093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,EXTERNAL://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:19093
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:19092 >/dev/null 2>&1
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
   # Caché descartable de Catálogo, independiente del Redis de sesiones.
   redis-catalog:
     image: redis:7
@@ -72,10 +102,14 @@ services:
       SPRING_MONGODB_URI: mongodb://mongo:27017/acdc?replicaSet=rs0
       SPRING_DATA_REDIS_HOST: redis-catalog
       SHOP_SERVICES_ORDERING: http://ordering-service:8080
+      # Lab S24 (docs/events.md): consume ordering.order-events por el listener interno
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
     depends_on:
       mongo:
         condition: service_healthy
       redis-catalog:
+        condition: service_healthy
+      kafka:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://localhost:8080/actuator/health"]
@@ -113,10 +147,12 @@ services:
       SPRING_DATA_REDIS_HOST: redis-ordering
       SHOP_SERVICES_CATALOG: http://catalog-service:8080
       SHOP_SERVICES_PAYMENTS: http://payments-service:8080
-      # Lab S21 paso 8 (ADR 0018): parar/reanudar proyecciones y reconstrucción v2 desde la línea de comandos
-      SHOP_PROJECTIONS_ENABLED: ${SHOP_PROJECTIONS_ENABLED:-true}
-      SHOP_PROJECTIONS_SUMMARIES_NAME: ${SHOP_PROJECTIONS_SUMMARIES_NAME:-order-summaries}
+      # Lab S24 (docs/events.md): listener interno; el IDE usa localhost:9092 por compose.local.yaml
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      # Lab S24 paso 9: las proyecciones consumen ordering.order-events (pausa = parar el servicio; reconstrucción =
+      # vaciar la colección, --reset-offsets del grupo y, para la historia fuera del topic, la pasada legada).
       SHOP_PROJECTIONS_SUMMARIES_COLLECTION: ${SHOP_PROJECTIONS_SUMMARIES_COLLECTION:-order_summaries}
+      SHOP_PROJECTIONS_LEGACY_REBUILD_ON_STARTUP: ${SHOP_PROJECTIONS_LEGACY_REBUILD_ON_STARTUP:-false}
       SHOP_JWT_PRIVATE_KEY: /run/secrets/shop-jwt-private-key.pem
       SHOP_OPS_USER: ${SHOP_OPS_USER:?SHOP_OPS_USER requerido}
       SHOP_OPS_PASSWORD_HASH: ${SHOP_OPS_PASSWORD_HASH:?SHOP_OPS_PASSWORD_HASH requerido}
@@ -131,6 +167,8 @@ services:
       redis-ordering:
         condition: service_healthy
       mongo:
+        condition: service_healthy
+      kafka:
         condition: service_healthy
       catalog-service:
         condition: service_healthy
@@ -170,3 +208,4 @@ volumes:
   postgres-data:
   mongo-data:
   redis-ordering-data:
+  kafka-data:

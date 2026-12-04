@@ -69,6 +69,9 @@ public final class CatalogSchemaValidator {
         .append("variants", arraySchema(variantSchema(), 100))
         .append("attributes", new Document("bsonType", "object"))
         .append("availableStock", numericSchema(0))
+        // Lab S24 (ADR 0020): versión del último StockLevelChanged aplicado; opcional (documentos
+        // previos).
+        .append("stockVersion", numericSchema(0))
         .append("rating", ratingSchema())
         .append("latestReviews", arraySchema(reviewSchema(), 5));
   }

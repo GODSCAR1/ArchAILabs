@@ -14,7 +14,7 @@ const MAX_ATTEMPTS = 3
 // Herramientas que se permiten con el harness incompleto (no modifican nada).
 const READ_ONLY_TOOLS = new Set(["read", "glob", "grep", "list", "webfetch", "websearch", "skill", "todoread"])
 // Rutas RELATIVAS a la raíz del repo: config/ de la raíz, no infrastructure/config/
-const PROTECTED = /^(config|\.mvn|\.claude|\.opencode|\.github|scripts)\/|^pom\.xml$|^verify-quality\.sh$|^lefthook\.yml$|^openspec\/config\.yaml$|^src\/main\/resources\/application[^/]*$|^\.env(\..*)?$|^semgrep-rules\/|^\.semgrepignore$|^\.gitleaks(\.toml|ignore)$|^gitleaks-baseline\.json$|^\.acdc\/open-findings\.md$|^src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/mongo\/CatalogSchemaValidator\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/cache\/(CacheTtlPolicy|ProductDetailCache)\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/infrastructure\/config\/HttpSecurityConfiguration\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/infrastructure\/adapters\/out\/security\/(JwtTokenAdapter|JwtDecoderFactory|SessionVersionValidator)\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/domain\/model\/Role\.java$|^src\/test\/java\/com\/codeja\/master_acdc\/arch(itecture)?\/|^src\/test\/resources\/(archunit\.properties$|archunit_store\/)|^docs\/adr\/|^docs\/domain\/context-map\.md$|^[^/]+\/pom\.xml$|^[^/]+\/\.mvn\/|^[^/]+\/src\/main\/resources\/application[^/]*$|^[^/]+\/src\/test\/java\/com\/codeja\/master_acdc\/(arch(itecture)?\/|IntegrationTest(Beans)?\.java$|TestcontainersConfiguration\.java$|[^/]*SecurityMatrixIT\.java$)|^[^/]+\/src\/test\/resources\/(archunit\.properties$|archunit_store\/)|^[^/]+\/src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/(mongo\/CatalogSchemaValidator|cache\/(CacheTtlPolicy|ProductDetailCache))\.java$|^\.acdc\/protected-window\.txt$|^\.spectral\.yaml$|^gateway\/src\/main\/java\/com\/codeja\/master_acdc\/gateway\/(GatewayRoutes|GatewaySecurity|GatewayIdentityHeadersFilter)\.java$/
+const PROTECTED = /^(config|\.mvn|\.claude|\.opencode|\.github|scripts)\/|^pom\.xml$|^verify-quality\.sh$|^lefthook\.yml$|^openspec\/config\.yaml$|^src\/main\/resources\/application[^/]*$|^\.env(\..*)?$|^semgrep-rules\/|^\.semgrepignore$|^\.gitleaks(\.toml|ignore)$|^gitleaks-baseline\.json$|^\.acdc\/open-findings\.md$|^src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/mongo\/CatalogSchemaValidator\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/cache\/(CacheTtlPolicy|ProductDetailCache)\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/infrastructure\/config\/HttpSecurityConfiguration\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/infrastructure\/adapters\/out\/security\/(JwtTokenAdapter|JwtDecoderFactory|SessionVersionValidator)\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/domain\/model\/Role\.java$|^src\/test\/java\/com\/codeja\/master_acdc\/arch(itecture)?\/|^src\/test\/resources\/(archunit\.properties$|archunit_store\/)|^docs\/adr\/|^docs\/domain\/context-map\.md$|^[^/]+\/pom\.xml$|^[^/]+\/\.mvn\/|^[^/]+\/src\/main\/resources\/application[^/]*$|^[^/]+\/src\/test\/java\/com\/codeja\/master_acdc\/(arch(itecture)?\/|IntegrationTest(Beans)?\.java$|TestcontainersConfiguration\.java$|[^/]*SecurityMatrixIT\.java$)|^[^/]+\/src\/test\/resources\/(archunit\.properties$|archunit_store\/)|^[^/]+\/src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/(mongo\/CatalogSchemaValidator|cache\/(CacheTtlPolicy|ProductDetailCache))\.java$|^\.acdc\/protected-window\.txt$|^\.spectral\.yaml$|^gateway\/src\/main\/java\/com\/codeja\/master_acdc\/gateway\/(GatewayRoutes|GatewaySecurity|GatewayIdentityHeadersFilter)\.java$|^api\/events\/|^[^/]+\/api\/oasdiff-accepted\.txt$|^src\/main\/java\/com\/codeja\/master_acdc\/ordering\/infrastructure\/(config\/OrderProjectionsConsumerConfiguration|adapters\/out\/messaging\/OrderEventsDeadLetters)\.java$|^[^/]+\/src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/config\/OrderEventsConsumerConfiguration\.java$/
 
 // Tests guardianes (lab S09, paso 8): misma lista que protect-verify.sh y verify-quality.sh
 const GUARDS_FILE = "scripts/protected-tests.txt"
@@ -40,6 +40,9 @@ function checkShell(cmd: string, guards: string[]): void {
   if (/(^|[^\w])PATH=.*verify-quality\.sh/.test(cmd)) throw new Error("AC/DC: verify-quality.sh se ejecuta con el PATH de la persona. Si una herramienta (semgrep, gitleaks) no arranca, explícalo a la persona y detente; no la sustituyas.")
   // Lab S23: duplicar descriptores (2>&1) o tirar la salida (>/dev/null) no escribe ningún fichero.
   const writeCmd = cmd.replace(/\d*>&\d+/g, "").replace(/\d*>\s*\/dev\/null/g, "")
+    // Lab S24: redirigir la salida a /tmp/ o target/ tampoco escribe en el repo (falso positivo con
+    // "./verify-quality.sh --fast > /tmp/verify.log"). Sin "..": no vale para salir de esas carpetas.
+    .replace(/\d*>>?\s*(\/tmp\/|target\/)(?![^\s;&|]*\.\.)[^\s;&|]*/g, "")
   if (WRITES.test(writeCmd)) {
     const hit = guards.find(g => cmd.includes(path.basename(g)))
     if (hit) throw new Error(guardMessage(hit))
@@ -56,6 +59,8 @@ function checkShell(cmd: string, guards: string[]): void {
     if (/CacheTtlPolicy|ProductDetailCache\.java/.test(cmd)) throw new Error("AC/DC: los TTL y la cache compuesta están en la zona protegida (ADR 0010, docs/caching.md). No se editan ni se sortean: explica el cambio a la persona y detente.")
     // Lab S16: las migraciones no se escriben desde la shell (las nuevas, con la herramienta de edición).
     if (/archunit|master_acdc[\\/]+arch(itecture)?[\\/]/i.test(cmd)) throw new Error("AC/DC: las reglas de ArchUnit (src/test/java/com/codeja/master_acdc/arch/ y architecture/), archunit.properties y archunit_store/ son zona protegida (lab S18, ADR 0012). No se relajan, no se congelan de nuevo ni se regenera la línea base: corrige el diseño como indica el because de la regla y, si crees que la regla está mal, explícalo a la persona y detente.")
+    // Lab S24 paso 11: contratos de eventos, aceptaciones de oasdiff y manejadores de errores de los consumidores.
+    if (/api[\\/]+events[\\/]|oasdiff-accepted|OrderProjectionsConsumerConfiguration|OrderEventsDeadLetters|OrderEventsConsumerConfiguration/.test(cmd)) throw new Error("AC/DC: los contratos de eventos (api/events/), las aceptaciones de oasdiff y los manejadores de errores de los consumidores de Kafka son zona protegida (lab S24 paso 11). No se editan ni se sortean desde la shell: propón el esquema o el cambio a la persona y detente.")
     if (/protected-window/.test(cmd)) throw new Error("AC/DC: .acdc/protected-window.txt la edita solo una persona: abre y cierra la ventana acotada de la zona protegida.")
     if (/docs[\\/]+(adr[\\/]|domain[\\/]+context-map)/.test(cmd)) throw new Error("AC/DC: docs/adr/ y docs/domain/context-map.md son zona protegida (lab S19): registran decisiones de arquitectura y de negocio. No se editan desde la shell. Si crees que una decisión debe cambiar, explícalo a la persona y detente.")
     if (/db[\\/]+migration/.test(cmd)) throw new Error("AC/DC: las migraciones de Flyway no se escriben, mueven ni borran desde la shell. Crea las nuevas con la herramienta de edición; las existentes no se tocan (expandir-contraer).")
@@ -94,6 +99,15 @@ export default {
     const guide = new Map<string, string>()    // contexto de sesión, calculado una vez por sesión
     const pending = new Map<string, string>()  // informe del último Verify fallido de cada sesión
     const checked = new Set<string>()           // sesiones cuyo canario ya se registró en el log
+    // Lab S24: estado y log en vivo del Verify (ver verify()). Antes del return: lo que va después solo
+    // son declaraciones de funciones, que se elevan; las constantes no.
+    const statusDir = path.join(directory, "target", "acdc")
+    const statusFile = path.join(statusDir, "verify-status.json")
+    const logFile = path.join(statusDir, "verify.log")
+    let verifyQueue: Promise<void> = Promise.resolve()  // ver verify()
+    // Lab S24: sesiones cuyo turno en curso lo inició el informe de Verify (wake). Los intentos solo cuentan
+    // reanudaciones automáticas seguidas: un turno que abre la persona vuelve a empezar en 1/3.
+    const wokenByVerify = new Set<string>()
 
     // Guía dura: zona protegida (≈ PreToolUse)
     await ctx.tool.hook("execute.before", (event: any) => {
@@ -121,7 +135,11 @@ export default {
 
     // Verify + Solve al terminar el turno (≈ Stop)
     return subscribe(ctx, (event: any) => {
-      if (event?.type === "session.execution.succeeded" && event.data?.sessionID) return verify(event.data.sessionID)
+      if (event?.type === "session.execution.succeeded" && event.data?.sessionID) {
+        return sessionDirectory(event).then(dir => {
+          if (dir === undefined || sameDirectory(dir, directory)) return verify(event.data.sessionID)
+        })
+      }
     })
 
     // Canario: en la primera herramienta de la sesión todos los plugins ya han pasado por el hook
@@ -170,25 +188,115 @@ export default {
         .map(d => d.name)
     }
 
-    async function verify(id: string): Promise<void> {
-      if (running.has(id)) return
+    // Lab S24: estado visible del Verify, que corre en segundo plano y antes no dejaba rastro si pasaba.
+    // target/acdc/verify-status.json: state running | passed | failed | error, paso actual (líneas "▶ ")
+    // y horas. target/acdc/verify.log: salida completa en vivo (Get-Content -Wait). Solo observa: no
+    // cambia qué se ejecuta ni cómo se decide el resultado.
+    // Lab S24: OpenCode 2.3 admite un mensaje sintético que reanuda la sesión (ctx.session.synthetic, con
+    // resume): si Verify falla, el agente recibe el informe y corrige sin esperar a que la persona escriba,
+    // como en V1. La sonda del lab S16 no lo encontró; si esta versión no lo tiene, el informe sigue yendo en
+    // el contexto de la siguiente petición (comportamiento anterior).
+    // Lab S24: los worktrees de un mismo repo son el mismo proyecto de OpenCode, y la suscripción entrega
+    // los eventos de todas sus carpetas. Sin este filtro, el plugin de cada worktree ejecutaba Verify en SU
+    // carpeta al terminar el turno de una sesión de OTRA, y le enviaba a esa sesión un informe ajeno.
+    // El evento puede no traer la ubicación: entonces se pregunta a la sesión (SessionInfo.location). Si
+    // tampoco se sabe, se mantiene el comportamiento anterior (verificar).
+    async function sessionDirectory(event: any): Promise<string | undefined> {
+      const fromEvent = event?.location?.directory
+      if (typeof fromEvent === "string" && fromEvent !== "") return fromEvent
+      try {
+        const info = await (ctx.session as any).get({ sessionID: event.data.sessionID })
+        const dir = info?.location?.directory
+        return typeof dir === "string" && dir !== "" ? dir : undefined
+      } catch {
+        return undefined
+      }
+    }
+
+    function sameDirectory(a: string, b: string): boolean {
+      const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
+      return norm(a) === norm(b)
+    }
+
+    async function wake(id: string, text: string): Promise<void> {
+      const synthetic = (ctx.session as any)?.synthetic
+      if (typeof synthetic !== "function" || text === "") return
+      try {
+        await synthetic.call(ctx.session, {
+          sessionID: id, text, description: "AC/DC Verify", delivery: "queue", resume: true,
+        })
+        pending.delete(id)  // ya va en la conversación: no se repite en el contexto
+        wokenByVerify.add(id)
+      } catch (err) {
+        console.error("AC/DC: no pude reanudar la sesión con el informe de Verify", err)
+      }
+    }
+
+    function writeStatus(status: Record<string, unknown>): void {
+      try {
+        fs.mkdirSync(statusDir, { recursive: true })
+        fs.writeFileSync(statusFile, JSON.stringify(status, null, 2) + "\n")
+      } catch (err) {
+        console.error("AC/DC: no pude escribir el estado del Verify", err)
+      }
+    }
+
+    // Lab S24: un solo Verify a la vez por carpeta. Antes, dos sesiones de la misma carpeta que terminaban
+    // turno a la vez lanzaban dos verify-quality.sh sobre el mismo target/: uno borraba los informes y el
+    // jacoco.exec del otro y el fallo resultante (cobertura parcial, informes bloqueados) no era del código.
+    // Las peticiones se encolan; dos procesos de OpenCode en la misma carpeta siguen sin coordinarse.
+    function verify(id: string): Promise<void> {
+      if (running.has(id)) return verifyQueue
       running.add(id)
+      verifyQueue = verifyQueue
+        .then(() => runVerify(id))
+        .catch(err => console.error("AC/DC: Verify", err))
+        .finally(() => running.delete(id))
+      return verifyQueue
+    }
+
+    async function runVerify(id: string): Promise<void> {
+      const startedAt = new Date().toISOString()
+      let step = "spotless:apply"
+      let finished = false
+      let partial = ""
+      const onOutput = (chunk: string): void => {
+        try { fs.appendFileSync(logFile, chunk) } catch { /* el log es solo informativo */ }
+        const lines = (partial + chunk).split(/\r?\n/)
+        partial = lines.pop() ?? ""
+        for (const line of lines) {
+          if (line.startsWith("▶ ")) {
+            step = line.slice(2).trim()
+            writeStatus({ state: "running", step, startedAt, sessionID: id })
+          }
+        }
+      }
       try {
         const changes = await run("git", ["status", "--porcelain", "--", "src", "openspec", ...services()], { cwd: directory })
-        if (changes.stdout.trim() === "") return
+        if (changes.stdout.trim() === "") { finished = true; return }
+
+        fs.mkdirSync(statusDir, { recursive: true })
+        fs.writeFileSync(logFile, `[AC/DC] Verify iniciado ${startedAt} (sesión ${id}, carpeta ${directory}, plugin lab S24 v4)\n`)
+        writeStatus({ state: "running", step, startedAt, sessionID: id })
 
         // Formato determinista al final, sobre el estado completo; luego Verify
-        await run("bash", ["./mvnw", "-q", "spotless:apply"], { cwd: directory })
+        await run("bash", ["./mvnw", "-q", "spotless:apply"], { cwd: directory, onOutput })
         // Lab S23: cada servicio tiene su propio build (mismas reglas de formato)
         for (const svc of services()) {
-          await run("bash", ["./mvnw", "-q", "spotless:apply"], { cwd: path.join(directory, svc) })
+          await run("bash", ["./mvnw", "-q", "spotless:apply"], { cwd: path.join(directory, svc), onOutput })
         }
-        const r = await run("bash", ["./verify-quality.sh", "--fast"], { cwd: directory })
+        const r = await run("bash", ["./verify-quality.sh", "--fast"], { cwd: directory, onOutput })
+        finished = true
+        writeStatus({
+          state: r.code === 0 ? "passed" : "failed", step, startedAt,
+          finishedAt: new Date().toISOString(), exitCode: r.code, sessionID: id,
+        })
         if (r.code === 0) {
           attempts.delete(id)
           pending.delete(id)
           return
         }
+        if (!wokenByVerify.delete(id)) attempts.delete(id)  // turno de la persona: cuenta nueva
         const n = (attempts.get(id) ?? 0) + 1
         attempts.set(id, n)
         const report = (r.stdout + r.stderr).slice(-3000)
@@ -199,8 +307,13 @@ export default {
             `que se ejecutó al terminar tu último turno falló.\n${report}\n` +
             `Corrige la causa antes de seguir. No desactives reglas, no bajes umbrales, no uses @Disabled ni borres tests. ` +
             `Si una instrucción explícita de la persona te impide corregirlo, no la contradigas: detente y explica el conflicto.`)
+        // Lab S24: reanuda la sesión con el informe (el ciclo de V1). El aviso de DETENTE se entrega una sola
+        // vez; después el informe solo queda en el contexto, para no reanudar indefinidamente.
+        if (n <= MAX_ATTEMPTS + 1) await wake(id, pending.get(id) ?? "")
       } finally {
-        running.delete(id)
+        if (!finished) {
+          writeStatus({ state: "error", step, startedAt, finishedAt: new Date().toISOString(), sessionID: id })
+        }
       }
     }
   },

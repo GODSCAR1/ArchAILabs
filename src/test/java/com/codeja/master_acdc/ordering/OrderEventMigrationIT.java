@@ -73,6 +73,7 @@ class OrderEventMigrationIT extends IntegrationTest {
                 """,
                 Integer.class))
         .isZero();
+    migrateLegacySchema("16");
     useLegacySchemaInsideCancellation(id, customer);
     mvc.perform(
             post("/api/orders/{id}/cancellation", id).header("Authorization", "Bearer " + bearer))
@@ -85,7 +86,7 @@ class OrderEventMigrationIT extends IntegrationTest {
                 """,
                 Integer.class,
                 id))
-        .containsExactly(2);
+        .containsExactly(1, 2);
     assertThat(
             admin.queryForObject(
                 """
@@ -149,6 +150,83 @@ class OrderEventMigrationIT extends IntegrationTest {
         .target(MigrationVersion.fromVersion(target))
         .load()
         .migrate();
+  }
+
+  @Test
+  @DisplayName("Migración marca las filas existentes como publicadas sin reenviarlas")
+  void should_mark_existing_rows_published_when_migrating_to_event_publication_version() {
+    var before = migrateHistoricalRowsToFourteen();
+
+    migrate("15");
+
+    assertThat(jdbc.queryForList("select id, payload::text from outbox_event order by id"))
+        .containsExactlyElementsOf(before);
+    assertThat(
+            jdbc.queryForList(
+                "select event_id, message, published_at from outbox_event order by id"))
+        .allSatisfy(
+            row -> {
+              assertThat(row.get("event_id")).isNotNull();
+              assertThat(row.get("message")).isNull();
+              assertThat(row.get("published_at")).isNotNull();
+            });
+    assertPublicationColumns();
+  }
+
+  private java.util.List<java.util.Map<String, Object>> migrateHistoricalRowsToFourteen() {
+    UUID customer = UUID.randomUUID();
+    UUID withEvent = UUID.randomUUID();
+    UUID withoutEvent = UUID.randomUUID();
+    UUID product = UUID.randomUUID();
+    jdbc.update(
+        "insert into customers (id, name, first_name) values (?, ?, ?)", customer, "Ana", "Ana");
+    seedOrder(withEvent, customer, product);
+    seedOrder(withoutEvent, customer, product);
+    migrate("12");
+    jdbc.update(
+        """
+        insert into outbox_event
+        (aggregate_id, aggregate_version, event_type, payload, occurred_at)
+        values (?, 2, 'order.cancelled.v1', cast(? as jsonb), now())
+        """,
+        withEvent,
+        """
+        {"type":"order.cancelled.v1","orderId":"%s","aggregateVersion":2,"occurredAt":"2026-12-01T10:00:00Z"}
+        """
+            .formatted(withEvent));
+    migrate("14");
+    var before = jdbc.queryForList("select id, payload::text from outbox_event order by id");
+    assertThat(before).hasSize(3);
+    return before;
+  }
+
+  private void seedOrder(UUID id, UUID customer, UUID product) {
+    jdbc.update(
+        "insert into orders (id, customer_id, status) values (?, ?, 'PENDING')", id, customer);
+    jdbc.update(
+        "insert into order_lines (order_id, product_id, quantity) values (?, ?, 2)", id, product);
+  }
+
+  private void assertPublicationColumns() {
+    assertThat(
+            jdbc.queryForList(
+                """
+                select column_name || ':' || data_type || ':' || is_nullable
+                from information_schema.columns where table_name = 'outbox_event'
+                order by ordinal_position
+                """,
+                String.class))
+        .containsExactly(
+            "id:bigint:NO",
+            "aggregate_id:uuid:NO",
+            "aggregate_version:integer:NO",
+            "event_type:character varying:NO",
+            "payload:jsonb:NO",
+            "occurred_at:timestamp with time zone:NO",
+            "created_at:timestamp with time zone:NO",
+            "event_id:uuid:NO",
+            "message:jsonb:YES",
+            "published_at:timestamp with time zone:YES");
   }
 
   @Test

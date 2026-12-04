@@ -37,7 +37,6 @@ class CatalogCheckoutScenariosIT extends IntegrationTest {
 
   @AfterEach
   void cleanFixtures() {
-    jdbc.update("delete from order_confirmation_outbox where order_id = ?", order);
     jdbc.update("delete from order_lines where order_id = ?", order);
     jdbc.update("delete from orders where id = ?", order);
     jdbc.update("delete from stock where product_id = ?", product);

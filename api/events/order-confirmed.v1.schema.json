@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shop.example/events/order-confirmed.v1.schema.json",
+  "title": "OrderConfirmed v1",
+  "description": "Confirmación de un pedido con sus líneas y el importe fijado, sin consultar otros servicios.",
+  "type": "object",
+  "required": [
+    "eventId",
+    "type",
+    "version",
+    "occurredAt",
+    "orderId",
+    "aggregateVersion",
+    "payload"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "type": {
+      "const": "OrderConfirmed"
+    },
+    "version": {
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "orderId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "aggregateVersion": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 2147483647
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "fromStatus",
+        "toStatus",
+        "lines",
+        "fixedAmount"
+      ],
+      "properties": {
+        "fromStatus": {
+          "$ref": "#/$defs/status"
+        },
+        "toStatus": {
+          "const": "PAID"
+        },
+        "lines": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "productId",
+              "quantity"
+            ],
+            "properties": {
+              "productId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "quantity": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              }
+            }
+          }
+        },
+        "fixedAmount": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 99999999999999999.99,
+          "multipleOf": 0.01
+        }
+      }
+    }
+  },
+  "$defs": {
+    "status": {
+      "type": "string",
+      "enum": [
+        "PENDING",
+        "PAYING",
+        "PAID",
+        "SHIPPED",
+        "CANCELLED",
+        "REFUNDED"
+      ]
+    }
+  }
+}

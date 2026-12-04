@@ -16,6 +16,7 @@ import org.springframework.test.context.DynamicPropertyRegistrar;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.containers.output.Slf4jLogConsumer;
+import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.mongodb.MongoDBContainer;
 import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
@@ -81,6 +82,18 @@ public class TestcontainersConfiguration {
     return new GenericContainer<>(DockerImageName.parse("redis:8-alpine"))
         .withExposedPorts(6379)
         .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("container.redis")))
+        .withReuse(true);
+  }
+
+  // Lab S24 (docs/events.md): Kafka real, la misma imagen que compose.yaml. Sirve a la declaración
+  // del topic ordering.order-events y, en los siguientes changes, al relay del outbox y a los
+  // listeners. Comparte reutilización y bloqueo con el resto de contenedores.
+  @Bean
+  @ServiceConnection
+  KafkaContainer kafka() {
+    return new KafkaContainer(DockerImageName.parse("apache/kafka:4.2.1"))
+        .withEnv("KAFKA_AUTO_CREATE_TOPICS_ENABLE", "false")
+        .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("container.kafka")))
         .withReuse(true);
   }
 

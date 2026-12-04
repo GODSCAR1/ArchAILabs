@@ -123,6 +123,7 @@ class InventoryReservationComparisonIT extends IntegrationTest {
   }
 
   private void resetStock() {
+    jdbcTemplate.update("delete from inventory_stock_outbox");
     jdbcTemplate.update("delete from stock");
     jdbcTemplate.update("insert into stock (product_id, available) values (?, ?)", PRODUCT_ID, 30);
   }

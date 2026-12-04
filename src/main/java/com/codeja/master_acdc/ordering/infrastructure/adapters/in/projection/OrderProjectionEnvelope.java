@@ -4,10 +4,4 @@ import java.time.Instant;
 import java.util.UUID;
 
 record OrderProjectionEnvelope(
-    long id,
-    UUID orderId,
-    int version,
-    String type,
-    String payload,
-    Instant occurredAt,
-    boolean eligible) {}
+    UUID orderId, int version, String type, String payload, Instant occurredAt) {}

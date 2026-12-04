@@ -48,6 +48,9 @@
          (-Dacdc.coverage.gate=true), porque una ejecución parcial (-Dtest=…) mide solo una parte. -->
     <acdc.coverage.branch.minimum>0.80</acdc.coverage.branch.minimum>
     <acdc.coverage.gate>false</acdc.coverage.gate>
+    <!-- Lab S24: capa 3 sobre el adaptador de la vista de ventas (mismas versiones que la raíz) -->
+    <pitest.version>1.30.2</pitest.version>
+    <pitest-junit5.version>1.2.3</pitest-junit5.version>
   </properties>
   <dependencies>
     <dependency>
@@ -97,6 +100,12 @@
       <artifactId>spring-boot-starter-data-mongodb</artifactId>
     </dependency>
 
+    <!-- Lab S24 (docs/events.md): consumidor de ordering.order-events y productor del DLT -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-kafka</artifactId>
+    </dependency>
+
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-data-mongodb-test</artifactId>
@@ -106,6 +115,12 @@
     <dependency>
       <groupId>org.testcontainers</groupId>
       <artifactId>testcontainers-mongodb</artifactId>
+      <scope>test</scope>
+    </dependency>
+
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers-kafka</artifactId>
       <scope>test</scope>
     </dependency>
 
@@ -369,6 +384,50 @@
                   </limits>
                 </rule>
               </rules>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <!-- Lab S24 (paso 6): mutation testing del adaptador de product_sales_view. El gate del lab es que
+             muera el mutante que quita la condición de appliedEvents (fullMutationMatrix dice qué test lo
+             mata); el umbral sale de la primera medida y lo fija una persona. Sus tests viven en el mismo
+             paquete con el prefijo ProductSalesView (unitarios e IT). Se invoca con
+             org.pitest:pitest-maven:mutationCoverage@pit-sales-view. -->
+        <groupId>org.pitest</groupId>
+        <artifactId>pitest-maven</artifactId>
+        <version>${pitest.version}</version>
+        <configuration>
+          <outputFormats>
+            <outputFormat>XML</outputFormat>
+            <outputFormat>HTML</outputFormat>
+          </outputFormats>
+          <timestampedReports>false</timestampedReports>
+          <exportLineCoverage>true</exportLineCoverage>
+        </configuration>
+        <dependencies>
+          <dependency>
+            <groupId>org.pitest</groupId>
+            <artifactId>pitest-junit5-plugin</artifactId>
+            <version>${pitest-junit5.version}</version>
+          </dependency>
+        </dependencies>
+        <executions>
+          <execution>
+            <id>pit-sales-view</id>
+            <configuration>
+              <targetClasses>
+                <param>com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.ProductSalesViewMongoAdapter</param>
+              </targetClasses>
+              <targetTests>
+                <param>com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.ProductSalesView*</param>
+              </targetTests>
+              <fullMutationMatrix>true</fullMutationMatrix>
+              <threads>1</threads>
+              <mutators>
+                <mutator>STRONGER</mutator>
+              </mutators>
+              <reportsDirectory>${project.build.directory}/pit-reports/sales-view</reportsDirectory>
             </configuration>
           </execution>
         </executions>

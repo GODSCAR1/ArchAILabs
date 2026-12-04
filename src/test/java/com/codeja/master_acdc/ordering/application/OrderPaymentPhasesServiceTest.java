@@ -76,7 +76,10 @@ class OrderPaymentPhasesServiceTest {
     assertThat(result.version()).isEqualTo(8);
     assertThat(result.lines()).containsExactly(new OrderLine(product, 2));
     verify(payments).settle(order);
-    verify(events).publish(List.of(new OrderConfirmed(id, List.of(product), 8, NOW, FIXED_AMOUNT)));
+    verify(events)
+        .publish(
+            List.of(
+                new OrderConfirmed(id, List.of(new OrderLine(product, 2)), 8, NOW, FIXED_AMOUNT)));
   }
 
   @Test
@@ -85,7 +88,10 @@ class OrderPaymentPhasesServiceTest {
     givenOrder(OrderStatus.PAYING);
     when(payments.fixedAmount(id, customer)).thenReturn(Optional.of(FIXED_AMOUNT));
     service.settle(command);
-    verify(events).publish(List.of(new OrderConfirmed(id, List.of(product), 8, NOW, FIXED_AMOUNT)));
+    verify(events)
+        .publish(
+            List.of(
+                new OrderConfirmed(id, List.of(new OrderLine(product, 2)), 8, NOW, FIXED_AMOUNT)));
   }
 
   @Test

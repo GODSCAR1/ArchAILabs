@@ -109,7 +109,7 @@ final class OrderEventMapper {
             OrderStatus.PAYING,
             OrderStatus.PAID);
     var products = payload.putArray("productIds");
-    event.productIds().forEach(id -> products.add(id.toString()));
+    event.lines().forEach(line -> products.add(line.productId().toString()));
     var fixedAmount = event.fixedAmount();
     if (fixedAmount != null) {
       payload.put("fixedAmount", fixedAmount);

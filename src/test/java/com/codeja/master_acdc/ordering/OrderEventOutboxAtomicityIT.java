@@ -79,7 +79,30 @@ class OrderEventOutboxAtomicityIT extends OrderEventSupport {
     assertState(id, "PAYING", 2);
     assertHistory(id, "placed", "payment-started");
     assertThat(stock()).isEqualTo(8);
-    assertThat(oldConfirmationCount(id)).isZero();
+  }
+
+  @Test
+  @DisplayName("Fallo al registrar confirmación revierte ambos cambios")
+  void should_rollback_confirmation_and_event_when_confirmation_registration_fails()
+      throws Exception {
+    UUID id = create();
+    failAfter(OrderConfirmed.class);
+
+    assertThatThrownBy(() -> command(id, "confirmation"))
+        .hasRootCauseInstanceOf(DataIntegrityViolationException.class);
+
+    assertState(id, "PAYING", 2);
+    assertHistory(id, "placed", "payment-started");
+    assertThat(stock()).isEqualTo(8);
+    assertThat(
+            jdbc.queryForObject(
+                """
+                select count(*) from outbox_event
+                where aggregate_id = ? and event_type = 'order.confirmed.v1'
+                """,
+                Integer.class,
+                id))
+        .isZero();
   }
 
   @Test
@@ -120,29 +143,6 @@ class OrderEventOutboxAtomicityIT extends OrderEventSupport {
                 Integer.class,
                 id))
         .isZero();
-    assertThat(stock()).isEqualTo(8);
-  }
-
-  @Test
-  void should_rollback_both_outboxes_when_old_confirmation_insert_fails() throws Exception {
-    UUID id = create();
-    doAnswer(
-            call -> {
-              jdbc.execute(
-                  """
-                  alter table order_confirmation_outbox add constraint s21_fail_old_outbox
-                  check (false) not valid
-                  """);
-              return call.callRealMethod();
-            })
-        .when(spiedOrderEvents)
-        .publish(argThat(events -> events.stream().anyMatch(OrderConfirmed.class::isInstance)));
-    assertThatThrownBy(() -> command(id, "confirmation"))
-        .hasCauseInstanceOf(DataIntegrityViolationException.class)
-        .hasRootCauseInstanceOf(org.postgresql.util.PSQLException.class);
-    assertState(id, "PAYING", 2);
-    assertHistory(id, "placed", "payment-started");
-    assertThat(oldConfirmationCount(id)).isZero();
     assertThat(stock()).isEqualTo(8);
   }
 
@@ -204,14 +204,5 @@ class OrderEventOutboxAtomicityIT extends OrderEventSupport {
                 id))
         .containsEntry("status", state)
         .containsEntry("version", version);
-  }
-
-  private int oldConfirmationCount(UUID id) {
-    return jdbc.queryForObject(
-        """
-        select count(*) from order_confirmation_outbox where order_id = ?
-        """,
-        Integer.class,
-        id);
   }
 }

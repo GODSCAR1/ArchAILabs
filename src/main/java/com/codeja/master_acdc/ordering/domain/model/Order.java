@@ -119,7 +119,7 @@ public final class Order {
     }
     OrderStatus previous = status;
     transitionTo(OrderStatus.REFUNDED);
-    events.add(new OrderRefunded(id, version, occurredAt, previous));
+    events.add(new OrderRefunded(id, lines, version, occurredAt, previous));
   }
 
   public void confirm(Instant occurredAt) {
@@ -139,13 +139,7 @@ public final class Order {
       throw new OrderNotConfirmableException(id);
     }
     transitionTo(OrderStatus.PAID);
-    events.add(
-        new OrderConfirmed(
-            id,
-            lines.stream().map(OrderLine::productId).toList(),
-            version,
-            occurredAt,
-            fixedAmount));
+    events.add(new OrderConfirmed(id, lines, version, occurredAt, fixedAmount));
   }
 
   public void abandonPayment(Instant occurredAt) {

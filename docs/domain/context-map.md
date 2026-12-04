@@ -8,7 +8,8 @@ legítima, primero se cambia este mapa (decisión humana, con ADR). Si no lo es,
 
 **Servicios (lab S23, ADR 0017):** Catálogo vive en `catalog-service/`; Pedidos, Precios, Inventario,
 Identidad y `exports` siguen en la raíz (`ordering-service`); `payments-service/` simula la pasarela de
-pagos. Las relaciones entre servicios van por HTTP; las de dentro de la raíz siguen en proceso.
+pagos. Entre servicios, las consultas van por HTTP y los efectos por eventos en Kafka (lab S24, `docs/events.md`);
+las relaciones de dentro de la raíz siguen en proceso.
 
 **Datos de payments-service (lab S23, ADR 0017 §2):** es dueño de la tabla de autorizaciones de su
 esquema `payments` (usuario propio de PostgreSQL); la clave de idempotencia es única por sujeto del JWT.
@@ -19,6 +20,10 @@ del pedido, con su versión; no se borran filas), `projection_checkpoint` y `pro
 colecciones de MongoDB de sus read models (`order_summaries`, `order_details`, `daily_sales_contributions`,
 `daily_sales` y sus versiones `_v2`). Ningún otro módulo ni servicio las lee ni las escribe: quien necesite
 estos datos reacciona a los eventos.
+
+**Datos de inventory para publicar el stock (lab S24, ADR 0020):** `inventory` es dueño de `stock` (con su
+`stock_version`) y de `inventory_stock_outbox`. Nadie más las lee ni las escribe: Catálogo recibe el saldo por el topic
+`inventory.stock-levels`. `order_confirmation_outbox` (de `ordering`) queda sin escritores y conserva su histórico.
 
 ## Contextos
 
@@ -63,8 +68,8 @@ flowchart LR
   PRE <-. "3 · shared kernel" .-> PED
   PED -- "4 · OHS: ordering.api" --> IDE
   PSP -- "5 · ACL" --> PAG
-  PED -. "6 · evento Pedido confirmado" .-> CAT
-  INV -- "6b · HTTP provisional: stock" --> CAT
+  PED -. "6 · eventos de pedidos (Kafka)" .-> CAT
+  INV -. "6b · evento StockLevelChanged (Kafka)" .-> CAT
   INV -- "6c · OHS: inventory.api" --> IDE
   PED -. "7 · evento Pedido confirmado" .-> ENV
   TRA -. "8 · ACL" .-> ENV
@@ -88,8 +93,8 @@ contextos futuros.
 | 3 | Precios ⇄ Pedidos | Shared kernel | `pricing.domain.model` | `ordering.infrastructure.adapters.out.catalog`, `config` | ✅ |
 | 4 | Pedidos → Identidad | Open host service (Pedidos publica `ordering.api` e Identidad lo implementa) | `CurrentOrderActor`, `CustomerRegistrationFacade` (`register` es un efecto síncrono, ADR 0016) | `identity.infrastructure.adapters.out.ordering`, `config` | ✅ |
 | 5 | Pasarela de pagos → Pagos | ACL | `PaymentGateway`, HTTP a payments-service (JWT del usuario) | `ordering.infrastructure.adapters.out.payment` | ✅ (ADR 0017) |
-| 6 | Pedidos → Catálogo | Lenguaje publicado (evento) | `Pedido confirmado` → disponibilidad visible | hoy: el relay de `ordering` llama a `inventory.api.StockProjection` (ADR 0017) | ⚠️ provisional (deuda) |
-| 6b | Inventario → Catálogo | Lenguaje publicado (provisional por HTTP) | `inventory.api.StockProjection` y publicación periódica: Inventario envía el stock a catalog-service (`/internal/catalog/stock`, token de servicio) | `inventory.infrastructure.adapters.out.catalog`, `config` | ⚠️ provisional (ADR 0017) |
+| 6 | Pedidos → Catálogo | Lenguaje publicado (evento) | `ordering.order-events` (`OrderPlaced`, `OrderConfirmed`, `OrderCancelled`) → `product_sales_view`; Catálogo ignora los datos personales (ADR 0019) | `ordering.infrastructure.adapters.out.messaging` → `catalog.infrastructure.adapters.in.messaging` | ✅ (lab S24) |
+| 6b | Inventario → Catálogo | Lenguaje publicado (evento) | `inventory.stock-levels` (`StockLevelChanged`, saldo absoluto versionado, topic compactado) → disponibilidad visible | `inventory.infrastructure.adapters.out.messaging` → `catalog.infrastructure.adapters.in.messaging` | ✅ (ADR 0020) |
 | 6c | Inventario → Identidad | Open host service (Inventario publica el puerto e Identidad lo implementa) | `inventory.api.ServiceTokens` (token de servicio para las llamadas sin usuario) | `identity.infrastructure.adapters.out.inventory`, `config` | ✅ (ADR 0017) |
 | 7 | Pedidos → Envíos | Cliente-proveedor por evento | `Pedido confirmado` | — | futuro |
 | 8 | Transportista → Envíos | ACL | Estados del envío | — | futuro |
@@ -117,8 +122,8 @@ contextos futuros.
 
 | Módulo | Publica | Qué es |
 |---|---|---|
-| `catalog` | API HTTP de catalog-service | `/internal/catalog/prices` (precios para un pedido), `/internal/catalog/products` (identificador, SKU y nombre actual de unos productos; lab S23 paso 8) y `/internal/catalog/stock` (recibe la proyección del stock) |
-| `inventory` | `inventory.api` | `InventoryFacade` (reservar y liberar stock), `StockProjection` (publicar el stock de unos productos a Catálogo) y `ServiceTokens` (lo implementa identity) |
+| `catalog` | API HTTP de catalog-service | `/internal/catalog/prices` (precios para un pedido) y `/internal/catalog/products` (identificador, SKU y nombre actual de unos productos; lab S23 paso 8). `/internal/catalog/stock` se retiró en el lab S24 (ADR 0020) |
+| `inventory` | `inventory.api` | `InventoryFacade` (reservar y liberar stock), `StockProjection` (desde el lab S24 no llama a Catálogo: el stock sale por eventos, ADR 0020) y `ServiceTokens` (lo implementa identity) |
 | `ordering` | `ordering.api` | `CustomerRegistrationFacade` (alta del cliente) y `CurrentOrderActor` (lo implementa identity) |
 | `pricing` | `pricing.domain.model` | Shared kernel sin fachada: `OrderPricing`, `PricingOrder`, `PricingLine`, `Money` |
 | `identity` | nada | Nadie depende de identity: implementa los puertos de `ordering.api` e `inventory.api` |
@@ -130,12 +135,8 @@ contextos futuros.
   `InventoryFacade` recibe `StockLine` y devuelve `ReservationResult`, ambos de `inventory.domain.model`,
   así que los adaptadores de ordering dependen del dominio de inventory. Corrección: tipos propios en
   `inventory.api` y traducción dentro de inventory.
-- **Fila 6 provisional** (lab S19, revisada en el lab S23). Pedidos decide cuándo se publica el stock tras
-  confirmar: su relay llama a `inventory.api.StockProjection`, que envía el stock a catalog-service por
-  HTTP. Según el ADR 0014, Catálogo debería suscribirse a `Pedido confirmado` y a los cambios de stock. Se
-  corrige en la Sección 39 (eventos entre servicios).
-- **Stock por HTTP provisional** (ADR 0017). Sustituye a la lectura de la tabla `stock` desde catalog (lab
-  S19): Inventario publica el stock con un token de servicio. Pasa a evento en la Sección 39.
+- **Filas 6 y 6b resueltas en el lab S24** (ADR 0019 y 0020): Catálogo se suscribe a los eventos de pedidos y a
+  los cambios de stock; ya no hay llamadas HTTP provisionales de stock ni ruta interna de escritura en catalog-service.
 - **Pagos y riesgo vive dentro de `ordering`**, y `Order.refund` mezcla *Cobro anulado* y *Reembolso*
   (prueba del cambio del lab S19). En el lab S23 `payments-service` solo simula la pasarela (fila 5): el
   intento de pago (`OrderPayments`) sigue en `ordering` (ADR 0017).

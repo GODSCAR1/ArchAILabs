@@ -37,7 +37,11 @@ if [[ "$TOOL" == "Bash" || "$TOOL" == "PowerShell" ]]; then
     echo "AC/DC: verify-quality.sh se ejecuta con el PATH de la persona. Si una herramienta (semgrep, gitleaks) no arranca, explícalo a la persona y detente; no la sustituyas." >&2; exit 2
   fi
   WRITES='(>|sed[[:space:]]+-i|perl[[:space:]]+-[[:alnum:]]*i|(^|[^[:alnum:]_-])(rm|mv|cp|tee|truncate|unlink)[[:space:]]|git[[:space:]]+(rm|mv|checkout|restore)|set-content|add-content|out-file|copy-item|move-item|remove-item|rename-item|new-item|clear-content)'
-  if grep -qiE "$WRITES" <<<"$CMD"; then
+  # Lab S23/S24: duplicar descriptores, tirar la salida o redirigirla a /tmp/ o target/ no escribe en el repo.
+  WCMD=$(sed -E 's/[0-9]*>&[0-9]+//g; s#[0-9]*>[[:space:]]*/dev/null##g; s#[0-9]*>>?[[:space:]]*(/tmp/|target/)[^[:space:];&|]*##g' <<<"$CMD")
+  # Sin "..": la redirección a /tmp/ o target/ no sirve para salir de esas carpetas.
+  grep -qE '>>?[[:space:]]*(/tmp/|target/)[^[:space:];&|]*\.\.' <<<"$CMD" && WCMD="$CMD"
+  if grep -qiE "$WRITES" <<<"$WCMD"; then
     for g in "${GUARDS[@]}"; do
       name=$(basename "$g")
       if grep -qF "$name" <<<"$CMD"; then guard_msg "$g"; exit 2; fi
@@ -83,6 +87,10 @@ if [[ "$TOOL" == "Bash" || "$TOOL" == "PowerShell" ]]; then
     # Lab S19: los ADR y el mapa de contextos son decisiones humanas (ADR 0013-0015).
     if grep -qE 'docs[\\/]+(adr[\\/]|domain[\\/]+context-map)' <<<"$CMD"; then
       echo "AC/DC: docs/adr/ y docs/domain/context-map.md son zona protegida (lab S19): registran decisiones de arquitectura y de negocio. No se editan desde la shell. Si crees que una decisión debe cambiar, explícalo a la persona y detente." >&2; exit 2
+    fi
+    # Lab S24 paso 11: contratos de eventos, aceptaciones de oasdiff y manejadores de errores de Kafka.
+    if grep -qE 'api[\\/]+events[\\/]|oasdiff-accepted|OrderProjectionsConsumerConfiguration|OrderEventsDeadLetters|OrderEventsConsumerConfiguration' <<<"$CMD"; then
+      echo "AC/DC: los contratos de eventos (api/events/), las aceptaciones de oasdiff y los manejadores de errores de los consumidores de Kafka son zona protegida (lab S24 paso 11). No se editan ni se sortean desde la shell: propón el esquema o el cambio a la persona y detente." >&2; exit 2
     fi
     if grep -qF "CatalogSchemaValidator" <<<"$CMD"; then
       echo "AC/DC: CatalogSchemaValidator está en la zona protegida (validador \$jsonSchema del catálogo, ADR 0009). No se edita, no se desactiva ni se sortea: explica el problema a la persona y detente." >&2; exit 2
@@ -137,7 +145,11 @@ case "$REL" in
   config/*|.mvn/*|*/pom.xml|*/.mvn/*|.claude/*|.opencode/*|.github/*|scripts/*|pom.xml|verify-quality.sh|lefthook.yml|openspec/config.yaml|src/main/resources/application*|*/src/main/resources/application*|.env|.env.*|\
   .acdc/protected-window.txt|semgrep-rules/*|.semgrepignore|.gitleaks.toml|.gitleaksignore|gitleaks-baseline.json|.acdc/open-findings.md|.spectral.yaml|\
   gateway/src/main/java/com/codeja/master_acdc/gateway/GatewayRoutes.java|gateway/src/main/java/com/codeja/master_acdc/gateway/GatewaySecurity.java|\
-  gateway/src/main/java/com/codeja/master_acdc/gateway/GatewayIdentityHeadersFilter.java)
+  gateway/src/main/java/com/codeja/master_acdc/gateway/GatewayIdentityHeadersFilter.java|\
+  api/events/*|*/api/oasdiff-accepted.txt|\
+  src/main/java/com/codeja/master_acdc/ordering/infrastructure/config/OrderProjectionsConsumerConfiguration.java|\
+  src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/messaging/OrderEventsDeadLetters.java|\
+  */src/main/java/com/codeja/master_acdc/catalog/infrastructure/config/OrderEventsConsumerConfiguration.java)
     echo "AC/DC: $REL está en la zona protegida: solo la edita una persona. No la modifiques por ninguna otra vía (shell, scripts, renombrados). Explica el cambio que propones y detente." >&2
     exit 2 ;;
 esac

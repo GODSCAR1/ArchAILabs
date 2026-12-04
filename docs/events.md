@@ -1,0 +1,198 @@
+# Eventos de integración
+
+Contrato de integración versionado de los eventos de Pedidos y de stock, sus topics y la
+correspondencia con las proyecciones del ADR 0018. La decisión sobre datos personales está en el
+[ADR 0019](adr/0019-datos-personales-en-eventos-de-pedidos.md); la publicación de stock en el
+[ADR 0020](adr/0020-publicacion-de-stock-por-eventos.md).
+
+## Topic
+
+| Topic | Clave | Productor | Particiones | Retención | Consumidores previstos | Tipos |
+|---|---|---|---|---|---|---|
+| `ordering.order-events` | `orderId` | ordering-service | 6 | `retention.ms=-1`, `retention.bytes=-1`, `cleanup.policy=delete`, sin compactación | catalog-service (`catalog-service`) y proyecciones de ordering (`order-summary-projector`, `order-detail-projector`, `daily-sales-projector`) | seis tipos de esta versión |
+
+La declaración vive en
+`src/main/java/com/codeja/master_acdc/ordering/infrastructure/config/OrderEventsKafkaConfiguration.java`.
+`ordering.order-events-dlt` lo declaran sus consumidores con la misma configuración (catalog-service y,
+desde el paso 9, las proyecciones de ordering en `OrderProjectionsConsumerConfiguration`).
+
+En Compose, ordering-service usa `SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:19092` (listener interno).
+Desde el IDE se usa el listener externo `SPRING_KAFKA_BOOTSTRAP_SERVERS=localhost:9092`, publicado
+solo en loopback por `compose.local.yaml`.
+
+## Publicación
+
+El historial `outbox_event` es la fuente de publicación. Cada fila guarda el `payload` interno que
+leen las proyecciones del ADR 0018 y, desde la migración V15, tres columnas de integración:
+
+| Columna | Contenido |
+|---|---|
+| `event_id` | UUID estable de la identidad de integración, generado una sola vez al persistir el evento. |
+| `message` | Sobre completo del contrato; `null` en filas históricas anteriores a V15. |
+| `published_at` | Momento en que el relay recibió la confirmación del broker; `null` mientras está pendiente. |
+
+`OrderEventsAdapter` traduce el evento de dominio al sobre en la misma transacción que confirma el
+pedido. Una confirmación sin `fixedAmount` o un reembolso sin líneas lanzan una excepción y revierten
+la transacción. Desde la publicación de reembolsos (lab S24, paso 10), los reembolsos se publican como cualquier
+otra transición; las filas anteriores con `message` nulo se conservan sin publicar.
+
+`OutboxKafkaRelay` reclama pendientes con `message IS NOT NULL AND published_at IS NULL` usando
+`FOR UPDATE SKIP LOCKED`, excluye una versión mientras otra anterior del mismo pedido siga
+pendiente, envía con clave `orderId` y espera la confirmación antes de marcar `published_at` en la
+misma transacción. Una fila con `message` nulo no es pendiente y no bloquea versiones posteriores.
+
+La entrega es **al menos una vez**. `event_id` no cambia entre reintentos, pero un fallo después del
+envío y antes del commit puede reenviar el mismo mensaje; los consumidores deducen duplicados por
+`eventId`. El histórico anterior a V15 queda marcado como publicado y no se reenvía.
+
+Las propiedades del productor (`acks=all`, `JacksonJsonSerializer`, sin cabeceras de tipo,
+idempotencia y `max.in.flight.requests.per.connection=1`) viven en `application.properties`.
+
+## Tipos y archivos
+
+Cada tipo tiene un JSON Schema draft 2020-12 y un ejemplo en `api/events/`. Los esquemas son
+autónomos: no hay un esquema común compartido ni referencias remotas.
+
+| Tipo de integración | Esquema | Ejemplo |
+|---|---|---|
+| OrderPlaced | `order-placed.v1.schema.json` | `order-placed.v1.example.json` |
+| OrderPaymentStarted | `order-payment-started.v1.schema.json` | `order-payment-started.v1.example.json` |
+| OrderPaymentAbandoned | `order-payment-abandoned.v1.schema.json` | `order-payment-abandoned.v1.example.json` |
+| OrderConfirmed | `order-confirmed.v1.schema.json` | `order-confirmed.v1.example.json` |
+| OrderCancelled | `order-cancelled.v1.schema.json` | `order-cancelled.v1.example.json` |
+| OrderRefunded | `order-refunded.v1.schema.json` | `order-refunded.v1.example.json` |
+
+El sobre requiere `eventId`, `type`, `version`, `occurredAt`, `orderId`, `aggregateVersion` y
+`payload`. `version` es la versión del contrato y siempre vale 1; `aggregateVersion` identifica la
+transición del pedido, no un offset. `OrderPlaced` tiene `aggregateVersion` 1; las transiciones
+tienen un entero mayor que 1.
+
+En las transiciones, `fromStatus` admite los seis estados actuales de `OrderStatus` (`PENDING`,
+`PAYING`, `PAID`, `SHIPPED`, `CANCELLED` y `REFUNDED`) y `toStatus` fija el destino del tipo:
+`PAYING`, `PENDING`, `PAID`, `CANCELLED` o `REFUNDED`. `OrderConfirmed`, `OrderCancelled` y
+`OrderRefunded` llevan líneas no vacías con `productId` y `quantity`; `OrderConfirmed` añade
+`fixedAmount`, decimal no negativo con hasta dos decimales y diecisiete dígitos enteros.
+
+## Datos personales
+
+`customerId` y `customerName` de `OrderPlaced` son **datos personales**. Solo los necesitan las
+proyecciones internas de ordering de resumen y detalle; ventas diarias no los usa. El
+`OrderEventMessage` de catalog-service no mapea `customerId` ni `customerName`, aunque eso no
+impide que un consumidor autorizado reciba los bytes del topic.
+
+El topic conserva esos datos de forma indefinida (`retention.ms=-1`) porque las vistas actuales los
+guardan en su snapshot. Kafka no permite borrar un mensaje concreto de forma selectiva. Las
+alternativas para producción son un topic interno separado del contrato público o el borrado
+criptográfico (crypto-shredding); están documentadas en el ADR 0019 y no se implementan aquí.
+
+## Correspondencia con las proyecciones
+
+La adaptación futura, todavía no implementada, traduce el contrato a la entrada de los proyectores
+existentes sin cambiar su resultado:
+
+| Entrada de `OrderProjectionEvent` | Fuente de integración |
+|---|---|
+| `header.type` | Traducción explícita de los seis tipos anteriores; necesaria para `DailySalesProjector`. |
+| `header.orderId`, `aggregateVersion`, `occurredAt` | Campos homónimos del sobre, sin reinterpretar `version` ni usar offsets. |
+| `status` | `PENDING` para la creación; `payload.toStatus` para las transiciones. |
+| `snapshot` | Solo la creación: cliente, nombres, `placedAt` y líneas; `imported=false` derivado, sin exponerlo en el contrato. |
+| `fixedAmount` | Decimal exacto de la confirmación; ausente en los otros tipos. |
+
+`placedAt` coincide como instante con `occurredAt` y los productos no se repiten en las líneas. JSON
+Schema no expresa esas dos relaciones; las comprueba el test de contrato, el productor las garantiza y
+el mapper de las proyecciones de ordering rechaza un mensaje que no las cumpla.
+
+## Evolución
+
+Los esquemas admiten campos adicionales para permitir evolución aditiva; los campos requeridos, sus
+tipos y su nulabilidad se mantienen. Un cambio incompatible exige una versión nueva del contrato,
+no modificar silenciosamente la v1.
+
+El esquema valida la forma del evento; el agregado decide qué transiciones permite. Restringir los
+orígenes por tipo duplicaría la máquina de estados y podría romper consumidores cuando cambien las
+reglas del dominio. El enum de estados fija el vocabulario conocido: añadir un estado nuevo exige
+revisar la evolución del contrato; permitir una transición nueva entre estados ya conocidos no
+obliga a cambiar los esquemas.
+
+## Historia fuera del topic (paso 9)
+
+El topic por sí solo no basta para reconstruir todo el histórico: los pedidos importados no tienen
+tipo de integración, las filas anteriores a V15 y los reembolsos anteriores a la publicación de
+reembolsos (lab S24, paso 10) tienen `message` nulo y no están en el topic, y hay confirmaciones
+históricas incompletas, sin importe. Las proyecciones de
+ordering cubren esas filas con `LegacyOrderProjectionPass`, una pasada sin estado que se dispara a
+mano (`shop.projections.legacy-rebuild-on-startup`). Topic y pasada son fuentes disjuntas: una fila
+del outbox tiene `message` (va al topic) o no lo tiene (la cubre la pasada). Ventas diarias rechaza
+las confirmaciones sin importe y lo registra en el log; resumen y detalle las aplican. Procedimiento
+de reconstrucción: ADR 0018 (enmienda) y `docs/lab-s24.md`.
+
+# Eventos de stock
+
+## Topic y contrato
+
+| Topic | Clave | Productor | Particiones | Retención | Consumidor | Tipo |
+|---|---|---|---|---|---|---|
+| `inventory.stock-levels` | `productId` | inventory (raíz) | 6 | `retention.ms=-1`, `retention.bytes=-1`, `cleanup.policy=compact`, sin `delete` | catalog-service, grupo `catalog-service-stock` | `StockLevelChanged` v1 |
+| `inventory.stock-levels-dlt` | misma que el origen | catalog-service | 6 | sin compactar | operación | mensajes rechazados |
+
+La declaración del topic vive en
+`src/main/java/com/codeja/master_acdc/inventory/infrastructure/config/InventoryStockKafkaConfiguration.java`
+y el DLT en
+`catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/config/OrderEventsConsumerConfiguration.java`.
+El contrato está en `api/events/stock-level-changed.v1.{schema,example}.json`; Catálogo guarda su
+propio ejemplo en `catalog-service/src/test/resources/events/`.
+
+```json
+{
+  "eventId": "39e60378-56be-49cc-8957-0349e1ed21e9",
+  "type": "StockLevelChanged",
+  "version": 1,
+  "occurredAt": "2026-12-03T10:15:30Z",
+  "productId": "653cb92f-2a85-4c70-bef0-d0662d38c99a",
+  "stockVersion": 1,
+  "payload": { "available": 12 }
+}
+```
+
+`available` es el saldo absoluto (0 es un valor normal y nunca un tombstone). `stockVersion` es un
+contador persistente por producto (`stock.stock_version`) que sube en uno con cada cambio real del
+saldo; no es la versión del contrato ni la de edición del producto. Una escritura que no cambia
+`available` no incrementa la versión ni registra evento.
+
+## Publicación y carga inicial
+
+`inventory_stock_outbox` es propiedad de Inventario. `StockRepositoryAdapter` captura cada cambio
+real de saldo en la misma transacción: reserva de pedidos, reserva directa, liberación y ajuste
+autorizado. Si falla la inserción, se revierte el cambio de saldo completo. `event_id`,
+`occurred_at` y `message` se generan una sola vez y no cambian en los reintentos.
+
+`InventoryStockKafkaRelay` reclama pendientes con `FOR UPDATE SKIP LOCKED`, excluye una versión
+mientras otra anterior del mismo producto siga pendiente, envía con clave `productId`, espera la
+confirmación del broker y marca `published_at` en la misma transacción. La entrega es al menos una
+vez; los consumidores deducen duplicados por versión. Una pasada publica como máximo una versión
+por producto y un lote acotado.
+
+La migración `V16__inventory_stock_publication.sql` añade `stock_version`, crea el outbox y encola
+un evento por cada saldo existente, incluido cero, con versión 1, dentro de la misma transacción.
+`StockReconciliationJob` se conserva como red de seguridad: reenlista el saldo y la versión
+actuales sin incrementarlos.
+
+## Consumo, DLT y replay
+
+Catálogo usa un container factory propio (`stockLevelEventsContainerFactory`), grupo
+`catalog-service-stock`, `auto-offset-reset=earliest`, deserializador propio sin cabeceras de tipo y
+el mismo `DefaultErrorHandler` que los eventos de Pedidos. El destino del DLT se resuelve por topic
+de origen: `ordering.order-events → ordering.order-events-dlt` e
+`inventory.stock-levels → inventory.stock-levels-dlt`. `StockLevelEventRejectedException` no se
+reintenta; un fallo transitorio (por ejemplo, Mongo caído) se reintenta sin límite con espera
+exponencial de hasta 30 s y nunca va al DLT: la partición conserva el evento hasta poder proyectarlo.
+
+La proyección usa un único `findAndModify` por evento sobre `catalog_products`: filtra por `_id` y
+`stockVersion` menor o ausente, fija `availableStock` y `stockVersion` juntos y devuelve la
+preimagen. Solo invalida la ficha si el saldo cambió; un duplicado, un valor viejo o un producto
+desconocido no crean documento ni invalidan caché. `stockVersion` es un metadato interno: no viaja
+en la ficha pública ni en el valor cacheado.
+
+El topic compactado conserva el último registro de cada producto. Reprocesar el grupo desde el
+principio es idempotente y reconstruir la disponibilidad con el último registro de cada producto
+—incluidos los agotados— no necesita versiones intermedias ni consultar Inventario.

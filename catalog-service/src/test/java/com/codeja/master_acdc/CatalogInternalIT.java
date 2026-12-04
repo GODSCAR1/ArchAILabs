@@ -7,7 +7,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.codeja.master_acdc.catalog.application.port.ProjectCatalogStockUseCase;
+import com.codeja.master_acdc.catalog.domain.model.StockLevel;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo.CatalogProduct;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -24,6 +27,7 @@ class CatalogInternalIT extends IntegrationTest {
   @Autowired private ObjectMapper json;
   @Autowired private MongoTemplate mongo;
   @Autowired private CacheManager caches;
+  @Autowired private ProjectCatalogStockUseCase projectStock;
   private UUID id;
 
   @BeforeEach
@@ -157,16 +161,22 @@ class CatalogInternalIT extends IntegrationTest {
         .andExpect(jsonPath("$.type").value("https://api.master-acdc.dev/problems/unauthorized"));
   }
 
+  // Lab S24 (ADR 0020): el stock llega por inventory.stock-levels. Los escenarios de proyección se
+  // conservan con sus nombres y su estímulo pasa a ser el caso de uso que invoca el listener
+  // (ProjectCatalogStockUseCase); el transporte Kafka lo cubren StockLevelEventsConsumerIT y
+  // CatalogStockProjectionIT. La actualización es un findAndModify condicionado por la versión: no
+  // cuenta como lectura (find, count, aggregate), así que los contadores solo miden recargas de
+  // fichas.
   @Test
   @DisplayName("Proyección repetida conserva la ficha cacheada")
   void should_keep_cached_detail_when_stock_projection_is_repeated() throws Exception {
-    project(TestTokens.issueService(), stock(id, 7)).andExpect(status().isNoContent());
+    projectStock.project(List.of(new StockLevel(id, 7, 1)));
     mvc.perform(get("/api/products/INTERNAL-1")).andExpect(jsonPath("$.stock").value(7));
     IntegrationTestBeans.resetReadCommands();
-    project(TestTokens.issueService(), stock(id, 7)).andExpect(status().isNoContent());
-    assertThat(IntegrationTestBeans.readCommands()).isEqualTo(1);
+    projectStock.project(List.of(new StockLevel(id, 7, 1)));
+    assertThat(IntegrationTestBeans.readCommands()).isZero();
     mvc.perform(get("/api/products/INTERNAL-1")).andExpect(jsonPath("$.stock").value(7));
-    assertThat(IntegrationTestBeans.readCommands()).isEqualTo(1);
+    assertThat(IntegrationTestBeans.readCommands()).isZero();
   }
 
   @Test
@@ -186,13 +196,12 @@ class CatalogInternalIT extends IntegrationTest {
     mvc.perform(get("/api/products/INTERNAL-1")).andExpect(jsonPath("$.stock").value(0));
     mvc.perform(get("/api/products/STABLE-1")).andExpect(jsonPath("$.stock").value(0));
     IntegrationTestBeans.resetReadCommands();
-    String payload = "[" + stockEntry(id, 7) + "," + stockEntry(stable, 0) + "]";
-    project(TestTokens.issueService(), payload).andExpect(status().isNoContent());
-    assertThat(IntegrationTestBeans.readCommands()).isEqualTo(1);
+    projectStock.project(List.of(new StockLevel(id, 7, 1), new StockLevel(stable, 0, 1)));
+    assertThat(IntegrationTestBeans.readCommands()).isZero();
     mvc.perform(get("/api/products/INTERNAL-1")).andExpect(jsonPath("$.stock").value(7));
-    assertThat(IntegrationTestBeans.readCommands()).isEqualTo(2);
+    assertThat(IntegrationTestBeans.readCommands()).isEqualTo(1);
     mvc.perform(get("/api/products/STABLE-1")).andExpect(jsonPath("$.stock").value(0));
-    assertThat(IntegrationTestBeans.readCommands()).isEqualTo(2);
+    assertThat(IntegrationTestBeans.readCommands()).isEqualTo(1);
   }
 
   @Test
@@ -203,7 +212,12 @@ class CatalogInternalIT extends IntegrationTest {
     assertThat(IntegrationTestBeans.readCommands()).isEqualTo(1);
     mvc.perform(get("/api/products/INTERNAL-1")).andExpect(jsonPath("$.stock").value(0));
     assertThat(IntegrationTestBeans.readCommands()).isEqualTo(1);
-    project(TestTokens.issueService(), stock(id, 7)).andExpect(status().isNoContent());
+    // El token de servicio ya no escribe stock por HTTP: la ruta está retirada y denegada.
+    project(TestTokens.issueService(), stock(id, 7))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.type").value("https://api.master-acdc.dev/problems/forbidden"));
+    mvc.perform(get("/api/products/INTERNAL-1")).andExpect(jsonPath("$.stock").value(0));
+    projectStock.project(List.of(new StockLevel(id, 7, 1)));
     mvc.perform(get("/api/products/INTERNAL-1")).andExpect(jsonPath("$.stock").value(7));
   }
 
@@ -230,9 +244,10 @@ class CatalogInternalIT extends IntegrationTest {
   @Test
   @DisplayName("Proyección ignora productos desconocidos")
   void should_update_known_product_when_projection_includes_unknown_product() throws Exception {
-    String payload = "[" + stockEntry(id, 5) + "," + stockEntry(UUID.randomUUID(), 9) + "]";
-    project(TestTokens.issueService(), payload).andExpect(status().isNoContent());
+    projectStock.project(
+        List.of(new StockLevel(id, 5, 1), new StockLevel(UUID.randomUUID(), 9, 1)));
     mvc.perform(get("/api/products/INTERNAL-1")).andExpect(jsonPath("$.stock").value(5));
+    assertThat(mongo.findAll(CatalogProduct.class)).hasSize(1);
   }
 
   @Test

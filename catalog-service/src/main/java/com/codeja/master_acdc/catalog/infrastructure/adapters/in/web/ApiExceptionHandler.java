@@ -2,6 +2,7 @@ package com.codeja.master_acdc.catalog.infrastructure.adapters.in.web;
 
 import com.codeja.master_acdc.catalog.domain.exception.ConcurrentProductModificationException;
 import com.codeja.master_acdc.catalog.domain.exception.DuplicateSkuException;
+import com.codeja.master_acdc.catalog.domain.exception.InvalidLimitException;
 import com.codeja.master_acdc.catalog.domain.exception.InvalidPriceRangeException;
 import com.codeja.master_acdc.catalog.domain.exception.InvalidProductException;
 import com.codeja.master_acdc.catalog.domain.exception.InvalidSortFieldException;
@@ -31,6 +32,15 @@ public class ApiExceptionHandler {
         "Invalid price range",
         exception.getMessage(),
         "https://api.master-acdc.dev/problems/invalid-price-range");
+  }
+
+  @ExceptionHandler(InvalidLimitException.class)
+  ProblemDetail handleInvalidLimit(InvalidLimitException exception) {
+    return typedProblem(
+        HttpStatus.BAD_REQUEST,
+        "Invalid limit",
+        exception.getMessage(),
+        "https://api.master-acdc.dev/problems/invalid-limit");
   }
 
   @ExceptionHandler(InvalidSortFieldException.class)

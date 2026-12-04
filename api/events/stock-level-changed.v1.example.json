@@ -1,0 +1,11 @@
+{
+  "eventId": "39e60378-56be-49cc-8957-0349e1ed21e9",
+  "type": "StockLevelChanged",
+  "version": 1,
+  "occurredAt": "2026-12-03T10:15:30Z",
+  "productId": "653cb92f-2a85-4c70-bef0-d0662d38c99a",
+  "stockVersion": 1,
+  "payload": {
+    "available": 12
+  }
+}

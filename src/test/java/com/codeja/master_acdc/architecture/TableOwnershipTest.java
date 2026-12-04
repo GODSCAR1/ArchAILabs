@@ -32,6 +32,8 @@ class TableOwnershipTest {
   static final Map<String, String> OWNER =
       Map.ofEntries(
           Map.entry("stock", "inventory"),
+          // Publicación del stock por eventos (lab S24, ADR 0020)
+          Map.entry("inventory_stock_outbox", "inventory"),
           Map.entry("orders", "ordering"),
           Map.entry("order_lines", "ordering"),
           Map.entry("customers", "ordering"),

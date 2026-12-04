@@ -19,5 +19,8 @@ decisión.
 | [0015](0015-stock-insuficiente-tras-el-cobro.md) | Stock insuficiente tras el cobro: el cliente elige en 48 h y las roturas parciales se anulan por línea | aceptado (negocio: Oscar Torrens) | escenarios del change `handle-stock-shortage-after-payment` |
 | [0016](0016-efectos-sincronos-de-liberacion-y-alta-de-cliente.md) | Liberación de stock y alta de cliente como efectos síncronos catalogados (amplía el 0014) | aceptado | `ContextMapTest`, `validate` de Structurizr |
 | [0017](0017-separacion-en-servicios-y-llamadas-sincronas.md) | Separación en catalog-service, payments-service, gateway y raíz como ordering-service; interacciones síncronas con timeout y estrategia de fallo; el stock lo empuja Inventario | aceptado | tests de WireMock y del gateway, Spectral y oasdiff |
+| [0018](0018-cqrs-en-ordering.md) | CQRS en Pedidos: comandos en PostgreSQL, consultas desde vistas MongoDB proyectadas desde el outbox (desde el lab S24, por `ordering.order-events`) | aceptado, enmendado | proyectores, runners y reconstrucción (lab S21), `OrderingReadModelArchitectureTest` |
+| [0019](0019-datos-personales-en-eventos-de-pedidos.md) | `OrderPlaced` lleva `customerId` y `customerName` en `ordering.order-events` con `retention.ms=-1`; solo los usan las proyecciones internas de ordering | aceptado | `OrderEventsContractDocumentationTest` |
+| [0020](0020-publicacion-de-stock-por-eventos.md) | Inventario publica el saldo absoluto y versionado en `inventory.stock-levels` (compactado) desde su propio outbox; se retiran el PUT de stock y el outbox de confirmación (sustituye las filas de stock del 0017) | aceptado | escenarios de `publish-stock-levels-to-kafka`, `TableOwnershipTest`, `CatalogSecurityMatrixIT` |
 
 Mapa de contextos y glosario: `docs/domain/`.

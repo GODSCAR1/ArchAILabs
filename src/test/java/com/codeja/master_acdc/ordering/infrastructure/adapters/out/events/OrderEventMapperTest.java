@@ -107,7 +107,8 @@ class OrderEventMapperTest {
     var amount = new java.math.BigDecimal("25.30");
     var row =
         OrderEventMapper.toRow(
-            new OrderConfirmed(UUID.randomUUID(), List.of(product), 3, NOW, amount));
+            new OrderConfirmed(
+                UUID.randomUUID(), List.of(new OrderLine(product, 2)), 3, NOW, amount));
     var payload = JSON.readTree(row.payload());
     assertThat(row.type()).isEqualTo("order.confirmed.v1");
     assertThat(row.version()).isEqualTo(3);
@@ -124,7 +125,8 @@ class OrderEventMapperTest {
   void should_omit_fixed_amount_when_confirmation_is_legacy() {
     var row =
         OrderEventMapper.toRow(
-            new OrderConfirmed(UUID.randomUUID(), List.of(product), 3, NOW, null));
+            new OrderConfirmed(
+                UUID.randomUUID(), List.of(new OrderLine(product, 2)), 3, NOW, null));
     var payload = JSON.readTree(row.payload());
     assertThat(payload.has("fixedAmount")).isFalse();
     assertThat(payload.path("toStatus").asText()).isEqualTo("PAID");
@@ -134,7 +136,7 @@ class OrderEventMapperTest {
   void should_accept_old_representations_without_inventing_metadata_when_consuming_old_events() {
     String id = UUID.randomUUID().toString();
     var confirmed =
-        JSON.readValue("{\"orderId\":\"" + id + "\",\"productIds\":[]}", OrderConfirmed.class);
+        JSON.readValue("{\"orderId\":\"" + id + "\",\"lines\":[]}", OrderConfirmed.class);
     var cancelled =
         JSON.readValue("{\"orderId\":\"" + id + "\",\"lines\":[]}", OrderCancelled.class);
     assertThat(confirmed.aggregateVersion()).isNull();

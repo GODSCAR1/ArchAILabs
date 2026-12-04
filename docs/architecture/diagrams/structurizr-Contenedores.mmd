@@ -46,6 +46,8 @@ graph LR
       style 24 fill:#ffffff,stroke:#444444,color:#444444
       25[("<div style='font-weight: bold'>Archivos locales</div><div style='font-size: 70%; margin-top: 0px'>[Container: Sistema de archivos local]</div><div style='font-size: 80%; margin-top:10px'>Contiene archivos de<br />exportación que lee exports.</div>")]
       style 25 fill:#ffffff,stroke:#444444,color:#444444
+      26["<div style='font-weight: bold'>Kafka</div><div style='font-size: 70%; margin-top: 0px'>[Container: Apache Kafka 4.2.1]</div><div style='font-size: 80%; margin-top:10px'>Conserva indefinidamente el<br />historial de pedidos<br />ordering.order-events, sin<br />compactación.</div>"]
+      style 26 fill:#ffffff,stroke:#444444,color:#444444
     end
 
     3-. "<div>Gestiona mercancía y prepara<br />pedidos</div><div style='font-size: 70%'>[Protocolo por definir]</div>" .->12
@@ -78,5 +80,6 @@ graph LR
     12-- "<div>Solicita autorización de pago<br />con JWT del usuario</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->20
     20-- "<div>Registra autorizaciones en su<br />esquema</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->21
     20-- "<div>Obtiene claves públicas JWKS</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->12
+    12-- "<div>Declara y administra el topic<br />ordering.order-events</div><div style='font-size: 70%'>[Protocolo Kafka]</div>" -->26
 
   end

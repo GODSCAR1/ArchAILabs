@@ -74,7 +74,10 @@ class IntegrationTestInfrastructureIT extends IntegrationTest {
     assertThat(jdbc.queryForObject("select count(*) from stock", Long.class)).isEqualTo(1);
     assertThat(mongo.getDb().getName()).isEqualTo("ordering");
     assertThat(mongo.getCollection("cleanup_probe").countDocuments()).isEqualTo(1);
-    jdbc.update("update projection_checkpoint set last_event_id = 42");
+    // Lab S24 paso 9: las proyecciones consumen Kafka y ya no siembran checkpoints; la tabla sigue
+    // existiendo (expandir-contraer) y la limpieza la vacía como cualquier otra.
+    jdbc.update(
+        "insert into projection_checkpoint (projection_name, last_event_id) values ('probe', 42)");
     jdbc.update(
         """
         insert into projection_failure (event_id, projection_name, error, failed_at)
@@ -89,8 +92,8 @@ class IntegrationTestInfrastructureIT extends IntegrationTest {
   void should_clean_all_stores_when_next_test_starts() {
     assertThat(jdbc.queryForObject("select count(*) from stock", Long.class)).isZero();
     assertThat(mongo.getCollection("cleanup_probe").countDocuments()).isZero();
-    assertThat(jdbc.queryForList("select last_event_id from projection_checkpoint", Long.class))
-        .containsExactlyInAnyOrder(0L, 0L);
+    assertThat(jdbc.queryForObject("select count(*) from projection_checkpoint", Integer.class))
+        .isZero();
     assertThat(jdbc.queryForObject("select count(*) from projection_failure", Integer.class))
         .isZero();
     assertThat(jdbc.queryForObject("select count(*) from outbox_event", Integer.class)).isZero();

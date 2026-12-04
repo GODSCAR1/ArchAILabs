@@ -11,3 +11,6 @@ services:
   redis-catalog:
     ports:
       - "127.0.0.1:6380:6379"
+  kafka:
+    ports:
+      - "127.0.0.1:9092:9092"

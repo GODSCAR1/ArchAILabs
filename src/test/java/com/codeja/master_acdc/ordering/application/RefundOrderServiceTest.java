@@ -48,7 +48,7 @@ class RefundOrderServiceTest {
     assertThat(refunded.lines()).isEqualTo(order.lines());
     verify(orders).findVisibleById(id, OrderReadScope.Global.INSTANCE);
     verify(orders).refundIfRefundable(id, 2);
-    verify(events).publish(List.of(new OrderRefunded(id, 2, NOW, status)));
+    verify(events).publish(List.of(new OrderRefunded(id, order.lines(), 2, NOW, status)));
     verifyNoMoreInteractions(orders);
   }
 

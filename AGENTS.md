@@ -228,7 +228,7 @@ Spring Security 7 — APIs eliminadas (no las uses aunque aparezcan en ejemplos 
 - Antes de dar por terminado el encargo de la persona (no cada casilla de `tasks.md`): `bash ./verify-quality.sh --fast` en verde; resume su resultado (la salida completa queda en el log). Entre tareas de un mismo encargo, ejecuta solo los tests de la tarea.
 - Si Verify falla: corrige la CAUSA indicada (archivo, línea, regla).
 - PROHIBIDO para ponerlo en verde: desactivar reglas, bajar umbrales, `@Disabled`, borrar o debilitar tests, excluir archivos, `git commit --no-verify`.
-- PROHIBIDO editar `config/`, `.mvn/`, `.claude/`, `.opencode/`, `.github/`, `pom.xml` (incluye dependencias nuevas), `.env*`, `verify-quality.sh`, `scripts/`, `semgrep-rules/`, `.semgrepignore`, `.gitleaks.toml`, `gitleaks-baseline.json`, `.acdc/open-findings.md`, `lefthook.yml`, `openspec/config.yaml`, `src/main/resources/application*`, `CatalogSchemaValidator.java`, `CacheTtlPolicy.java`, `ProductDetailCache.java`, `HttpSecurityConfiguration.java`, `JwtTokenAdapter.java`, `JwtDecoderFactory.java`, `SessionVersionValidator.java`, `Role.java`, las reglas de ArchUnit (`src/test/java/com/codeja/master_acdc/arch/` y `architecture/`), `src/test/resources/archunit.properties`, `src/test/resources/archunit_store/`, los ADR (`docs/adr/`), el mapa de contextos (`docs/domain/context-map.md`) y, en todos los servicios, sus `pom.xml`, `application*` y reglas de ArchUnit. Lab S23: también `.spectral.yaml` (reglas de los contratos) y, en el gateway, `GatewayRoutes.java`, `GatewaySecurity.java` y `GatewayIdentityHeadersFilter.java` (rutas, seguridad y cabeceras de identidad), además de su `application.yaml`. Si hace falta, detente y pide permiso a una persona.
+- PROHIBIDO editar `config/`, `.mvn/`, `.claude/`, `.opencode/`, `.github/`, `pom.xml` (incluye dependencias nuevas), `.env*`, `verify-quality.sh`, `scripts/`, `semgrep-rules/`, `.semgrepignore`, `.gitleaks.toml`, `gitleaks-baseline.json`, `.acdc/open-findings.md`, `lefthook.yml`, `openspec/config.yaml`, `src/main/resources/application*`, `CatalogSchemaValidator.java`, `CacheTtlPolicy.java`, `ProductDetailCache.java`, `HttpSecurityConfiguration.java`, `JwtTokenAdapter.java`, `JwtDecoderFactory.java`, `SessionVersionValidator.java`, `Role.java`, las reglas de ArchUnit (`src/test/java/com/codeja/master_acdc/arch/` y `architecture/`), `src/test/resources/archunit.properties`, `src/test/resources/archunit_store/`, los ADR (`docs/adr/`), el mapa de contextos (`docs/domain/context-map.md`) y, en todos los servicios, sus `pom.xml`, `application*` y reglas de ArchUnit. Lab S23: también `.spectral.yaml` (reglas de los contratos) y, en el gateway, `GatewayRoutes.java`, `GatewaySecurity.java` y `GatewayIdentityHeadersFilter.java` (rutas, seguridad y cabeceras de identidad), además de su `application.yaml`. Lab S24 paso 11: también los contratos de eventos (`api/events/`), las aceptaciones de oasdiff (`<servicio>/api/oasdiff-accepted.txt`) y los manejadores de errores de los consumidores de Kafka (`OrderProjectionsConsumerConfiguration.java` y `OrderEventsDeadLetters.java` en ordering, `OrderEventsConsumerConfiguration.java` en catalog-service). Si hace falta, detente y pide permiso a una persona.
 - Ventana acotada (lab S23): si `.acdc/protected-window.txt` lista rutas, una persona te autoriza a editar ESAS rutas exactas, y solo para la tarea que indica su cabecera. El harness lo respeta. Cambios mínimos y justificados, sin relajar reglas ni aserciones ajenas a la tarea; la persona revisa cada diff y cierra la ventana (la vacía). El fichero solo lo edita una persona. Borrar un directorio que contiene una ruta protegida de la ventana también está cubierto. (verificador: plugin y `protect-verify.sh`; `verify-quality.sh --full` falla con la ventana abierta)
 
 ## graphify
@@ -253,13 +253,68 @@ Spring Security 7 — APIs eliminadas (no las uses aunque aparezcan en ejemplos 
   todos los IT de `ordering` e `identity` antes de darse por terminado: el `--fast` solo corre el gate de
   identity y la caracterización, y en el lab S21 cuatro IT rotos solo aparecieron en el `--full`.
 
+## Eventos de Pedidos y relay Kafka (lab S24)
+
+Referencia: [docs/events.md](docs/events.md).
+
+- `KafkaTemplate` y el envío a Kafka solo viven en `ordering.infrastructure.adapters.out.messaging`;
+  `config` declara el `ProducerFactory` y el relay crea su `KafkaTemplate`. `domain` y
+  `application` no dependen de `org.apache.kafka..` ni `org.springframework.kafka..`.
+  (verificador: `OrderingKafkaArchitectureTest`, `ArchitectureTest`)
+- Pendiente significa `message IS NOT NULL AND published_at IS NULL`. El relay reclama con
+  `FOR UPDATE SKIP LOCKED`, excluye una versión posterior mientras otra anterior del mismo pedido
+  siga pendiente, envía con clave `orderId`, espera la confirmación y marca `published_at` en la
+  misma transacción. Una fila sin `message` (historia anterior a V15 o reembolsos anteriores al paso 10)
+  no es pendiente ni bloquea versiones posteriores.
+- `event_id` se genera una sola vez al persistir y no cambia entre reintentos. La entrega es al
+  menos una vez: un fallo después del envío puede reenviar el mismo mensaje y los consumidores
+  deducen duplicados por `eventId`.
+- Una confirmación sin `fixedAmount` revierte la transacción. No se completa un evento leyendo
+  tablas ni otros servicios.
+- Las filas anteriores a V15 no se reenvían al topic; las proyecciones las cubren con la pasada legada.
+- Las proyecciones de CQRS consumen el topic con `@KafkaListener` solo en
+  `ordering.infrastructure.adapters.in.messaging`, con un grupo fijo por vista
+  (`order-summary-projector`, `order-detail-projector`, `daily-sales-projector`). La idempotencia la
+  garantizan los proyectores (filtro de versión y contribución por pedido), así que reaplicar un
+  evento es inofensivo. `LegacyOrderProjectionPass` procesa solo las filas con `message IS NULL` y
+  no guarda estado ni checkpoint; la dispara `shop.projections.legacy-rebuild-on-startup`.
+  (verificador: `OrderingKafkaArchitectureTest`, `LegacyOrderProjectionPassIT`)
+- Errores de los consumidores: un mensaje ilegible o rechazado por el mapper va a
+  `ordering.order-events-dlt` sin reintentos; un fallo de infraestructura (Mongo caído) se reintenta
+  sin límite y nunca va al DLT. La configuración es zona protegida. (verificador: `OrderEventsDeadLetterIT`,
+  `OrderProjectionRunnerIT`, `DailySalesProjectionRunnerIT`)
+- Plantillas: un relay nuevo copia `OutboxKafkaRelay` (bloqueo durante el envío, pendiente por `message`,
+  orden por clave); un listener nuevo copia `OrderSummaryProjectionListener` (solo traduce y llama al
+  puerto, grupo propio, sin transacción ni lógica). Un tipo o versión de evento nuevo empieza por su
+  esquema y su ejemplo en `api/events/` (zona protegida: tarea PERSONA) y su fila en `docs/events.md`.
+
+## Stock de Inventario y relay Kafka (ADR 0020)
+
+Referencia: [docs/events.md](docs/events.md).
+
+- El saldo absoluto se publica en `inventory.stock-levels` con clave `productId`, seis particiones
+  y `cleanup.policy=compact`. Cero es un mensaje normal, nunca un tombstone.
+- `StockRepositoryAdapter` captura cada cambio real de `available`: incrementa
+  `stock.stock_version` e inserta en `inventory_stock_outbox` en la misma transacción. `save`,
+  `discountIfAvailable` y `release` son los caminos cubiertos; una escritura sin cambio no
+  incrementa versión ni registra evento. `inventory_stock_outbox` pertenece a Inventario.
+- `InventoryStockKafkaRelay` vive en `inventory.infrastructure.adapters.out.messaging`; `config`
+  declara el `ProducerFactory`. Reclama con `FOR UPDATE SKIP LOCKED`, excluye versiones inferiores
+  pendientes del mismo producto, espera ACK y marca `published_at` en la misma transacción.
+- `StockProjection` vuelve a encolar el saldo y la versión actuales sin incrementar la versión;
+  `StockReconciliationJob` sigue siendo la red de seguridad por lotes.
+- La confirmación de un pedido no publica stock: se retiró el flujo `order_confirmation_outbox`
+  (escritura, relay y scheduler). La tabla se conserva con su histórico.
+- Los fallos permanentes de la proyección de Catálogo (`StockLevelEventRejectedException`) van a
+  `inventory.stock-levels-dlt` sin reintentos; la proyección es idempotente por `stockVersion`.
+
 ## Clientes HTTP entre servicios
 
 Referencia: [ADR 0017](docs/adr/0017-separacion-en-servicios-y-llamadas-sincronas.md).
 
 - Plantilla: interfaz `@HttpExchange` con visibilidad de paquete en `infrastructure/adapters/out/<servicio>`, DTOs propios del consumidor y grupo `spring.http.serviceclient.<grupo>` con `base-url`, `connect-timeout` y `read-timeout`; el adaptador implementa un puerto de salida. Referencias reales: `CatalogClient` + `CatalogOrderAmountCalculator` y `PaymentsClient` + `PaymentsAdapter`. Hoy ambas interfaces son públicas para que las configure otro paquete, y pagos configura el grupo mediante `PaymentConfiguration` y `shop.payments.*`, no mediante esas propiedades; no confundir esas diferencias con la plantilla. (verificador de la frontera del core: `core_does_not_depend_on_http_clients`)
-- Traduce errores por estado HTTP y, cuando corresponda, por `type` del `ProblemDetail`, nunca por `detail`; no registres cuerpos remotos. Ejecuta la llamada sin una transacción de base de datos abierta. (verificadores: `CatalogOrderAmountCalculatorIT`, `PaymentsAdapterIT`, `StockPublicationLoggingIT`, `ConfirmationTransactionBoundaryIT`)
-- Prueba cada adaptador con WireMock: 200, 4xx de negocio, 4xx inesperado, 5xx, lentitud y conexión reiniciada; no atribuyas cobertura a un test que no incluya el caso. (verificadores existentes: `CatalogOrderAmountCalculatorIT`, `PaymentsAdapterIT`, `StockProjectionIT`)
+- Traduce errores por estado HTTP y, cuando corresponda, por `type` del `ProblemDetail`, nunca por `detail`; no registres cuerpos remotos. Ejecuta la llamada sin una transacción de base de datos abierta. (verificadores: `CatalogOrderAmountCalculatorIT`, `PaymentsAdapterIT`, `ConfirmationTransactionBoundaryIT`)
+- Prueba cada adaptador con WireMock: 200, 4xx de negocio, 4xx inesperado, 5xx, lentitud y conexión reiniciada; no atribuyas cobertura a un test que no incluya el caso. (verificadores existentes: `CatalogOrderAmountCalculatorIT`, `PaymentsAdapterIT`)
 - Mantén los contratos generados al día y compatibles; no edites a mano `api/openapi.yaml`. (verificador: gate de contratos de `verify-quality.sh --full`: diff, Spectral y oasdiff)
 
 Dependencias síncronas actuales (timeouts de conexión / lectura):
@@ -268,8 +323,6 @@ Dependencias síncronas actuales (timeouts de conexión / lectura):
 |---|---|---|---|
 | ordering-service → catalog-service | Precios al confirmar | 500 ms / 2 s (`catalog`) | 404 `product-not-found` o precio ausente → 422 `payment-price-unavailable`; otro 4xx → 500 `catalog-call-failed`; 5xx o fallo de transporte → 503 `catalog-unavailable` con `Retry-After: 1`. |
 | ordering-service → payments-service | Autorizar cobro | 2 s / 2 s (`shop.payments.timeout`) | Rechazo 402/409 reconocido → 402 `payment-declined`; timeout → 504 `payment-timeout`; otros fallos → 502 `payment-unavailable`. |
-| ordering-service (relay) → catalog-service | Publicar stock tras confirmación | 500 ms / 2 s (`catalog-stock`) | El outbox queda pendiente y el relay reintenta en la siguiente pasada. |
-| ordering-service (reconciliación de Inventario) → catalog-service | Publicar stock periódicamente | 500 ms / 2 s (`catalog-stock`) | Catálogo conserva el último valor hasta una pasada posterior. |
 | catalog-service, payments-service y gateway → ordering-service (Identidad) | Obtener JWKS para validar JWT | Sin timeout JWKS explícito en sus archivos de configuración; no asumir los del proxy. | Con clave en caché se sigue validando; sin clave disponible, 401. |
 | gateway → ordering-service | Pedidos, autenticación, reservas, administración y usuarios | 1 s / 5 s (`gateway/src/main/resources/application.yaml`) | Propaga la respuesta del servicio; timeout → 504 `gateway-timeout`, fallo de conexión → 503 `service-unavailable`. |
 | gateway → catalog-service | Productos | 1 s / 5 s (gateway) | Propaga la respuesta del servicio; timeout → 504 `gateway-timeout`, fallo de conexión → 503 `service-unavailable`. |

@@ -101,12 +101,6 @@ class PaymentFailureCheckoutIT extends IntegrationTest {
             1,
             postRequestedFor(urlEqualTo("/authorizations"))
                 .withHeader("Idempotency-Key", equalTo("order-" + order + "-0")));
-    assertThat(
-            jdbc.queryForObject(
-                "select count(*) from order_confirmation_outbox where order_id = ?",
-                Integer.class,
-                order))
-        .isZero();
   }
 
   private void newOrder(UUID customer) {

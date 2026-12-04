@@ -41,8 +41,7 @@ public class CatalogSecurityConfiguration {
       HttpSecurity http,
       NimbusJwtDecoder decoder,
       CatalogSecurityProblems problems,
-      @Value("${shop.jwt.audience}") String userAudience,
-      @Value("${shop.jwt.service-audience}") String serviceAudience)
+      @Value("${shop.jwt.audience}") String userAudience)
       throws Exception {
     JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
     converter.setJwtGrantedAuthoritiesConverter(CatalogSecurityConfiguration::authorities);
@@ -59,13 +58,11 @@ public class CatalogSecurityConfiguration {
                         "/api/categories/**",
                         "/actuator/health")
                     .permitAll()
+                    // Lab S24 (ADR 0020): el stock llega por inventory.stock-levels; la antigua
+                    // ruta de
+                    // escritura se deniega a todos, también al token de servicio.
                     .requestMatchers(HttpMethod.PUT, "/internal/catalog/stock")
-                    .access(
-                        (authentication, context) ->
-                            new AuthorizationDecision(
-                                hasAudience(authentication.get(), serviceAudience)
-                                    && authentication.get().getAuthorities().stream()
-                                        .anyMatch(a -> "ROLE_SERVICE".equals(a.getAuthority()))))
+                    .denyAll()
                     .anyRequest()
                     .access(
                         (authentication, context) ->
