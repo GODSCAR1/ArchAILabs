@@ -100,6 +100,9 @@ export default {
     const statusFile = path.join(statusDir, "verify-status.json")
     const logFile = path.join(statusDir, "verify.log")
     let verifyQueue: Promise<void> = Promise.resolve()  // ver verify()
+    // Lab S24: sesiones cuyo turno en curso lo inició el informe de Verify (wake). Los intentos solo cuentan
+    // reanudaciones automáticas seguidas: un turno que abre la persona vuelve a empezar en 1/3.
+    const wokenByVerify = new Set<string>()
 
     // Guía dura: zona protegida (≈ PreToolUse)
     await ctx.tool.hook("execute.before", (event: any) => {
@@ -218,6 +221,7 @@ export default {
           sessionID: id, text, description: "AC/DC Verify", delivery: "queue", resume: true,
         })
         pending.delete(id)  // ya va en la conversación: no se repite en el contexto
+        wokenByVerify.add(id)
       } catch (err) {
         console.error("AC/DC: no pude reanudar la sesión con el informe de Verify", err)
       }
@@ -267,7 +271,7 @@ export default {
         if (changes.stdout.trim() === "") { finished = true; return }
 
         fs.mkdirSync(statusDir, { recursive: true })
-        fs.writeFileSync(logFile, `[AC/DC] Verify iniciado ${startedAt} (sesión ${id}, carpeta ${directory}, plugin lab S24 v3)\n`)
+        fs.writeFileSync(logFile, `[AC/DC] Verify iniciado ${startedAt} (sesión ${id}, carpeta ${directory}, plugin lab S24 v4)\n`)
         writeStatus({ state: "running", step, startedAt, sessionID: id })
 
         // Formato determinista al final, sobre el estado completo; luego Verify
@@ -287,6 +291,7 @@ export default {
           pending.delete(id)
           return
         }
+        if (!wokenByVerify.delete(id)) attempts.delete(id)  // turno de la persona: cuenta nueva
         const n = (attempts.get(id) ?? 0) + 1
         attempts.set(id, n)
         const report = (r.stdout + r.stderr).slice(-3000)
