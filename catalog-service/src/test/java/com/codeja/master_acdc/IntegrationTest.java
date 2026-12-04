@@ -2,6 +2,7 @@ package com.codeja.master_acdc;
 
 import com.codeja.master_acdc.catalog.domain.port.ProductEditingRepository;
 import com.codeja.master_acdc.catalog.domain.port.ProductRepository;
+import com.codeja.master_acdc.catalog.domain.port.ProjectStock;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,6 +36,10 @@ public abstract class IntegrationTest {
   static final String INTEGRATION_STORES = "integration-stores";
   @MockitoSpyBean protected ProductRepository spiedProducts;
   @MockitoSpyBean protected ProductEditingRepository spiedProductEditing;
+  // Lab S24 (ADR 0020): spy común del puerto de proyección de stock, para que los IT del consumidor
+  // de
+  // inventory.stock-levels simulen fallos transitorios sin añadir configuración (otro contexto).
+  @MockitoSpyBean protected ProjectStock spiedStock;
 
   @Autowired private MongoTemplate cleanupMongo;
   @Autowired private StringRedisTemplate cleanupRedis;

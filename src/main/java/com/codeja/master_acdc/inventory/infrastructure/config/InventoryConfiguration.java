@@ -14,6 +14,7 @@ import com.codeja.master_acdc.inventory.infrastructure.adapters.out.persistence.
 import com.codeja.master_acdc.inventory.infrastructure.adapters.out.persistence.StockRepositoryAdapter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -25,8 +26,9 @@ public class InventoryConfiguration {
    * dos beans de la misma clase rompen cualquier inyección por tipo concreto.
    */
   @Bean
-  public StockRepositoryAdapter stockRepository(StockJpaRepository stockJpaRepository) {
-    return new StockRepositoryAdapter(stockJpaRepository);
+  public StockRepositoryAdapter stockRepository(
+      StockJpaRepository stockJpaRepository, JdbcTemplate jdbc) {
+    return new StockRepositoryAdapter(stockJpaRepository, jdbc);
   }
 
   @Bean

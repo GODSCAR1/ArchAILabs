@@ -1,8 +1,9 @@
-# Eventos de Pedidos
+# Eventos de integración
 
-Contrato de integración versionado de los eventos de Pedidos, su topic y la correspondencia con
-las proyecciones del ADR 0018. La decisión sobre datos personales está en el
-[ADR 0019](adr/0019-datos-personales-en-eventos-de-pedidos.md).
+Contrato de integración versionado de los eventos de Pedidos y de stock, sus topics y la
+correspondencia con las proyecciones del ADR 0018. La decisión sobre datos personales está en el
+[ADR 0019](adr/0019-datos-personales-en-eventos-de-pedidos.md); la publicación de stock en el
+[ADR 0020](adr/0020-publicacion-de-stock-por-eventos.md).
 
 ## Topic
 
@@ -123,3 +124,73 @@ Estos cinco tipos no bastan por sí solos para reconstruir todo el histórico:
 Tampoco se incluyen en esta entrega los consumidores, el DLT, el replay histórico completo, la
 publicación de reembolsos ni la migración de las proyecciones a Kafka. La serialización de eventos
 reales, el relay del outbox y el contrato del productor sí están cubiertos por los tests.
+
+# Eventos de stock
+
+## Topic y contrato
+
+| Topic | Clave | Productor | Particiones | Retención | Consumidor | Tipo |
+|---|---|---|---|---|---|---|
+| `inventory.stock-levels` | `productId` | inventory (raíz) | 6 | `retention.ms=-1`, `retention.bytes=-1`, `cleanup.policy=compact`, sin `delete` | catalog-service, grupo `catalog-service-stock` | `StockLevelChanged` v1 |
+| `inventory.stock-levels-dlt` | misma que el origen | catalog-service | 6 | sin compactar | operación | mensajes rechazados |
+
+La declaración del topic vive en
+`src/main/java/com/codeja/master_acdc/inventory/infrastructure/config/InventoryStockKafkaConfiguration.java`
+y el DLT en
+`catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/config/OrderEventsConsumerConfiguration.java`.
+El contrato está en `api/events/stock-level-changed.v1.{schema,example}.json`; Catálogo guarda su
+propio ejemplo en `catalog-service/src/test/resources/events/`.
+
+```json
+{
+  "eventId": "39e60378-56be-49cc-8957-0349e1ed21e9",
+  "type": "StockLevelChanged",
+  "version": 1,
+  "occurredAt": "2026-12-03T10:15:30Z",
+  "productId": "653cb92f-2a85-4c70-bef0-d0662d38c99a",
+  "stockVersion": 1,
+  "payload": { "available": 12 }
+}
+```
+
+`available` es el saldo absoluto (0 es un valor normal y nunca un tombstone). `stockVersion` es un
+contador persistente por producto (`stock.stock_version`) que sube en uno con cada cambio real del
+saldo; no es la versión del contrato ni la de edición del producto. Una escritura que no cambia
+`available` no incrementa la versión ni registra evento.
+
+## Publicación y carga inicial
+
+`inventory_stock_outbox` es propiedad de Inventario. `StockRepositoryAdapter` captura cada cambio
+real de saldo en la misma transacción: reserva de pedidos, reserva directa, liberación y ajuste
+autorizado. Si falla la inserción, se revierte el cambio de saldo completo. `event_id`,
+`occurred_at` y `message` se generan una sola vez y no cambian en los reintentos.
+
+`InventoryStockKafkaRelay` reclama pendientes con `FOR UPDATE SKIP LOCKED`, excluye una versión
+mientras otra anterior del mismo producto siga pendiente, envía con clave `productId`, espera la
+confirmación del broker y marca `published_at` en la misma transacción. La entrega es al menos una
+vez; los consumidores deducen duplicados por versión. Una pasada publica como máximo una versión
+por producto y un lote acotado.
+
+La migración `V16__inventory_stock_publication.sql` añade `stock_version`, crea el outbox y encola
+un evento por cada saldo existente, incluido cero, con versión 1, dentro de la misma transacción.
+`StockReconciliationJob` se conserva como red de seguridad: reenlista el saldo y la versión
+actuales sin incrementarlos.
+
+## Consumo, DLT y replay
+
+Catálogo usa un container factory propio (`stockLevelEventsContainerFactory`), grupo
+`catalog-service-stock`, `auto-offset-reset=earliest`, deserializador propio sin cabeceras de tipo y
+el mismo `DefaultErrorHandler` que los eventos de Pedidos. El destino del DLT se resuelve por topic
+de origen: `ordering.order-events → ordering.order-events-dlt` e
+`inventory.stock-levels → inventory.stock-levels-dlt`. `StockLevelEventRejectedException` no se
+reintenta; un fallo transitorio se reintenta dos veces.
+
+La proyección usa un único `findAndModify` por evento sobre `catalog_products`: filtra por `_id` y
+`stockVersion` menor o ausente, fija `availableStock` y `stockVersion` juntos y devuelve la
+preimagen. Solo invalida la ficha si el saldo cambió; un duplicado, un valor viejo o un producto
+desconocido no crean documento ni invalidan caché. `stockVersion` es un metadato interno: no viaja
+en la ficha pública ni en el valor cacheado.
+
+El topic compactado conserva el último registro de cada producto. Reprocesar el grupo desde el
+principio es idempotente y reconstruir la disponibilidad con el último registro de cada producto
+—incluidos los agotados— no necesita versiones intermedias ni consultar Inventario.

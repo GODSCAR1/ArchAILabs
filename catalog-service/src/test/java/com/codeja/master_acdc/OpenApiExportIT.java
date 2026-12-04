@@ -33,7 +33,12 @@ class OpenApiExportIT extends IntegrationTest {
     assertThat(document).containsKey("openapi");
     Map<?, ?> paths = (Map<?, ?>) document.get("paths");
     assertThat(paths.containsKey("/internal/catalog/prices")).isTrue();
+    assertThat(paths.containsKey("/internal/catalog/products")).isTrue();
     assertThat(paths.containsKey("/api/products")).isTrue();
+    assertThat(paths.containsKey("/internal/catalog/stock")).isFalse();
+    Map<?, ?> components = (Map<?, ?>) document.get("components");
+    Map<?, ?> schemas = (Map<?, ?>) components.get("schemas");
+    assertThat(schemas.containsKey("StockRequest")).isFalse();
     Files.write(Path.of("target", "openapi.yaml"), yaml);
   }
 

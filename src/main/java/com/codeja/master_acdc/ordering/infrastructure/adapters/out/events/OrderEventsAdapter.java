@@ -7,7 +7,6 @@ import com.codeja.master_acdc.ordering.domain.event.OrderPaymentAbandoned;
 import com.codeja.master_acdc.ordering.domain.event.OrderPaymentStarted;
 import com.codeja.master_acdc.ordering.domain.event.OrderPlaced;
 import com.codeja.master_acdc.ordering.domain.event.OrderRefunded;
-import com.codeja.master_acdc.ordering.domain.model.OrderLine;
 import com.codeja.master_acdc.ordering.domain.port.PublishOrderEvents;
 import java.sql.Timestamp;
 import java.util.List;
@@ -49,25 +48,12 @@ public final class OrderEventsAdapter implements PublishOrderEvents {
           message == null ? null : JSON.writeValueAsString(message));
       switch (event) {
         case OrderCancelled cancelled -> publisher.publishEvent(cancelled);
-        case OrderConfirmed confirmed -> append(confirmed);
+        case OrderConfirmed ignored -> {}
         case OrderPlaced ignored -> {}
         case OrderPaymentStarted ignored -> {}
         case OrderPaymentAbandoned ignored -> {}
         case OrderRefunded ignored -> {}
       }
     }
-  }
-
-  private void append(OrderConfirmed event) {
-    UUID[] ids = event.lines().stream().map(OrderLine::productId).toArray(UUID[]::new);
-    jdbc.update(
-        """
-        insert into order_confirmation_outbox (id, order_id, product_ids) values (?, ?, ?)
-        """,
-        statement -> {
-          statement.setObject(1, UUID.randomUUID());
-          statement.setObject(2, event.orderId());
-          statement.setArray(3, statement.getConnection().createArrayOf("uuid", ids));
-        });
   }
 }

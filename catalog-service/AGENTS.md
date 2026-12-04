@@ -11,8 +11,8 @@ Catálogo es dueño de sus productos en MongoDB y usa Redis para la caché de fi
 persistencia de otros servicios ni usa JPA, Flyway o PostgreSQL.
 
 La API pública conserva la búsqueda y ficha de productos y la creación y edición autorizadas por
-`product:write`. Los contratos internos de precios y proyección de stock se implementan en el
-punto 2 del cambio `extract-catalog-service`; aún no están disponibles.
+`product:write`. El contrato interno de precios se implementa en el punto 2 del cambio
+`extract-catalog-service`; la escritura interna de stock se retiró en el lab S24 (ADR 0020).
 
 Ejecuta el pipeline desde `catalog-service/`:
 
@@ -39,3 +39,20 @@ mide con el aviso de `Rule violated` y no cambies el umbral.
   reintentan y van a `ordering.order-events-dlt`; los transitorios se reintentan dos veces.
 - La consulta de más vendidos lee solo la vista `product_sales_view`: no consulta pedidos ni usa el
   stock para decidir.
+
+## Eventos de stock (ADR 0020, `docs/events.md`)
+
+- `inventory.stock-levels` se consume con un container factory propio, grupo `catalog-service-stock`
+  y deserializador propio; no cambies el grupo ni el tipo por defecto del consumidor de Pedidos.
+  (verificador: `StockLevelConsumerConfigurationTest`)
+- La proyección es idempotente por `stockVersion`, distinta de `appliedEvents` para ventas: un único
+  `findAndModify` actualiza `availableStock` y `stockVersion` juntos solo si la versión recibida es
+  mayor que la guardada. Un duplicado, un valor viejo o un producto desconocido no crean documento
+  ni invalidan caché. (verificador: `CatalogStockProjectionIT`)
+- Un campo ausente no es cero: el mensaje usa tipos opcionales y el mapper rechaza los nulos. Un
+  tipo desconocido con `version` 1 se ignora; versión no soportada, clave incongruente o rangos
+  inválidos son fallos permanentes y van a `inventory.stock-levels-dlt` sin reintentos.
+- `stockVersion` es metadato interno: no viaja en la ficha pública ni en el valor cacheado
+  `ProductDetail`, y no cambia los índices de MongoDB.
+- El PUT `/internal/catalog/stock` ya no existe: la ruta se deniega y la disponibilidad se alimenta
+  solo por eventos.

@@ -82,10 +82,6 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/catalog/CatalogClient.java
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/catalog/CatalogProductsClient.java
         consultaPrecios = tienda.api.pedidos -> tienda.catalogo "Consulta precios al confirmar y captura nombres al crear, con JWT del usuario" "HTTP/JSON"
-        // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/persistence/OrderConfirmationRelay.java
-        relayStock = tienda.api.pedidos -> tienda.api.inventario "Solicita publicar el stock desde el relay" "inventory.api.StockProjection" "Deuda"
-        // src/main/java/com/codeja/master_acdc/inventory/infrastructure/adapters/out/http/CatalogStockClient.java
-        proyeccionStock = tienda.api.inventario -> tienda.catalogo "Publica stock con token de servicio" "HTTP/JSON" "Deuda"
         tienda.api.pedidos -> tienda.api.inventario "Reserva stock" "InventoryFacade.reserve (puerto publicado)"
         tienda.api.pedidos -> tienda.api.inventario "Libera stock desde OrderCancelledListener" "InventoryFacade.release (puerto publicado; evento Spring interno)" "Deuda"
         tienda.api.pedidos -> tienda.api.precios "Calcula el subtotal" "Shared kernel OrderPricing, PricingOrder y PricingLine"
@@ -101,10 +97,10 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         tienda.catalogo -> tienda.redis "Usa caché de fichas y distribuye invalidaciones" "RESP"
         // catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/config/CatalogSecurityConfiguration.java
         tienda.catalogo -> tienda.api.identidad "Obtiene claves públicas JWKS" "HTTP/JSON"
-        tienda.api.inventario -> tienda.postgres "Lee y escribe saldos y reservas" "JPA / JDBC"
+        tienda.api.inventario -> tienda.postgres "Lee y escribe saldos, versión y outbox de stock" "JPA / JDBC"
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/events/OrderEventsAdapter.java
         // src/main/java/com/codeja/master_acdc/ordering/application/OrderPaymentPhasesService.java
-        tienda.api.pedidos -> tienda.postgres "Lee y escribe pedidos, versiones, intentos e historial; el relay procesa solo el outbox de confirmaciones" "JPA / JDBC"
+        tienda.api.pedidos -> tienda.postgres "Lee y escribe pedidos, versiones, intentos e historial; el relay publica solo outbox_event" "JPA / JDBC"
         tienda.api.identidad -> tienda.postgres "Lee y escribe cuentas y tokens" "JPA / JDBC"
         tienda.api.identidad -> tienda.redisSesiones "Lee y publica versiones de sesión" "RESP"
         tienda.api.exportaciones -> tienda.archivos "Lee archivos de exportación" "Sistema de archivos"
@@ -118,6 +114,11 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         tienda.api.pedidos -> tienda.kafka "Declara y administra el topic ordering.order-events" "Protocolo Kafka"
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/messaging/OutboxKafkaRelay.java
         tienda.api.pedidos -> tienda.kafka "Publica los eventos pendientes del historial con clave orderId y entrega al menos una vez" "Protocolo Kafka"
+        // src/main/java/com/codeja/master_acdc/inventory/infrastructure/config/InventoryStockKafkaConfiguration.java
+        // src/main/java/com/codeja/master_acdc/inventory/infrastructure/adapters/out/messaging/InventoryStockKafkaRelay.java
+        tienda.api.inventario -> tienda.kafka "Declara y publica inventory.stock-levels con saldo absoluto, versión y clave productId" "Protocolo Kafka"
+        // catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/in/messaging/StockLevelEventsListener.java
+        tienda.catalogo -> tienda.kafka "Consume inventory.stock-levels con el grupo catalog-service-stock" "Protocolo Kafka"
     }
 
     views {
@@ -140,13 +141,11 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
             tienda.api.pedidos -> tienda.api.precios "Calcula el subtotal"
             tienda.api.pedidos -> tienda.postgres "Fija importe e inicia intento; guarda versión y OrderPaymentStarted en una transacción corta"
             tienda.api.pedidos -> tienda.pagos "Solicita autorización; la pasarela responde autorizado"
-            tienda.api.pedidos -> tienda.postgres "Registra PAID, versión y OrderConfirmed en ambos outboxes, en una transacción corta"
-            tienda.api.pedidos -> tienda.postgres "El relay programado lee el outbox"
-            relayStock "El relay solicita publicar la disponibilidad"
-            tienda.api.inventario -> tienda.postgres "Consulta el stock actual"
-            proyeccionStock "Inventario publica la disponibilidad"
-            tienda.catalogo -> tienda.mongo "Actualiza la disponibilidad visible"
-            tienda.api.pedidos -> tienda.postgres "El relay marca procesado el evento"
+            tienda.api.pedidos -> tienda.postgres "Registra PAID, versión y OrderConfirmed; no modifica stock ni escribe el outbox de confirmaciones"
+            tienda.api.inventario -> tienda.postgres "La reserva previa capturó saldo, versión y su evento en inventory_stock_outbox en la misma transacción"
+            tienda.api.inventario -> tienda.kafka "El relay de stock publica los saldos pendientes con clave productId"
+            tienda.catalogo -> tienda.kafka "Consume inventory.stock-levels con el grupo catalog-service-stock"
+            tienda.catalogo -> tienda.mongo "Actualiza disponibilidad y stockVersion solo si la versión es mayor; no invalida si el saldo no cambió"
             autoLayout lr
         }
         dynamic tienda.api "CheckoutRechazado" "Confirmación de compra: pago rechazado" {

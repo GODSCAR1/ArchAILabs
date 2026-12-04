@@ -54,7 +54,7 @@ public abstract class IntegrationTest {
   static final String INTEGRATION_STORES = "integration-stores";
   static final String TRUNCATE_DOMAIN =
       """
-      TRUNCATE TABLE customers, order_confirmation_outbox, order_lines, orders, outbox_event, projection_checkpoint, projection_failure, password_reset_token, refresh_token, stock, user_account
+      TRUNCATE TABLE customers, inventory_stock_outbox, order_confirmation_outbox, order_lines, orders, outbox_event, projection_checkpoint, projection_failure, password_reset_token, refresh_token, stock, user_account
       RESTART IDENTITY CASCADE
       """;
   @MockitoSpyBean protected Clock spiedClock;

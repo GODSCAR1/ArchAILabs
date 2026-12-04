@@ -20,6 +20,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Configuration
 public class OrderEventsRelayConfiguration {
   @Bean
+  @org.springframework.context.annotation.Primary
   public ProducerFactory<Object, Object> orderEventsProducerFactory(
       KafkaProperties kafkaProperties, KafkaConnectionDetails connectionDetails) {
     Map<String, Object> config = new HashMap<>(kafkaProperties.buildProducerProperties());
@@ -33,7 +34,7 @@ public class OrderEventsRelayConfiguration {
   public OutboxKafkaRelay outboxKafkaRelay(
       JdbcTemplate jdbc,
       PlatformTransactionManager manager,
-      ProducerFactory<Object, Object> producerFactory) {
+      @org.springframework.beans.factory.annotation.Qualifier("orderEventsProducerFactory") ProducerFactory<Object, Object> producerFactory) {
     return new OutboxKafkaRelay(
         jdbc,
         new TransactionTemplate(manager),

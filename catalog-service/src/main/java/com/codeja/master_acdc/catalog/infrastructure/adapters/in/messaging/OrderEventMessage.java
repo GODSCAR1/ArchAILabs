@@ -9,7 +9,7 @@ import org.jspecify.annotations.Nullable;
  * Sobre de integración deserializado de {@code ordering.order-events}. No declara {@code
  * customerId} ni {@code customerName}: Jackson ignora los campos desconocidos (ADR 0019).
  */
-public record OrderEventMessage(
+record OrderEventMessage(
     UUID eventId,
     String type,
     int version,

@@ -9,7 +9,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import com.codeja.master_acdc.IntegrationTest;
 import com.codeja.master_acdc.OrderBearer;
 import com.codeja.master_acdc.identity.domain.port.AccessTokenIssuer;
-import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -186,23 +185,31 @@ class OrderApiCharacterizationIT extends IntegrationTest {
     assertSingleOutboxRow(product, second);
   }
 
+  // Lab S24 (ADR 0020): confirmar ya no escribe order_confirmation_outbox (el stock se publica por
+  // eventos
+  // desde Inventario). La confirmación queda una sola vez en el historial de Pedidos, con su
+  // mensaje de
+  // integración, que lleva las líneas del pedido.
   private void assertSingleOutboxRow(UUID... productIds) {
     var rows =
         jdbc.query(
             """
-            select order_id, product_ids, created_at from order_confirmation_outbox
-            where order_id = ?
+            select aggregate_id, message::text as message, occurred_at from outbox_event
+            where aggregate_id = ? and event_type = 'order.confirmed.v1'
             """,
             (row, index) ->
                 new OutboxRow(
-                    row.getObject("order_id", UUID.class),
-                    List.of((UUID[]) row.getArray("product_ids").getArray()),
-                    row.getTimestamp("created_at") != null),
+                    row.getObject("aggregate_id", UUID.class),
+                    row.getString("message"),
+                    row.getTimestamp("occurred_at") != null),
             order);
     assertThat(rows).hasSize(1);
     assertThat(rows.getFirst().orderId()).isEqualTo(order);
-    assertThat(rows.getFirst().productIds()).containsExactlyInAnyOrder(productIds);
-    assertThat(rows.getFirst().hasCreatedAt()).isTrue();
+    assertThat(rows.getFirst().message()).isNotNull();
+    for (UUID productId : productIds) {
+      assertThat(rows.getFirst().message()).contains(productId.toString());
+    }
+    assertThat(rows.getFirst().hasOccurredAt()).isTrue();
   }
 
   @Test
@@ -463,5 +470,5 @@ class OrderApiCharacterizationIT extends IntegrationTest {
             .formatted(slug, title, status, detail, path));
   }
 
-  private record OutboxRow(UUID orderId, List<UUID> productIds, boolean hasCreatedAt) {}
+  private record OutboxRow(UUID orderId, String message, boolean hasOccurredAt) {}
 }

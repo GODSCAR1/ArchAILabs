@@ -17,11 +17,19 @@ public class StockJpaEntity {
   @Column(nullable = false)
   private int available;
 
+  @Column(name = "stock_version", nullable = false)
+  private long stockVersion;
+
   protected StockJpaEntity() {}
 
   public StockJpaEntity(UUID productId, int available) {
+    this(productId, available, 1);
+  }
+
+  public StockJpaEntity(UUID productId, int available, long stockVersion) {
     this.productId = productId;
     this.available = available;
+    this.stockVersion = stockVersion;
   }
 
   UUID productId() {
@@ -30,5 +38,14 @@ public class StockJpaEntity {
 
   int available() {
     return available;
+  }
+
+  long stockVersion() {
+    return stockVersion;
+  }
+
+  void update(int available, long stockVersion) {
+    this.available = available;
+    this.stockVersion = stockVersion;
   }
 }

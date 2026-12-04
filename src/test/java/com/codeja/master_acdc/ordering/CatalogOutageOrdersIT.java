@@ -45,12 +45,6 @@ class CatalogOutageOrdersIT extends IntegrationTest {
   void cleanFixtures() {
     jdbc.update(
         """
-        delete from order_confirmation_outbox
-        where order_id in (select id from orders where customer_id = ?)
-        """,
-        customer);
-    jdbc.update(
-        """
         delete from order_lines where order_id in (select id from orders where customer_id = ?)
         """,
         customer);

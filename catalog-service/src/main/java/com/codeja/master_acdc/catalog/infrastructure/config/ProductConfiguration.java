@@ -72,11 +72,15 @@ public class ProductConfiguration {
   }
 
   @Bean
+  public ProjectStock projectStock(MongoTemplate mongo) {
+    return new CatalogStockMongoAdapter(mongo);
+  }
+
+  @Bean
   public ProjectCatalogStockUseCase projectCatalogStockUseCase(
-      MongoTemplate mongo,
+      ProjectStock stock,
       ProductChangedPublisher publisher,
       PlatformTransactionManager transactionManager) {
-    ProjectStock stock = new CatalogStockMongoAdapter(mongo);
     ProjectCatalogStockService service = new ProjectCatalogStockService(stock, publisher);
     TransactionTemplate transaction = new TransactionTemplate(transactionManager);
     return levels -> transaction.executeWithoutResult(status -> service.project(levels));

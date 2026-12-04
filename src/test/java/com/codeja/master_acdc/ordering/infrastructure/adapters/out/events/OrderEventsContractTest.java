@@ -301,6 +301,7 @@ class OrderEventsContractTest {
         .filter(name -> !present.contains(name))
         .forEach(name -> failures.add("Falta " + name));
     present.stream()
+        .filter(name -> name.startsWith("order-"))
         .filter(name -> !expected.contains(name))
         .forEach(name -> failures.add("Huérfano " + name));
     CONTRACTS.forEach(

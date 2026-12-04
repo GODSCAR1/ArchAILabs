@@ -4,15 +4,17 @@ import com.codeja.master_acdc.catalog.domain.model.StockLevel;
 import com.codeja.master_acdc.catalog.domain.port.ProjectStock;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.UUID;
-import java.util.stream.Collectors;
-import org.springframework.data.mongodb.core.BulkOperations;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 
+/**
+ * Proyecta el saldo con una sola operación atómica por evento. Solo actualiza si la versión
+ * recibida es mayor que la guardada; un producto desconocido, un duplicado o un valor viejo no
+ * crean documento ni invalidan la caché (ADR 0020).
+ */
 public final class CatalogStockMongoAdapter implements ProjectStock {
   private final MongoTemplate mongo;
 
@@ -22,34 +24,31 @@ public final class CatalogStockMongoAdapter implements ProjectStock {
 
   @Override
   public List<String> update(List<StockLevel> levels) {
-    if (levels.isEmpty()) {
-      return List.of();
-    }
-    Map<UUID, Integer> available =
-        levels.stream()
-            .collect(Collectors.toMap(StockLevel::productId, StockLevel::available, (a, b) -> b));
-    Query query = Query.query(Criteria.where("_id").in(available.keySet()));
-    query.fields().include("_id").include("sku").include("availableStock");
-    var products =
-        mongo.query(CatalogProduct.class).as(CatalogProductIdView.class).matching(query).all();
-    if (products.isEmpty()) {
-      return List.of();
-    }
-    BulkOperations bulk = mongo.bulkOps(BulkOperations.BulkMode.UNORDERED, CatalogProduct.class);
-    List<String> skus = new ArrayList<>();
-    for (var product : products) {
-      int next = available.getOrDefault(product.id(), product.availableStock());
-      if (next == product.availableStock()) {
-        continue;
+    List<String> changed = new ArrayList<>();
+    for (StockLevel level : levels) {
+      CatalogProduct previous = apply(level);
+      if (previous != null && previous.availableStock() != level.available()) {
+        changed.add(previous.sku());
       }
-      bulk.updateOne(
-          Query.query(Criteria.where("_id").is(product.id())),
-          new Update().set("availableStock", next));
-      skus.add(product.sku());
     }
-    if (!skus.isEmpty()) {
-      bulk.execute();
-    }
-    return List.copyOf(skus);
+    return List.copyOf(changed);
+  }
+
+  private CatalogProduct apply(StockLevel level) {
+    Criteria versionIsOlderOrMissing =
+        new Criteria()
+            .orOperator(
+                Criteria.where("stockVersion").lt(level.stockVersion()),
+                Criteria.where("stockVersion").exists(false));
+    Query query =
+        Query.query(
+            new Criteria()
+                .andOperator(Criteria.where("_id").is(level.productId()), versionIsOlderOrMissing));
+    Update update =
+        new Update()
+            .set("availableStock", level.available())
+            .set("stockVersion", level.stockVersion());
+    return mongo.findAndModify(
+        query, update, FindAndModifyOptions.options().returnNew(false), CatalogProduct.class);
   }
 }

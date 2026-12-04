@@ -278,7 +278,7 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
       case CANCEL_OWN -> {
         change(expected.orders(), "id", own, "status", "CANCELLED");
         change(expected.orders(), "id", own, "version", 2);
-        change(expected.stock(), "product_id", product, "available", 12);
+        changeStock(expected.stock(), 12);
         assertOrderBody(body, own, "CANCELLED");
       }
       case REFUND -> {
@@ -287,7 +287,7 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
         assertOrderBody(body, paid, "REFUNDED");
       }
       case RESERVE -> {
-        change(expected.stock(), "product_id", product, "available", 8);
+        changeStock(expected.stock(), 8);
         assertThat(body.get("productId").asString()).isEqualTo(product.toString());
         assertThat(body.get("units").asInt()).isEqualTo(2);
         assertThat(body.get("available").asInt()).isEqualTo(8);
@@ -307,7 +307,7 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
     order.put("version", 1);
     expected.orders().add(order);
     expected.lines().add(Map.of("order_id", id, "product_id", product, "quantity", 2));
-    change(expected.stock(), "product_id", product, "available", 8);
+    changeStock(expected.stock(), 8);
     assertOrderBody(body, id, "PENDING");
   }
 
@@ -348,6 +348,16 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
                           .containsExactlyInAnyOrder("id", "email", "roles", "enabled"));
       default -> throw new IllegalArgumentException("Not a read: " + endpoint);
     }
+  }
+
+  // Lab S24 (ADR 0020): cada cambio real del saldo sube stock_version en uno (y encola el evento en
+  // inventory_stock_outbox, que no forma parte de este snapshot).
+  private void changeStock(List<Map<String, Object>> rows, int available) {
+    var row =
+        rows.stream().filter(r -> product.equals(r.get("product_id"))).findFirst().orElseThrow();
+    long version = ((Number) row.get("stock_version")).longValue();
+    change(rows, "product_id", product, "available", available);
+    change(rows, "product_id", product, "stock_version", version + 1);
   }
 
   private void change(
@@ -392,7 +402,7 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
             .andExpect(status().isCreated())
             .andReturn();
     var expected = new ArrayList<>(afterOrder.stock());
-    change(expected, "product_id", product, "available", 6);
+    changeStock(expected, 6);
     new Snapshot(afterOrder.orders(), afterOrder.lines(), expected, afterOrder.identity())
         .assertSame(snapshot());
     assertThat(json.readTree(reserved.getResponse().getContentAsString()).get("available").asInt())

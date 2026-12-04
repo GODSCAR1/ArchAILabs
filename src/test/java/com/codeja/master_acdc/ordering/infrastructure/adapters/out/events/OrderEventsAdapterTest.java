@@ -25,7 +25,6 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.PreparedStatementSetter;
 import tools.jackson.databind.json.JsonMapper;
 
 class OrderEventsAdapterTest {
@@ -54,7 +53,7 @@ class OrderEventsAdapterTest {
             NOW,
             new BigDecimal("25.30"));
     adapter.publish(List.of(event));
-    verify(jdbc).update(contains("order_confirmation_outbox"), any(PreparedStatementSetter.class));
+    verify(jdbc).update(contains("insert into outbox_event"), any(Object[].class));
     verifyNoInteractions(publisher);
   }
 
@@ -130,7 +129,6 @@ class OrderEventsAdapterTest {
     order.refund(NOW);
     adapter.publish(order.pullEvents());
     verify(jdbc, times(6)).update(contains("insert into outbox_event"), any(Object[].class));
-    verify(jdbc).update(contains("order_confirmation_outbox"), any(PreparedStatementSetter.class));
     verifyNoInteractions(publisher);
   }
 }

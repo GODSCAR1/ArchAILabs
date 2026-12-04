@@ -273,13 +273,33 @@ Referencia: [docs/events.md](docs/events.md).
 - Las filas anteriores a V15 se marcan como publicadas sin reenviarse; `payload`, proyecciones y
   relay HTTP de stock no cambian.
 
+## Stock de Inventario y relay Kafka (ADR 0020)
+
+Referencia: [docs/events.md](docs/events.md).
+
+- El saldo absoluto se publica en `inventory.stock-levels` con clave `productId`, seis particiones
+  y `cleanup.policy=compact`. Cero es un mensaje normal, nunca un tombstone.
+- `StockRepositoryAdapter` captura cada cambio real de `available`: incrementa
+  `stock.stock_version` e inserta en `inventory_stock_outbox` en la misma transacción. `save`,
+  `discountIfAvailable` y `release` son los caminos cubiertos; una escritura sin cambio no
+  incrementa versión ni registra evento. `inventory_stock_outbox` pertenece a Inventario.
+- `InventoryStockKafkaRelay` vive en `inventory.infrastructure.adapters.out.messaging`; `config`
+  declara el `ProducerFactory`. Reclama con `FOR UPDATE SKIP LOCKED`, excluye versiones inferiores
+  pendientes del mismo producto, espera ACK y marca `published_at` en la misma transacción.
+- `StockProjection` vuelve a encolar el saldo y la versión actuales sin incrementar la versión;
+  `StockReconciliationJob` sigue siendo la red de seguridad por lotes.
+- La confirmación de un pedido no publica stock: se retiró el flujo `order_confirmation_outbox`
+  (escritura, relay y scheduler). La tabla se conserva con su histórico.
+- Los fallos permanentes de la proyección de Catálogo (`StockLevelEventRejectedException`) van a
+  `inventory.stock-levels-dlt` sin reintentos; la proyección es idempotente por `stockVersion`.
+
 ## Clientes HTTP entre servicios
 
 Referencia: [ADR 0017](docs/adr/0017-separacion-en-servicios-y-llamadas-sincronas.md).
 
 - Plantilla: interfaz `@HttpExchange` con visibilidad de paquete en `infrastructure/adapters/out/<servicio>`, DTOs propios del consumidor y grupo `spring.http.serviceclient.<grupo>` con `base-url`, `connect-timeout` y `read-timeout`; el adaptador implementa un puerto de salida. Referencias reales: `CatalogClient` + `CatalogOrderAmountCalculator` y `PaymentsClient` + `PaymentsAdapter`. Hoy ambas interfaces son públicas para que las configure otro paquete, y pagos configura el grupo mediante `PaymentConfiguration` y `shop.payments.*`, no mediante esas propiedades; no confundir esas diferencias con la plantilla. (verificador de la frontera del core: `core_does_not_depend_on_http_clients`)
-- Traduce errores por estado HTTP y, cuando corresponda, por `type` del `ProblemDetail`, nunca por `detail`; no registres cuerpos remotos. Ejecuta la llamada sin una transacción de base de datos abierta. (verificadores: `CatalogOrderAmountCalculatorIT`, `PaymentsAdapterIT`, `StockPublicationLoggingIT`, `ConfirmationTransactionBoundaryIT`)
-- Prueba cada adaptador con WireMock: 200, 4xx de negocio, 4xx inesperado, 5xx, lentitud y conexión reiniciada; no atribuyas cobertura a un test que no incluya el caso. (verificadores existentes: `CatalogOrderAmountCalculatorIT`, `PaymentsAdapterIT`, `StockProjectionIT`)
+- Traduce errores por estado HTTP y, cuando corresponda, por `type` del `ProblemDetail`, nunca por `detail`; no registres cuerpos remotos. Ejecuta la llamada sin una transacción de base de datos abierta. (verificadores: `CatalogOrderAmountCalculatorIT`, `PaymentsAdapterIT`, `ConfirmationTransactionBoundaryIT`)
+- Prueba cada adaptador con WireMock: 200, 4xx de negocio, 4xx inesperado, 5xx, lentitud y conexión reiniciada; no atribuyas cobertura a un test que no incluya el caso. (verificadores existentes: `CatalogOrderAmountCalculatorIT`, `PaymentsAdapterIT`)
 - Mantén los contratos generados al día y compatibles; no edites a mano `api/openapi.yaml`. (verificador: gate de contratos de `verify-quality.sh --full`: diff, Spectral y oasdiff)
 
 Dependencias síncronas actuales (timeouts de conexión / lectura):
@@ -288,8 +308,6 @@ Dependencias síncronas actuales (timeouts de conexión / lectura):
 |---|---|---|---|
 | ordering-service → catalog-service | Precios al confirmar | 500 ms / 2 s (`catalog`) | 404 `product-not-found` o precio ausente → 422 `payment-price-unavailable`; otro 4xx → 500 `catalog-call-failed`; 5xx o fallo de transporte → 503 `catalog-unavailable` con `Retry-After: 1`. |
 | ordering-service → payments-service | Autorizar cobro | 2 s / 2 s (`shop.payments.timeout`) | Rechazo 402/409 reconocido → 402 `payment-declined`; timeout → 504 `payment-timeout`; otros fallos → 502 `payment-unavailable`. |
-| ordering-service (relay) → catalog-service | Publicar stock tras confirmación | 500 ms / 2 s (`catalog-stock`) | El outbox queda pendiente y el relay reintenta en la siguiente pasada. |
-| ordering-service (reconciliación de Inventario) → catalog-service | Publicar stock periódicamente | 500 ms / 2 s (`catalog-stock`) | Catálogo conserva el último valor hasta una pasada posterior. |
 | catalog-service, payments-service y gateway → ordering-service (Identidad) | Obtener JWKS para validar JWT | Sin timeout JWKS explícito en sus archivos de configuración; no asumir los del proxy. | Con clave en caché se sigue validando; sin clave disponible, 401. |
 | gateway → ordering-service | Pedidos, autenticación, reservas, administración y usuarios | 1 s / 5 s (`gateway/src/main/resources/application.yaml`) | Propaga la respuesta del servicio; timeout → 504 `gateway-timeout`, fallo de conexión → 503 `service-unavailable`. |
 | gateway → catalog-service | Productos | 1 s / 5 s (gateway) | Propaga la respuesta del servicio; timeout → 504 `gateway-timeout`, fallo de conexión → 503 `service-unavailable`. |

@@ -82,6 +82,39 @@ class OrderEventOutboxIT extends OrderEventSupport {
   }
 
   @Test
+  @DisplayName("Pago autorizado confirma pedido y proyecta stock")
+  void should_confirm_and_keep_stock_when_payment_is_authorized() throws Exception {
+    UUID id = create();
+
+    command(id, "confirmation")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.id").value(id.toString()))
+        .andExpect(jsonPath("$.status").value("PAID"))
+        .andExpect(jsonPath("$.customerId").doesNotExist());
+
+    assertHistory(id, "placed", "payment-started", "confirmed");
+    assertThat(stock()).isEqualTo(8);
+    assertThat(
+            jdbc.queryForObject(
+                """
+                select count(*) from outbox_event
+                where aggregate_id = ? and event_type = 'order.confirmed.v1'
+                """,
+                Integer.class,
+                id))
+        .isEqualTo(1);
+    // El saldo se proyecta desde la reserva de la creación, no desde la confirmación.
+    assertThat(
+            jdbc.queryForObject(
+                """
+                select count(*) from inventory_stock_outbox where product_id = ?
+                """,
+                Integer.class,
+                product))
+        .isEqualTo(1);
+  }
+
+  @Test
   @DisplayName("Cancelar un pedido pendiente registra su transición")
   void should_record_cancellation_when_pending_order_is_cancelled() throws Exception {
     UUID id = create();
@@ -105,14 +138,6 @@ class OrderEventOutboxIT extends OrderEventSupport {
   void should_keep_old_outbox_and_release_once_when_paid_order_is_cancelled() throws Exception {
     UUID id = create();
     command(id, "confirmation").andExpect(status().isOk());
-    assertThat(
-            jdbc.queryForObject(
-                """
-                select count(*) from order_confirmation_outbox where order_id = ?
-                """,
-                Integer.class,
-                id))
-        .isEqualTo(1);
     command(id, "cancellation").andExpect(status().isOk());
     command(id, "cancellation").andExpect(status().isConflict());
     assertThat(stock()).isEqualTo(10);

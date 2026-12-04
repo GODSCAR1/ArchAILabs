@@ -51,7 +51,8 @@ class CatalogSecurityMatrixIT extends IntegrationTest {
     EDIT_PRODUCT("PUT /api/products/{id}", 401, 403, 200, 403, 200, 403),
     PRICES("GET /internal/catalog/prices?ids={id}", 401, 200, 200, 200, 200, 403),
     PRODUCTS("GET /internal/catalog/products?ids={id}", 401, 200, 200, 200, 200, 403),
-    STOCK("PUT /internal/catalog/stock", 401, 403, 403, 403, 403, 204),
+    // Lab S24 (ADR 0020): ruta retirada y denegada a todos, también al token de servicio.
+    STOCK("PUT /internal/catalog/stock", 401, 403, 403, 403, 403, 403),
     HEALTH("GET /actuator/health", 200, 200, 200, 200, 200, 200);
 
     private final String label;

@@ -186,22 +186,6 @@ paths:
           description: OK
       tags:
       - catalog-internal-controller
-  /internal/catalog/stock:
-    put:
-      operationId: stock
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: array
-              items:
-                $ref: "#/components/schemas/StockRequest"
-        required: true
-      responses:
-        "204":
-          description: No Content
-      tags:
-      - catalog-internal-controller
 components:
   schemas:
     BestSellerResponse:
@@ -500,16 +484,3 @@ components:
           type: string
         skuSuffix:
           type: string
-    StockRequest:
-      type: object
-      properties:
-        available:
-          type: integer
-          format: int32
-          minimum: 0
-        productId:
-          type: string
-          format: uuid
-      required:
-      - available
-      - productId
