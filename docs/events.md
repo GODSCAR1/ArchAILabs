@@ -9,7 +9,7 @@ correspondencia con las proyecciones del ADR 0018. La decisión sobre datos pers
 
 | Topic | Clave | Productor | Particiones | Retención | Consumidores previstos | Tipos |
 |---|---|---|---|---|---|---|
-| `ordering.order-events` | `orderId` | ordering-service | 6 | `retention.ms=-1`, `retention.bytes=-1`, `cleanup.policy=delete`, sin compactación | catalog-service (`catalog-service`) y proyecciones de ordering (`order-summary-projector`, `order-detail-projector`, `daily-sales-projector`) | seis tipos de esta versión |
+| `ordering.order-events` | `orderId` | ordering-service | 6 | `retention.ms=-1`, `retention.bytes=-1`, `cleanup.policy=delete`, sin compactación | catalog-service (`catalog-service`) y proyecciones de ordering (`order-summary-projector`, `order-detail-projector`, `daily-sales-projector`) | siete tipos de esta versión |
 
 La declaración vive en
 `src/main/java/com/codeja/master_acdc/ordering/infrastructure/config/OrderEventsKafkaConfiguration.java`.
@@ -61,6 +61,7 @@ autónomos: no hay un esquema común compartido ni referencias remotas.
 | OrderConfirmed | `order-confirmed.v1.schema.json` | `order-confirmed.v1.example.json` |
 | OrderCancelled | `order-cancelled.v1.schema.json` | `order-cancelled.v1.example.json` |
 | OrderRefunded | `order-refunded.v1.schema.json` | `order-refunded.v1.example.json` |
+| OrderRejected | `order-rejected.v1.schema.json` | `order-rejected.v1.example.json` |
 
 El sobre requiere `eventId`, `type`, `version`, `occurredAt`, `orderId`, `aggregateVersion` y
 `payload`. `version` es la versión del contrato y siempre vale 1; `aggregateVersion` identifica la
@@ -69,9 +70,13 @@ tienen un entero mayor que 1.
 
 En las transiciones, `fromStatus` admite los seis estados actuales de `OrderStatus` (`PENDING`,
 `PAYING`, `PAID`, `SHIPPED`, `CANCELLED` y `REFUNDED`) y `toStatus` fija el destino del tipo:
-`PAYING`, `PENDING`, `PAID`, `CANCELLED` o `REFUNDED`. `OrderConfirmed`, `OrderCancelled` y
-`OrderRefunded` llevan líneas no vacías con `productId` y `quantity`; `OrderConfirmed` añade
-`fixedAmount`, decimal no negativo con hasta dos decimales y diecisiete dígitos enteros.
+`PAYING`, `PENDING`, `PAID`, `CANCELLED`, `REFUNDED` o `REJECTED`. `OrderConfirmed`, `OrderCancelled`,
+`OrderRefunded` y `OrderRejected` llevan líneas no vacías con `productId` y `quantity`;
+`OrderConfirmed` añade `fixedAmount`, decimal no negativo con hasta dos decimales y diecisiete
+dígitos enteros. `OrderRejected` añade `sagaId` y `reason` dentro de `payload`, no en la raíz: es un
+evento del pedido y su clave de topic sigue siendo `orderId`. `reason` vale `INSUFFICIENT_STOCK`,
+`UNKNOWN_PRODUCT`, `PAYMENT_DECLINED`, `INVENTORY_TIMEOUT` o `PAYMENT_TIMEOUT`; `RESERVATION_CANCELLED`
+no pertenece a este vocabulario.
 
 ## Datos personales
 
@@ -92,15 +97,28 @@ existentes sin cambiar su resultado:
 
 | Entrada de `OrderProjectionEvent` | Fuente de integración |
 |---|---|
-| `header.type` | Traducción explícita de los seis tipos anteriores; necesaria para `DailySalesProjector`. |
+| `header.type` | Traducción explícita de los siete tipos anteriores; necesaria para `DailySalesProjector`. |
 | `header.orderId`, `aggregateVersion`, `occurredAt` | Campos homónimos del sobre, sin reinterpretar `version` ni usar offsets. |
-| `status` | `PENDING` para la creación; `payload.toStatus` para las transiciones. |
+| `status` | `PENDING` para la creación; `payload.toStatus` para las transiciones, incluido `REJECTED`. |
 | `snapshot` | Solo la creación: cliente, nombres, `placedAt` y líneas; `imported=false` derivado, sin exponerlo en el contrato. |
 | `fixedAmount` | Decimal exacto de la confirmación; ausente en los otros tipos. |
 
 `placedAt` coincide como instante con `occurredAt` y los productos no se repiten en las líneas. JSON
 Schema no expresa esas dos relaciones; las comprueba el test de contrato, el productor las garantiza y
 el mapper de las proyecciones de ordering rechaza un mensaje que no las cumpla.
+
+### Rechazo en las cuatro proyecciones
+
+| Consumidor | Efecto de `OrderRejected` |
+|---|---|
+| Catálogo | `RELEASE`: libera la reserva proyectada por `OrderPlaced`, cualquiera que sea el motivo; no toca las unidades vendidas ni el stock real. |
+| Resumen | Estado `REJECTED` con `aggregateVersion`, sin importe ni motivo. |
+| Detalle | Estado `REJECTED` e historial con `occurredAt`, sin motivo ni `sagaId`. |
+| Ventas diarias | Tipo conocido sin efecto: no crea ni resta contribuciones ni totales. |
+
+Los cuatro consumidores se despliegan antes de habilitar cualquier productor de `OrderRejected`.
+Esta versión solo define y consume el contrato: ningún productor productivo emite todavía
+`OrderRejected`.
 
 ## Evolución
 
@@ -113,6 +131,12 @@ orígenes por tipo duplicaría la máquina de estados y podría romper consumido
 reglas del dominio. El enum de estados fija el vocabulario conocido: añadir un estado nuevo exige
 revisar la evolución del contrato; permitir una transición nueva entre estados ya conocidos no
 obliga a cambiar los esquemas.
+
+`REJECTED` es terminal y se añade solo como destino fijo del esquema de `OrderRejected`. Los seis
+esquemas v1 publicados permanecen intactos y no lo incluyen en sus estados de origen. El esquema
+nuevo admite los seis orígenes previos porque valida forma, no la máquina de estados, y no amplía
+sus orígenes con `REJECTED`; aceptar la forma tampoco autoriza una transición que el agregado no
+permite.
 
 ## Historia fuera del topic (paso 9)
 
@@ -196,6 +220,102 @@ en la ficha pública ni en el valor cacheado.
 El topic compactado conserva el último registro de cada producto. Reprocesar el grupo desde el
 principio es idempotente y reconstruir la disponibilidad con el último registro de cada producto
 —incluidos los agotados— no necesita versiones intermedias ni consultar Inventario.
+
+# Comandos y respuestas del checkout
+
+Contratos de los mensajes que el orquestador de checkout intercambiará con Inventario y Pagos
+(ADR 0021). Esta sección fija la forma versionada y la topología; **no declara topics, no arranca
+consumidores y no publica mensajes** en esta entrega. Los cuatro comandos remotos y las seis
+respuestas tienen un JSON Schema draft 2020-12 autónomo y un ejemplo en `api/events/`. Los comandos
+locales `ConfirmOrder`, `RejectOrder` y `AlertCompensationStuck` no tienen contrato de transporte.
+
+## Sobre y correlación
+
+Cada mensaje requiere `eventId` UUID, `type`, `version` 1, `occurredAt` con zona, `sagaId` UUID y
+`payload` objeto; solo los comandos requieren además `orderId` UUID. Los ejemplos no llevan
+`aggregateVersion`, `messageId`, `causationId`, `paymentId` ni `reservationId`. `eventId` identifica
+el mensaje para deduplicar entregas; `sagaId` correlaciona la compra y es la clave de partición. Un
+reenvío de la misma fila de outbox conserva `eventId`; un comando nuevo de relanzamiento tiene otra
+identidad de mensaje y la misma saga.
+
+## Tipos y archivos
+
+| Tipo | Base | Dirección | Required del payload |
+|---|---|---|---|
+| ReserveStock | `reserve-stock.v1` | comando a Inventario | `lines` |
+| ReleaseStock | `release-stock.v1` | comando a Inventario | `ninguno` |
+| CapturePayment | `capture-payment.v1` | comando a Pagos | `total`, `currency` |
+| RefundPayment | `refund-payment.v1` | comando a Pagos | `ninguno` |
+| StockReserved | `stock-reserved.v1` | respuesta de Inventario | `ninguno` |
+| StockRejected | `stock-rejected.v1` | respuesta de Inventario | `reason` |
+| StockReleased | `stock-released.v1` | respuesta de Inventario | `ninguno` |
+| PaymentCaptured | `payment-captured.v1` | respuesta de Pagos | `ninguno` |
+| PaymentDeclined | `payment-declined.v1` | respuesta de Pagos | `ninguno` |
+| PaymentRefunded | `payment-refunded.v1` | respuesta de Pagos | `ninguno` |
+
+Cada base tiene `<base>.schema.json` y `<base>.example.json`; todos los esquemas admiten campos
+adicionales en el sobre, el payload y las líneas. Todos los campos definidos son no nulos.
+
+| Campo | Forma |
+|---|---|
+| `lines` | array con al menos un elemento; cada línea requiere `productId` y `quantity` y admite campos adicionales |
+| `productId` | string UUID |
+| `quantity` | entero entre 1 y 2147483647 |
+| `total` | número entre 0 y 99999999999999999.99 con `multipleOf` 0.01 |
+| `currency` | string con patrón `^[A-Z]{3}$` |
+| `reason` | enum `INSUFFICIENT_STOCK`, `UNKNOWN_PRODUCT`, `RESERVATION_CANCELLED` |
+
+La unicidad por `productId` no la expresa `uniqueItems` (el mismo producto con distinta cantidad no
+se detecta): la comprueba el test de contrato y la exigirá la futura frontera productora. `total`
+usa el mismo rango y precisión que `fixedAmount` de `OrderConfirmed`: la frontera futura que
+construya `CapturePayment` valida el importe antes de encolarlo, sin redondear ni recalcular, y no
+cambia el dominio del checkout.
+
+## Topics
+
+| Topic | Tipos | Productor futuro | Declarante / primer change | Grupo consumidor futuro | Particiones | Retención |
+|---|---|---|---|---|---|---|
+| `inventory.checkout-commands` | ReserveStock, ReleaseStock | ordering-service, orquestador | Inventario, change de inventario 3b | `inventory-checkout` | 6 | `retention.ms=604800000`, `retention.bytes=-1`, `cleanup.policy=delete` |
+| `payments.checkout-commands` | CapturePayment, RefundPayment | ordering-service, orquestador | payments-service, change de pagos 3a | `payments-checkout` | 6 | `retention.ms=604800000`, `retention.bytes=-1`, `cleanup.policy=delete` |
+| `ordering.checkout-replies` | las seis respuestas | Inventario y payments-service, desde su outbox | ordering-service, change del orquestador | `checkout-orchestrator` | 6 | `retention.ms=604800000`, `retention.bytes=-1`, `cleanup.policy=delete` |
+
+Los tres usan la clave textual del UUID `sagaId`, seis particiones y sin compactación. No se
+declaran en esta entrega: cada dueño los declarará en su `infrastructure/config` en el change que
+los use.
+
+La retención de siete días corresponde a canales operativos, no a fuentes de reconstrucción. El
+estado durable estará en `checkout_saga` y en el outbox de cada dueño; desde `COMPENSATION_STUCK`
+el relanzamiento administrativo genera un comando nuevo por el outbox, no relee mensajes antiguos.
+`ordering.order-events` conserva su retención indefinida para reconstruir vistas. Un consumidor
+parado más de siete días no encontrará el mensaje original; no se promete replay de checkout.
+
+## DLT y reintentos
+
+| Topic origen | DLT | Responsable |
+|---|---|---|
+| `inventory.checkout-commands` | `inventory.checkout-commands-dlt` | consumidor de Inventario, change 3b |
+| `payments.checkout-commands` | `payments.checkout-commands-dlt` | consumidor de payments-service, change 3a |
+| `ordering.checkout-replies` | `ordering.checkout-replies-dlt` | consumidor del orquestador |
+
+Cada consumidor futuro declara y usa su DLT con la clave, el contenido recuperable, las cabeceras de
+origen y la partición; seis particiones y sin compactar. Aplica la política de fallos de los
+consumidores de este documento completa: veneno sin reintentos, infraestructura sin agotamiento,
+inesperadas con tres reintentos y entrega confirmada al DLT antes de avanzar. No se declaran topics
+ni DLT ni se arrancan consumidores de checkout en esta entrega.
+
+## Reserva cancelada
+
+`RESERVATION_CANCELLED` describe una reserva impedida por una liberación anterior a su creación
+(`cancelledBeforeCreation`): es un hecho local de Inventario, no un timeout. La futura frontera de
+respuestas de ordering la traduce al motivo interno `INVENTORY_TIMEOUT`; el único camino que pide
+`ReleaseStock` antes de `StockReserved` es el timeout de inventario, que ya abandonó la espera y
+ignora la respuesta tardía. No se amplía `CheckoutFailureReason` ni se modifica `CheckoutSaga`.
+
+| Respuesta externa | Entrada futura al dominio de ordering |
+|---|---|
+| StockRejected / `INSUFFICIENT_STOCK` | `CheckoutReply.StockRejected(sagaId, INSUFFICIENT_STOCK)` |
+| StockRejected / `UNKNOWN_PRODUCT` | `CheckoutReply.StockRejected(sagaId, UNKNOWN_PRODUCT)` |
+| StockRejected / `RESERVATION_CANCELLED` | `CheckoutReply.StockRejected(sagaId, INVENTORY_TIMEOUT)` |
 
 # Política de fallos de los consumidores
 

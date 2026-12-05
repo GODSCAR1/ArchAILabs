@@ -482,6 +482,7 @@ components:
           - SHIPPED
           - CANCELLED
           - REFUNDED
+          - REJECTED
       required:
       - catalogAvailable
       - id
@@ -506,6 +507,7 @@ components:
           - SHIPPED
           - CANCELLED
           - REFUNDED
+          - REJECTED
       required:
       - id
       - lines

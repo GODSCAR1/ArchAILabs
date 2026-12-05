@@ -16,7 +16,8 @@ class OrderEventMessageContractTest {
           "order-payment-abandoned",
           "order-confirmed",
           "order-cancelled",
-          "order-refunded");
+          "order-refunded",
+          "order-rejected");
 
   private final JsonMapper json = JsonMapper.builder().build();
 
@@ -55,6 +56,19 @@ class OrderEventMessageContractTest {
 
     assertThat(message.payload()).isNotNull();
     assertThat(message.payload().fixedAmount()).isEqualByComparingTo("25.30");
+  }
+
+  @Test
+  @DisplayName("El rechazo deserializa saga y líneas ignorando lo que no usa")
+  void should_deserialize_rejection_when_payload_includes_saga_and_reason() throws Exception {
+    OrderEventMessage message = read("order-rejected");
+
+    assertThat(message.type()).isEqualTo("OrderRejected");
+    assertThat(message.payload()).isNotNull();
+    assertThat(message.payload().toStatus()).isEqualTo("REJECTED");
+    assertThat(message.payload().lines()).hasSize(1);
+    assertThat(message.payload().lines().getFirst().productId()).isNotNull();
+    assertThat(message.payload().lines().getFirst().quantity()).isEqualTo(2);
   }
 
   private OrderEventMessage read(String example) throws Exception {

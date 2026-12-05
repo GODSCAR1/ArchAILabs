@@ -95,6 +95,37 @@ class OrderProjectionEventMapperTest {
   }
 
   @Test
+  @DisplayName("El rechazo actualiza el estado sin snapshot ni importe")
+  void should_map_rejected_status_when_rejection_arrives() {
+    OrderProjectionEvent event = transition("OrderRejected", 2);
+
+    assertThat(event.header().type()).isEqualTo("order.rejected.v1");
+    assertThat(event.status()).isEqualTo(OrderStatus.REJECTED);
+    assertThat(event.snapshot()).isEmpty();
+    assertThat(event.fixedAmount()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("El ejemplo de rechazo acepta saga y motivo adicionales")
+  void should_accept_rejection_example_when_payload_has_extra_fields() throws Exception {
+    var json = tools.jackson.databind.json.JsonMapper.builder().build();
+    var message =
+        json.readValue(
+            java.nio.file.Files.readString(
+                java.nio.file.Path.of("api", "events", "order-rejected.v1.example.json")),
+            OrderEventMessage.class);
+
+    OrderProjectionEvent event = map(message);
+
+    assertThat(event.header().type()).isEqualTo("order.rejected.v1");
+    assertThat(event.header().orderId()).isEqualTo(ORDER);
+    assertThat(event.header().aggregateVersion()).isEqualTo(2);
+    assertThat(event.status()).isEqualTo(OrderStatus.REJECTED);
+    assertThat(event.snapshot()).isEmpty();
+    assertThat(event.fixedAmount()).isEmpty();
+  }
+
+  @Test
   @DisplayName("Versión de contrato no soportada va al topic de fallos sin reintentos")
   void should_reject_when_contract_version_is_not_supported() {
     assertRejected("unsupported-contract-version", versioned(placed(1, AT, lines()), 99));

@@ -105,6 +105,21 @@ class OrderEventMessageMapperTest {
   }
 
   @Test
+  @DisplayName("El rechazo libera la reserva de la vista")
+  void should_map_release_when_order_rejected_arrives() {
+    Optional<ProjectOrderEventCommand> command = map(message("OrderRejected", 1, "PENDING"));
+
+    assertThat(command)
+        .get()
+        .extracting(ProjectOrderEventCommand::action)
+        .isEqualTo(SalesAction.RELEASE);
+    assertThat(command.get().lines())
+        .containsExactly(
+            new ProjectOrderEventCommand.Line(PRODUCT_ID, 2),
+            new ProjectOrderEventCommand.Line(OTHER_PRODUCT_ID, 1));
+  }
+
+  @Test
   @DisplayName("Un tipo desconocido no cambia la vista")
   void should_ignore_when_event_type_is_unknown() {
     assertThat(map(message("OrderImported", 1, null))).isEmpty();

@@ -33,6 +33,8 @@ final class OrderProjectionEventMapper {
           Optional.of(transition(message, "order.cancelled.v1", OrderStatus.CANCELLED));
       case "OrderRefunded" ->
           Optional.of(transition(message, "order.refunded.v1", OrderStatus.REFUNDED));
+      case "OrderRejected" ->
+          Optional.of(transition(message, "order.rejected.v1", OrderStatus.REJECTED));
       default -> Optional.empty();
     };
   }

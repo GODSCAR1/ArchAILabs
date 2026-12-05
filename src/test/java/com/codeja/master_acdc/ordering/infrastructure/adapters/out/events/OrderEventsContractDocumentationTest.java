@@ -85,6 +85,28 @@ class OrderEventsContractDocumentationTest {
     assertThat(EVENTS.resolve("order-cancelled.v1.example.json")).exists();
   }
 
+  @Test
+  @DisplayName("Contrato de rechazo precede a su publicación productiva")
+  void should_document_consumers_before_producer_when_rejection_contract_arrives() {
+    var events = readText(DOCUMENTATION);
+    assertThat(events)
+        .contains(
+            "OrderRejected",
+            "order-rejected.v1.schema.json",
+            "order-rejected.v1.example.json",
+            "siete tipos de esta versión",
+            "Rechazo en las cuatro proyecciones",
+            "`sagaId` y `reason` dentro de `payload`",
+            "INSUFFICIENT_STOCK",
+            "INVENTORY_TIMEOUT",
+            "PAYMENT_TIMEOUT",
+            "REJECTED",
+            "antes de habilitar cualquier productor",
+            "ningún productor productivo emite todavía");
+    assertThat(EVENTS.resolve("order-rejected.v1.schema.json")).exists();
+    assertThat(EVENTS.resolve("order-rejected.v1.example.json")).exists();
+  }
+
   private static String readText(Path path) {
     try {
       return Files.readString(path);

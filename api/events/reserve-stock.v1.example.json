@@ -1,0 +1,16 @@
+{
+  "eventId": "0c5d1f8e-2a4b-4c6d-8e0f-1a2b3c4d5e01",
+  "type": "ReserveStock",
+  "version": 1,
+  "occurredAt": "2026-12-05T10:15:30Z",
+  "sagaId": "713be12a-bf25-40d8-9297-309c3f670932",
+  "orderId": "1f0a0fbb-2f6a-4b6e-9b42-6f6c2b8f5c11",
+  "payload": {
+    "lines": [
+      {
+        "productId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+        "quantity": 2
+      }
+    ]
+  }
+}
