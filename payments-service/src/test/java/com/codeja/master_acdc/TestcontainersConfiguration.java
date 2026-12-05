@@ -21,6 +21,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.test.context.DynamicPropertyRegistrar;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.utility.DockerImageName;
 
 @TestConfiguration(proxyBeanMethods = false)
@@ -165,6 +166,18 @@ public class TestcontainersConfiguration {
   @ServiceConnection
   PostgreSQLContainer<?> postgres() {
     return new PostgreSQLContainer<>("postgres:17-alpine")
+        .withLabel("acdc.worktree", WORKTREE)
+        .withReuse(true);
+  }
+
+  // Lab S22: mismo Kafka que la raíz (misma imagen, configuración y etiqueta del worktree, por eso
+  // se comparte la instancia reutilizada). Las respuestas del participante van a
+  // ordering.checkout-replies.
+  @Bean
+  @ServiceConnection
+  KafkaContainer kafka() {
+    return new KafkaContainer(DockerImageName.parse("apache/kafka:4.2.1"))
+        .withEnv("KAFKA_AUTO_CREATE_TOPICS_ENABLE", "false")
         .withLabel("acdc.worktree", WORKTREE)
         .withReuse(true);
   }

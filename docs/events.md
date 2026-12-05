@@ -225,9 +225,9 @@ principio es idempotente y reconstruir la disponibilidad con el último registro
 
 Contratos de los mensajes que el orquestador de checkout intercambiará con Inventario y Pagos
 (ADR 0021). Esta sección fija la forma versionada y la topología. El participante de Inventario ya
-está activo: consume comandos y responde por su outbox, con las declaraciones de su subsección. Los
-participantes de Pagos y el orquestador siguen siendo futuros; para ellos **No se declaran topics
-ni se arrancan consumidores de checkout** hasta sus changes. Los cuatro comandos remotos y las seis
+está activo, y también el de Pagos: cada uno consume sus comandos y responde por su outbox, con las
+declaraciones de su subsección. El orquestador sigue siendo futuro; para él **No se declaran topics
+ni se arrancan consumidores de checkout** hasta su change. Los cuatro comandos remotos y las seis
 respuestas tienen un JSON Schema draft 2020-12 autónomo y un ejemplo en `api/events/`. Los comandos
 locales `ConfirmOrder`, `RejectOrder` y `AlertCompensationStuck` no tienen contrato de transporte.
 
@@ -283,8 +283,9 @@ cambia el dominio del checkout.
 
 Los tres usan la clave textual del UUID `sagaId`, seis particiones y sin compactación. Inventario
 declara ya `inventory.checkout-commands` y su DLT en su `infrastructure/config`; `ordering.checkout-replies`
-se crea solo en la configuración común de tests de este change y lo declarará el orquestador en
-producción. No se declaran topics de Pagos ni del orquestador todavía.
+se crea solo en la configuración común de tests y lo declarará el orquestador en producción. Pagos
+declara `payments.checkout-commands` y su DLT en payments-service. No se declaran topics del
+orquestador todavía.
 
 La retención de siete días corresponde a canales operativos, no a fuentes de reconstrucción. El
 estado durable estará en `checkout_saga` y en el outbox de cada dueño; desde `COMPENSATION_STUCK`
@@ -303,9 +304,9 @@ parado más de siete días no encontrará el mensaje original; no se promete rep
 Cada consumidor declara y usa su DLT con la clave, el contenido recuperable, las cabeceras de
 origen y la partición; seis particiones y sin compactar. Aplica la política de fallos de los
 consumidores de este documento completa: veneno sin reintentos, infraestructura sin agotamiento,
-inesperadas con tres reintentos y entrega confirmada al DLT antes de avanzar. Inventario ya declara
-y usa su DLT; Pagos y el orquestador aún no declaran topics ni DLT ni arrancan sus consumidores de
-checkout en esta entrega.
+inesperadas con tres reintentos y entrega confirmada al DLT antes de avanzar. Inventario y Pagos ya
+declaran y usan su DLT; el orquestador aún no declara topics ni DLT ni arranca su consumidor de
+checkout.
 
 ## Reserva cancelada
 
@@ -351,7 +352,17 @@ sigue siendo responsabilidad del futuro orquestador. No se añade `CONSUMED` ni 
 La política de fallos se implementa localmente en Inventario, con el inventario completo de este
 documento y sin importar clases de Pedidos ni crear un módulo compartido. El consumidor libera su
 presupuesto de inesperadas al completar, recuperar o perder la asignación y al cerrar. Siguen
-futuros el orquestador, `checkout_saga`, los timeouts de la SAGA y el participante de Pagos.
+futuros el orquestador, `checkout_saga` y los timeouts de la SAGA.
+
+### Participante de Pagos
+
+Pagos consume CapturePayment y RefundPayment con el grupo `payments-checkout` y publica sus
+respuestas desde `payments.checkout_reply_outbox`, con clave `sagaId`. PaymentDeclined también
+significa «no se cobró porque ya estaba anulado» cuando CapturePayment llega tras una anulación; no
+introduce un motivo nuevo. Un resultado sin respuesta conserva el estado incierto, confirma el
+consumo y no publica respuesta de captura. RefundPayment responde siempre, también sin cobro o al
+repetirse; si no hubo cobro no llama a la pasarela. Los reenvíos del relay conservan `eventId` y
+`occurredAt`; una nueva respuesta encolada puede tener otra identidad.
 
 # Política de fallos de los consumidores
 

@@ -34,7 +34,7 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
             }
             gateway = container "Gateway" "Punto de entrada HTTP sin dominio." "Spring Cloud Gateway, Java 25"
             catalogo = container "Servicio de catálogo" "Productos, precios de venta y disponibilidad visible." "Spring Boot 4.1.1, Java 25"
-            pagos = container "Servicio de pagos" "Simula la autorización de la pasarela y conserva sus resultados idempotentes." "Spring Boot 4.1.1, Java 25"
+            pagos = container "Servicio de pagos" "Simula la autorización y el cobro de la pasarela, anula el checkout y conserva sus resultados idempotentes." "Spring Boot 4.1.1, Java 25"
             postgres = container "PostgreSQL" "Guarda pedidos, intentos, saldos, cuentas y autorizaciones de la pasarela en esquemas propios." "PostgreSQL 17" "Database"
             mongo = container "MongoDB" "Guarda Catálogo y, en la base ordering, vistas independientes de pedidos." "MongoDB 7" "Database"
             // compose.yaml: redis-catalog y redis-ordering
@@ -109,9 +109,12 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/payment/PaymentsClient.java
         tienda.api.pedidos -> tienda.pagos "Solicita autorización de pago con JWT del usuario" "HTTP/JSON"
         // payments-service/src/main/java/com/codeja/master_acdc/payments/infrastructure/adapters/out/persistence/AuthorizationPersistenceAdapter.java
-        tienda.pagos -> tienda.postgres "Registra autorizaciones en su esquema" "JPA / JDBC"
+        tienda.pagos -> tienda.postgres "Registra autorizaciones, pagos del checkout y su outbox en su esquema" "JPA / JDBC"
         // payments-service/src/main/java/com/codeja/master_acdc/payments/infrastructure/config/PaymentsSecurityConfiguration.java
         tienda.pagos -> tienda.api.identidad "Obtiene claves públicas JWKS" "HTTP/JSON"
+        // payments-service/src/main/java/com/codeja/master_acdc/payments/infrastructure/config/PaymentCheckoutKafkaConfiguration.java
+        // payments-service/src/main/java/com/codeja/master_acdc/payments/infrastructure/adapters/in/messaging/PaymentCheckoutListener.java
+        tienda.pagos -> tienda.kafka "Consume payments.checkout-commands y publica respuestas y DLT del checkout" "Protocolo Kafka"
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/config/OrderEventsKafkaConfiguration.java
         tienda.api.pedidos -> tienda.kafka "Declara y administra el topic ordering.order-events" "Protocolo Kafka"
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/messaging/OutboxKafkaRelay.java

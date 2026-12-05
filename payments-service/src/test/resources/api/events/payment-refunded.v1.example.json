@@ -1,0 +1,8 @@
+{
+  "eventId": "0c5d1f8e-2a4b-4c6d-8e0f-1a2b3c4d5e10",
+  "type": "PaymentRefunded",
+  "version": 1,
+  "occurredAt": "2026-12-05T10:15:30Z",
+  "sagaId": "713be12a-bf25-40d8-9297-309c3f670932",
+  "payload": {}
+}

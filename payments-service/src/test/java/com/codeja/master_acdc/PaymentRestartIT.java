@@ -22,9 +22,12 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.kafka.KafkaContainer;
 
 class PaymentRestartIT extends IntegrationTest {
   @Autowired private PostgreSQLContainer<?> postgres;
+
+  @Autowired private KafkaContainer kafka;
 
   @Autowired
   @Qualifier("wiremock") private GenericContainer<?> wiremock;
@@ -111,6 +114,10 @@ class PaymentRestartIT extends IntegrationTest {
         .put(
             "SHOP_SERVICES_ORDERING",
             "http://" + wiremock.getHost() + ":" + wiremock.getMappedPort(8080));
+    // Lab S22: el proceso hijo no compite con el participante del contexto de test.
+    builder.environment().put("SPRING_KAFKA_BOOTSTRAP_SERVERS", kafka.getBootstrapServers());
+    builder.environment().put("SPRING_KAFKA_LISTENER_AUTO_STARTUP", "false");
+    builder.environment().put("PAYMENTS_CHECKOUT_RELAY_ENABLED", "false");
     builder.redirectErrorStream(true);
     builder.redirectOutput(log.toFile());
     return builder.start();
