@@ -181,10 +181,11 @@ Los proyectores, sus filtros y sus vistas no cambian; cambia cómo les llegan lo
 - **Expandir-contraer.** `projection_checkpoint` y `projection_failure` siguen existiendo y no se leen: durante un
   despliegue gradual pueden convivir runners viejos y listeners nuevos, y un rollback retoma desde el checkpoint
   congelado. Su `DROP` (y el ajuste de `SchemaIT` y `db/checks/daily_sales_checkpoint.sql`) va en un change posterior.
-  **Contraer en dos pasos (2026-12-05):** primero ningún código ni test las nombra (PR de la deuda del lab S24);
-  después la V17 las borra junto con `order_confirmation_outbox`, en un PR aparte. El gate de CI "tests de
-  persistencia de la rama base contra el esquema nuevo" ejecuta los IT de la versión anterior, y su limpieza
-  común todavía las vaciaba: también los tests de la versión anterior cuentan como lectores.
+  **Contraer en dos pasos (2026-12-05):** el gate de CI "tests de persistencia de la rama base contra el esquema
+  nuevo" ejecuta los IT de la versión anterior, y su limpieza común vaciaba estas tablas: también los tests de la
+  versión anterior cuentan como lectores. Paso 1 (PR de la deuda del lab S24): el código ya no las usa y la
+  limpieza de `IntegrationTest` vacía solo las tablas de su lista que existen. Paso 2 (PR aparte): la V17 las
+  borra junto con `order_confirmation_outbox` y salen de la lista.
 
 Verificación: `project-order-events-in-ordering`; prueba manual en `docs/lab-s24.md` (paso 9).
 
