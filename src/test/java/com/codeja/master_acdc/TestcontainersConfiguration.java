@@ -29,12 +29,11 @@ public class TestcontainersConfiguration {
   // arranque (por ejemplo "waiting for connections" en Mongo) y el contenedor reutilizado ya no
   // arranca. Para depurar un contenedor: docker logs <nombre>.
 
-  // Lab S22 (2026-12-05): una base PostgreSQL por worktree. Con dos worktrees en paralelo, cada
-  // rama puede llevar migraciones distintas (la V18 en una y no en la otra) y una base compartida
-  // rompía SchemaIT y la guarda de limpieza de la rama que no la tiene. La etiqueta entra en el
-  // hash
-  // de reutilización: cada worktree reutiliza su propia base. Kafka, Mongo, Redis y WireMock se
-  // siguen compartiendo, y el bloqueo de abajo sigue ordenando las suites de todos los worktrees.
+  // Lab S22 (2026-12-05): una base PostgreSQL por worktree. Con dos worktrees en paralelo,
+  // cada rama puede llevar migraciones distintas (la V18 en una y no en la otra) y una base
+  // compartida rompía SchemaIT y la guarda de limpieza de la rama que no la tiene. La etiqueta
+  // entra en el hash de reutilización: cada worktree reutiliza su propia base. Kafka, Mongo,
+  // Redis y WireMock se siguen compartiendo, y el bloqueo de abajo ordena las suites de todos.
   static final String WORKTREE = worktreeRoot();
 
   // Lab S16 (paso 9): con withReuse(true), las suites de procesos distintos (el Verify del
