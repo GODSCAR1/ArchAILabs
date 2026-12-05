@@ -172,8 +172,7 @@ class DailySalesProjectionRunnerIT extends OrderProjectionTestSupport {
   }
 
   @Test
-  @DisplayName(
-      "Fallo inesperado de ventas diarias va al DLT tras tres reintentos y continúa la partición")
+  @DisplayName("Inesperado de ventas diarias va al DLT tras 3 reintentos y sigue la partición")
   void should_send_unexpected_daily_sales_failure_to_dlt_when_four_failures_occur() {
     seedOrderRows();
     Instant at = Instant.parse("2031-01-13T10:00:00Z");

@@ -45,7 +45,7 @@ La proyección SHALL tener progreso independiente por el offset de su grupo de c
 
 Ventas diarias SHALL permitir tres reintentos inesperados por registro, adicionales al intento inicial, con esperas de 100, 200 y 400 ms; después SHALL entregar al DLT antes de continuar. Su presupuesto SHALL ser independiente de las demás vistas, SHALL acumularse aunque cambie el tipo de fallo y SHALL no consumirse ni reiniciarse durante fallos de infraestructura ni reiniciarse si falla la entrega al DLT.
 
-#### Scenario: Fallo inesperado de ventas diarias va al DLT tras tres reintentos y continúa la partición
+#### Scenario: Inesperado de ventas diarias va al DLT tras 3 reintentos y sigue la partición
 - **GIVEN** una confirmación válida que falla inesperadamente antes de escribir y otra válida detrás en la misma partición
 - **WHEN** la primera falla en el intento inicial y en los tres reintentos
 - **THEN** se entrega al DLT tras las esperas de 100, 200 y 400 ms y después se contabiliza la siguiente

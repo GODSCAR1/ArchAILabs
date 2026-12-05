@@ -75,8 +75,7 @@ Las confirmaciones sin importe SHALL omitirse del cómputo y, consumidas desde e
 - **THEN** el evento va al topic de fallos sin reintentos (o queda registrado en el log de la pasada legada) sin contenido del evento, no altera ventas, pedido ni stock y continúa con eventos posteriores
 
 ### Requirement: Recuperación y progreso independiente
-
-La proyección SHALL tener progreso independiente por el offset de su grupo de consumidores, con pausa y reanudación del consumo. Un fallo de almacenamiento SHALL impedir confirmar el offset y SHALL no clasificarse como evento inválido. El reintento SHALL reparar escrituras parciales sin duplicar ventas. La reconstrucción SHALL reproducir el topic y la pasada legada y reproducir también las incidencias.
+La proyección SHALL avanzar con el offset de su propio grupo y SHALL clasificar sus fallos con la tabla común de `docs/events.md` (Clasificación): lo no reintentable va al DLT sin reintentos; la infraestructura se reintenta sin límite (500 ms, ×2, máx. 30 s), sin confirmar el offset ni ir al DLT; el resto es inesperado. El reintento SHALL reparar escrituras parciales sin duplicar ventas. La reconstrucción SHALL reproducir el topic, la pasada legada y las incidencias.
 
 #### Scenario: Reintento repara una escritura parcial
 - **GIVEN** una confirmación de 19.95 cuya contribución quedó guardada pero cuyo total diario no pudo actualizarse
@@ -103,6 +102,14 @@ La proyección SHALL tener progreso independiente por el offset de su grupo de c
 - **THEN** durante la pausa no avanza y al finalizar reproduce los mismos totales e incidencias
 - **AND** conserva el historial, el progreso de otras vistas, los pedidos y el stock
 
+#### Scenario: Mongo caído no manda eventos al topic de fallos y al volver se proyectan
+- **GIVEN** dos confirmaciones válidas del mismo día en la misma partición
+- **WHEN** el almacenamiento de ventas diarias permanece indisponible durante más de cuatro intentos
+- **THEN** no se confirma el offset ni se envía la confirmación al DLT ni se procesa la siguiente de esa partición
+- **AND** la indisponibilidad no modifica pedido ni stock
+- **WHEN** el almacenamiento se recupera
+- **THEN** ambas ventas se contabilizan exactamente una vez y ninguna confirmación aparece en el DLT
+
 ### Requirement: Fuentes disjuntas de proyección
 
 La pasada de reconstrucción legada SHALL procesar únicamente los eventos del historial que no fueron publicados en el topic, y el consumidor SHALL procesar únicamente lo que llega por el topic. Un mismo pedido con eventos en ambas fuentes SHALL converger al mismo resultado que si se hubieran procesado en orden, sin duplicar ni perder eventos.
@@ -112,3 +119,26 @@ La pasada de reconstrucción legada SHALL procesar únicamente los eventos del h
 - **WHEN** se ejecuta la pasada legada y se consume el topic
 - **THEN** la vista diaria contabiliza exactamente una venta por ese pedido con su importe
 - **AND** pedido y stock no cambian
+
+### Requirement: Fallos inesperados de ventas diarias con presupuesto acotado
+
+Ventas diarias SHALL permitir tres reintentos inesperados por registro, adicionales al intento inicial, con esperas de 100, 200 y 400 ms; después SHALL entregar al DLT antes de continuar. Su presupuesto SHALL ser independiente de las demás vistas, SHALL acumularse aunque cambie el tipo de fallo y SHALL no consumirse ni reiniciarse durante fallos de infraestructura ni reiniciarse si falla la entrega al DLT.
+
+#### Scenario: Inesperado de ventas diarias va al DLT tras 3 reintentos y sigue la partición
+- **GIVEN** una confirmación válida que falla inesperadamente antes de escribir y otra válida detrás en la misma partición
+- **WHEN** la primera falla en el intento inicial y en los tres reintentos
+- **THEN** se entrega al DLT tras las esperas de 100, 200 y 400 ms y después se contabiliza la siguiente
+- **AND** la primera no añade ventas y el rechazo no modifica pedido ni stock
+- **AND** resumen y detalle mantienen su procesamiento independiente
+
+### Requirement: Entrega confirmada de inesperadas de ventas diarias
+
+Una confirmación con presupuesto inesperado agotado SHALL seguir pendiente mientras el DLT no confirme su recepción. El consumidor SHALL reintentar la entrega sin límite, conservando origen, clave y contenido recuperable, sin confirmar el offset, avanzar su partición ni reiniciar el presupuesto agotado.
+
+#### Scenario: DLT de ventas diarias indisponible conserva la inesperada agotada
+- **GIVEN** una confirmación con tres reintentos inesperados agotados y otra válida detrás en la misma partición
+- **WHEN** el topic de fallos no confirma la entrega
+- **THEN** no se confirma el offset ni se procesa la siguiente confirmación
+- **AND** se sigue intentando conservar la primera sin modificar pedido ni stock
+- **WHEN** el topic de fallos vuelve a confirmar
+- **THEN** conserva la confirmación con su origen, clave y contenido recuperable y se contabiliza la siguiente

@@ -77,8 +77,7 @@ El sistema SHALL aplicar cada evento una sola vez, incluido el reembolso. La com
 - **THEN** las unidades vendidas y reservadas reflejan un único efecto
 
 ### Requirement: Fallos permanentes y transitorios
-
-El sistema SHALL enviar al topic de fallos, sin reintentos, los mensajes con JSON inválido, versión distinta de 1 o cancelación con estado previo no soportado, sin bloquear la partición. Los fallos transitorios SHALL reintentarse sin límite con espera exponencial de hasta 30 segundos entre intentos, sin enviar el evento al topic de fallos. La partición SHALL conservar pendiente el evento hasta poder proyectarlo.
+El sistema SHALL enviar al topic de fallos, sin reintentos ni bloquear la partición, los mensajes con JSON inválido, versión distinta de 1 o cancelación con estado previo no soportado, y los fallos no reintentables de la tabla común de `docs/events.md` (Clasificación). Los fallos de infraestructura SHALL reintentarse sin límite (500 ms, ×2, máx. 30 s), sin ir al topic de fallos y con el evento pendiente en su partición. El resto SHALL ser inesperado.
 
 #### Scenario: JSON inválido va al topic de fallos sin reintentos
 - **WHEN** llega un mensaje con JSON inválido
@@ -140,3 +139,38 @@ El sistema SHALL, al consumir un evento de reembolso, decrementar las unidades v
 - **WHEN** llega un evento de reembolso con líneas de productos y cantidades
 - **THEN** las unidades vendidas de cada producto disminuyen en la cantidad de su línea
 - **AND** las unidades reservadas no cambian
+
+### Requirement: Fallos inesperados de ventas con presupuesto acotado
+
+El consumidor SHALL permitir tres reintentos de fallos inesperados por registro, adicionales al intento inicial, con esperas de 100, 200 y 400 ms; al agotarlos SHALL enviar el evento al DLT y continuar su partición. El presupuesto SHALL ser independiente por consumidor, SHALL acumularse aunque cambie el tipo de fallo y SHALL no consumirse ni reiniciarse durante fallos de infraestructura.
+
+#### Scenario: Fallo inesperado de ventas va al DLT tras tres reintentos y continúa la partición
+- **GIVEN** un evento válido que falla inesperadamente antes de escribir, seguido de otro válido en la misma partición
+- **WHEN** el primer evento falla en el intento inicial y en sus tres reintentos
+- **THEN** se entrega al DLT de pedidos tras las esperas de 100, 200 y 400 ms
+- **AND** el segundo evento se proyecta después de confirmar esa entrega
+- **AND** el evento fallido no modifica la vista, el pedido ni el stock
+
+#### Scenario: Cambiar de fallo inesperado de ventas no reinicia los reintentos
+- **WHEN** un mismo registro alterna distintos fallos inesperados sin alcanzar una proyección correcta
+- **THEN** termina en el DLT al fallar por cuarta vez, sin obtener un presupuesto nuevo por cambiar el fallo
+- **AND** el tratamiento del rechazo no modifica pedido ni stock
+
+#### Scenario: Infraestructura intercalada en ventas conserva el presupuesto de inesperadas
+- **GIVEN** un registro que ya ha fallado inesperadamente dos veces
+- **WHEN** sufre una indisponibilidad de infraestructura durante más de cuatro intentos y después vuelve a fallar inesperadamente
+- **THEN** durante la indisponibilidad sigue pendiente, sin ir al DLT ni avanzar su partición
+- **AND** al volver los fallos inesperados usa la espera pendiente de 400 ms y el siguiente fallo inesperado agota el presupuesto
+- **AND** no se modifican pedido ni stock por los reintentos o el rechazo
+
+### Requirement: Entrega confirmada al DLT de ventas
+
+El consumidor SHALL conservar pendiente cualquier veneno o inesperada agotada mientras el DLT no confirme su recepción. SHALL reintentar la entrega sin límite, sin confirmar el offset ni avanzar a mensajes posteriores de su partición; SHALL conservar origen, clave y contenido recuperable y SHALL no reiniciar el presupuesto agotado de inesperadas.
+
+#### Scenario: DLT de ventas indisponible conserva el evento y bloquea el avance
+- **GIVEN** un veneno o un evento con reintentos inesperados agotados y otro válido detrás en la misma partición
+- **WHEN** el DLT no confirma la entrega
+- **THEN** el offset no avanza y el evento posterior no se proyecta
+- **AND** se sigue intentando conservar el evento en el DLT sin modificar pedido ni stock
+- **WHEN** el DLT vuelve a confirmar
+- **THEN** conserva el evento con su origen, clave y contenido recuperable y el consumidor procesa el siguiente
