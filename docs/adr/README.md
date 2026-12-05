@@ -22,5 +22,6 @@ decisión.
 | [0018](0018-cqrs-en-ordering.md) | CQRS en Pedidos: comandos en PostgreSQL, consultas desde vistas MongoDB proyectadas desde el outbox (desde el lab S24, por `ordering.order-events`) | aceptado, enmendado | proyectores, runners y reconstrucción (lab S21), `OrderingReadModelArchitectureTest` |
 | [0019](0019-datos-personales-en-eventos-de-pedidos.md) | `OrderPlaced` lleva `customerId` y `customerName` en `ordering.order-events` con `retention.ms=-1`; solo los usan las proyecciones internas de ordering | aceptado | `OrderEventsContractDocumentationTest` |
 | [0020](0020-publicacion-de-stock-por-eventos.md) | Inventario publica el saldo absoluto y versionado en `inventory.stock-levels` (compactado) desde su propio outbox; se retiran el PUT de stock y el outbox de confirmación (sustituye las filas de stock del 0017) | aceptado | escenarios de `publish-stock-levels-to-kafka`, `TableOwnershipTest`, `CatalogSecurityMatrixIT` |
+| [0021](0021-checkout-como-saga-orquestada.md) | El checkout es una SAGA orquestada (`CheckoutSaga`) con comandos y respuestas por Kafka vía outbox; Inventario participa como remoto; 202 y retirada de `/confirmation`; `REJECTED` (modifica 0014 y 0015) | aceptado | escenarios de `checkout-saga`, PIT de `ordering.domain.checkout` |
 
 Mapa de contextos y glosario: `docs/domain/`.
