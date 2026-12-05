@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import org.slf4j.Logger;
@@ -19,11 +20,28 @@ import org.testcontainers.utility.DockerImageName;
 
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfiguration {
+  // Lab S22 (2026-12-05): una base PostgreSQL por worktree. Con dos worktrees en paralelo, cada
+  // rama puede llevar migraciones distintas (la V18 en una y no en la otra) y una base compartida
+  // rompía SchemaIT y la guarda de limpieza de la rama que no la tiene. La etiqueta entra en el hash
+  // de reutilización: cada worktree reutiliza su propia base. Kafka, Mongo, Redis y WireMock se
+  // siguen compartiendo, y el bloqueo de abajo sigue ordenando las suites de todos los worktrees.
+  static final String WORKTREE = worktreeRoot();
+
   static final Path REUSED_CONTAINERS_LOCK_FILE =
       Path.of(System.getProperty("java.io.tmpdir"), "master-acdc-testcontainers.lock");
   private static final Logger LOG = LoggerFactory.getLogger(TestcontainersConfiguration.class);
   private static final FileChannel LOCK_CHANNEL = openLockChannel();
   static final FileLock REUSED_CONTAINERS_LOCK = lockReusedContainers(LOCK_CHANNEL);
+
+  private static String worktreeRoot() {
+    Path start = Path.of("").toAbsolutePath();
+    for (Path dir = start; dir != null; dir = dir.getParent()) {
+      if (Files.exists(dir.resolve(".git"))) {
+        return dir.toString();
+      }
+    }
+    return start.toString();
+  }
 
   private static FileChannel openLockChannel() {
     try {
@@ -52,7 +70,9 @@ public class TestcontainersConfiguration {
   @Bean
   @ServiceConnection
   PostgreSQLContainer<?> postgres() {
-    return new PostgreSQLContainer<>("postgres:17-alpine").withReuse(true);
+    return new PostgreSQLContainer<>("postgres:17-alpine")
+        .withLabel("acdc.worktree", WORKTREE)
+        .withReuse(true);
   }
 
   @Bean

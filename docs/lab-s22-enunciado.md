@@ -171,7 +171,7 @@ El enunciado da por hechas piezas que este repo no tiene. Decisiones:
 2. **payments-service no tiene Kafka ni outbox**: hay que añadirlos, junto con la captura, la devolución y el `FakePaymentGateway` del paso 6. Hoy solo autoriza por HTTP (`POST` de autorizaciones).
 3. **`Order` no es event-sourced** (JPA). El "stream del pedido" del paso 8 se sustituye por el **historial de eventos del pedido que ya sale por el outbox** (`ordering.order-events`), ampliado con los pasos de la SAGA (reserva, cobro, fallos con motivo).
 4. **Un solo `POST /api/orders`, como pide el lab**: crea el pedido en PENDING, arranca la SAGA y responde 202 con `Location`. Se retira `POST /api/orders/{id}/confirmation` (cambio incompatible que se acepta en oasdiff).
-5. Nombres reales del repo: los adaptadores van en `infrastructure.adapters.in.*` / `infrastructure.adapters.out.*` (no `adapter.in.event`); la siguiente migración de ordering es la **V18** (la V17 es el contraer del lab S24, rama `lab/s24-deuda`); el siguiente ADR libre es el **0021**.
+5. Nombres reales del repo: los adaptadores van en `infrastructure.adapters.in.*` / `infrastructure.adapters.out.*` (no `adapter.in.event`); la siguiente migración de ordering es la **V18** (la V17 es el contraer del lab S24, rama `lab/s24-deuda`). Decisión del 2026-12-05: la V18 es para las reservas de inventario como participante (change 3b, que llega antes) y `checkout_saga` pasa a la **V19** (orquestador); el siguiente ADR libre es el **0021**.
 6. El change abierto `handle-stock-shortage-after-payment` (lab S19) no forma parte de este lab y no se toca.
 
 ## Referencia de la lección 2 (para el agente)
