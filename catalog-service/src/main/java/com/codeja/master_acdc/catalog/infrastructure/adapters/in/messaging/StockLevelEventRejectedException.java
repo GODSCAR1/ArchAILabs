@@ -5,7 +5,7 @@ package com.codeja.master_acdc.catalog.infrastructure.adapters.in.messaging;
  * soportada, clave incongruente, campos nulos o fuera de rango): va a inventory.stock-levels-dlt
  * (ADR 0020).
  */
-public class StockLevelEventRejectedException extends RuntimeException {
+class StockLevelEventRejectedException extends RuntimeException {
 
   public StockLevelEventRejectedException(String message) {
     super(message);

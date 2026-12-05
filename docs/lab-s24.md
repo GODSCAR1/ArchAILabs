@@ -140,6 +140,19 @@ mandaba al DLT eventos válidos durante una caída de Mongo, y la spec lo exigí
 límite (máximo 30 s), nunca al DLT, igual que ordering. Configuración y spy común los hice yo (zona protegida); specs
 y tests, el agente.
 
+Change `bound-unexpected-kafka-consumer-retries` (2026-12-05): la política de reintento pasa a estar
+documentada en [docs/events.md](events.md#política-de-fallos-de-los-consumidores). Veneno al DLT sin
+reintentos; las siete familias de infraestructura se reintentan sin límite (500 ms, ×2, tope 30 s);
+las inesperadas tienen tres reintentos (100/200/400 ms) y después al DLT, sin bloquear la partición.
+El presupuesto se acumula por registro y no se reinicia al cambiar la excepción ni al intercalar
+infraestructura; si el DLT no confirma, el offset no avanza. Los errores de integridad y los
+duplicados ya no simulan indisponibilidad: los IT inyectan `DataAccessResourceFailureException` por
+los spies comunes en lugar de índices únicos artificiales. El contador es local a la asignación
+activa: un reinicio o rebalanceo puede volver a procesar el registro con presupuesto nuevo (límite
+documentado, no garantía global). Implementación local en cada servicio, con el mismo inventario de
+casos en `KafkaConsumerFailurePolicyTest`; la configuración protegida solo ensambla
+`KafkaConsumerFailureHandling` y declara el DLT con confirmación de envío.
+
 Harness: el guardián de la shell bloqueaba `./verify-quality.sh --fast > /tmp/verify.log` como escritura en la zona
 protegida. Ahora una redirección a `/tmp/` o `target/` (sin `..`) no cuenta como escritura en el repo.
 

@@ -1,11 +1,15 @@
 package com.codeja.master_acdc;
 
+import com.github.dockerjava.api.command.CreateContainerCmd;
+import com.github.dockerjava.api.model.LogConfig;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.Map;
+import java.util.function.Consumer;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.common.config.TopicConfig;
 import org.slf4j.Logger;
@@ -24,6 +28,17 @@ import org.testcontainers.utility.DockerImageName;
 
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfiguration {
+  // Los contenedores se reutilizan entre ejecuciones (withReuse) y cada arranque reproduce su log
+  // entero con el Slf4jLogConsumer: tras días de uso, el arranque tardaba más de 20 minutos
+  // (lab S24, 2026-12-05). Docker conserva como mucho 1 MB de log por contenedor, así que la
+  // reproducción queda acotada y los logs recientes siguen disponibles para depurar.
+  private static final Consumer<CreateContainerCmd> BOUNDED_LOGS =
+      cmd ->
+          cmd.getHostConfig()
+              .withLogConfig(
+                  new LogConfig(
+                      LogConfig.LoggingType.JSON_FILE, Map.of("max-size", "1m", "max-file", "1")));
+
   // Lab S16 (paso 9): con withReuse(true), las suites de procesos distintos (el Verify del
   // plugin al terminar el turno, el del agente en segundo plano, otro worktree) comparten estos
   // contenedores y la limpieza de una borra los datos de la otra. @ResourceLock solo ordena dentro
@@ -66,6 +81,7 @@ public class TestcontainersConfiguration {
     return new MongoDBContainer(DockerImageName.parse("mongo:8"))
         .withReplicaSet()
         .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("container.mongo")))
+        .withCreateContainerCmdModifier(BOUNDED_LOGS)
         .withReuse(true);
   }
 
@@ -75,6 +91,7 @@ public class TestcontainersConfiguration {
     return new GenericContainer<>(DockerImageName.parse("redis:8-alpine"))
         .withExposedPorts(6379)
         .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("container.redis")))
+        .withCreateContainerCmdModifier(BOUNDED_LOGS)
         .withReuse(true);
   }
 
@@ -87,6 +104,7 @@ public class TestcontainersConfiguration {
     return new KafkaContainer(DockerImageName.parse("apache/kafka:4.2.1"))
         .withEnv("KAFKA_AUTO_CREATE_TOPICS_ENABLE", "false")
         .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("container.kafka")))
+        .withCreateContainerCmdModifier(BOUNDED_LOGS)
         .withReuse(true);
   }
 
@@ -121,6 +139,7 @@ public class TestcontainersConfiguration {
     return new GenericContainer<>(DockerImageName.parse("wiremock/wiremock:3.13.1"))
         .withExposedPorts(8080)
         .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("container.wiremock")))
+        .withCreateContainerCmdModifier(BOUNDED_LOGS)
         .withReuse(true);
   }
 

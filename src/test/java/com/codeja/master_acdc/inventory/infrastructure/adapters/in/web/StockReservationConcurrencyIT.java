@@ -2,6 +2,7 @@ package com.codeja.master_acdc.inventory.infrastructure.adapters.in.web;
 
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import com.codeja.master_acdc.IntegrationTest;
 import com.codeja.master_acdc.OrderBearer;
@@ -24,6 +25,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -83,17 +85,33 @@ class StockReservationConcurrencyIT extends IntegrationTest {
     Future<?> holder = holderExecutor.submit(() -> holdLock(lockAcquired, releaseLock));
     assertThat(lockAcquired.await(10, SECONDS)).isTrue();
 
-    long started = System.nanoTime();
+    // Antes se medía el tiempo total de la petición HTTP (entre 1,5 y 3,5 s), y fallaba por carga
+    // de la máquina en los dos sentidos. Ahora se comprueba lo que importa: PostgreSQL ve la
+    // reserva esperando el bloqueo (no falla al instante como un NOWAIT) y responde 503 mientras el
+    // bloqueo sigue retenido, así que solo ha podido vencer el lock timeout (no se queda colgada).
+    ExecutorService requestExecutor = Executors.newSingleThreadExecutor();
     try {
-      HttpResponse<String> response = sendReservation(1);
-      long elapsedMillis = Duration.ofNanos(System.nanoTime() - started).toMillis();
+      Future<HttpResponse<String>> pending = requestExecutor.submit(() -> sendReservation(1));
+      AtomicBoolean waitedOnLock = new AtomicBoolean();
+      await()
+          .atMost(Duration.ofSeconds(10))
+          .pollInterval(Duration.ofMillis(20))
+          .until(
+              () -> {
+                if (lockWaiters() > 0) {
+                  waitedOnLock.set(true);
+                }
+                return waitedOnLock.get() || pending.isDone();
+              });
+      HttpResponse<String> response = get(pending, 10);
 
+      assertThat(waitedOnLock).as("la reserva esperó el bloqueo de la fila").isTrue();
       assertThat(response.statusCode()).isEqualTo(503);
       assertThat(response.headers().firstValue("Retry-After")).contains("1");
       assertThat(response.body()).contains(STOCK_BUSY_TYPE, "\"title\":\"Stock busy\"");
-      assertThat(elapsedMillis).isBetween(1_500L, 3_500L);
       assertThat(available()).isEqualTo(30);
     } finally {
+      requestExecutor.shutdownNow();
       releaseLock.countDown();
       holder.get(10, SECONDS);
       holderExecutor.shutdownNow();
@@ -163,6 +181,16 @@ class StockReservationConcurrencyIT extends IntegrationTest {
     } catch (SQLException | InterruptedException exception) {
       throw new IllegalStateException("could not hold stock lock", exception);
     }
+  }
+
+  private int lockWaiters() {
+    return jdbcTemplate.queryForObject(
+        """
+        select count(*) from pg_stat_activity
+        where wait_event_type = 'Lock' and datname = current_database()
+          and query ilike '%from stock%' and pid <> pg_backend_pid()
+        """,
+        Integer.class);
   }
 
   private int available() {

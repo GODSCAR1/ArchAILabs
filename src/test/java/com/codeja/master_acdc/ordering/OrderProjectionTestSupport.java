@@ -7,6 +7,7 @@ import com.codeja.master_acdc.ordering.application.port.ProjectOrderSummary;
 import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.projection.LegacyOrderProjectionPass;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.OutboxKafkaRelay;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -168,6 +169,35 @@ public abstract class OrderProjectionTestSupport extends IntegrationTest {
     MessageListenerContainer container = listener(id);
     container.start();
     Awaitility.await().atMost(Duration.ofSeconds(10)).until(container::isRunning);
+  }
+
+  /**
+   * Publica un OrderPlaced directamente en una partición, para controlar el orden y el bloqueo de
+   * la misma partición sin depender del reparto del relay.
+   */
+  protected void publishRawOrderPlaced(int partition, UUID orderId, Instant occurredAt) {
+    ObjectNode payload =
+        JSON.createObjectNode()
+            .put("customerId", customer.toString())
+            .put("customerName", "Ana")
+            .put("placedAt", occurredAt.toString());
+    payload
+        .putArray("lines")
+        .addObject()
+        .put("productId", product.toString())
+        .put("quantity", 3)
+        .put("productName", "Producto");
+    String message =
+        JSON.createObjectNode()
+            .put("eventId", UUID.randomUUID().toString())
+            .put("type", "OrderPlaced")
+            .put("version", 1)
+            .put("occurredAt", occurredAt.toString())
+            .put("orderId", orderId.toString())
+            .put("aggregateVersion", 1)
+            .set("payload", payload)
+            .toString();
+    publishRaw(partition, orderId.toString(), message.getBytes(StandardCharsets.UTF_8));
   }
 
   protected void publishRaw(int partition, String key, byte[] value) {

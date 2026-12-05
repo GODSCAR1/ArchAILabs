@@ -3,6 +3,12 @@ package com.codeja.master_acdc.ordering;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import com.codeja.master_acdc.ordering.application.OrderProjectionRejectedException;
 import com.codeja.master_acdc.ordering.application.port.OrderProjectionEvent;
@@ -17,14 +23,16 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.awaitility.Awaitility;
 import org.bson.Document;
 import org.bson.types.Decimal128;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.domain.Sort;
-import org.springframework.data.mongodb.core.index.Index;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.kafka.support.KafkaHeaders;
 import tools.jackson.databind.node.ObjectNode;
 
 class DailySalesProjectionRunnerIT extends OrderProjectionTestSupport {
@@ -164,19 +172,35 @@ class DailySalesProjectionRunnerIT extends OrderProjectionTestSupport {
   }
 
   @Test
-  @DisplayName("Si el topic de fallos no acepta el mensaje, el offset no avanza y se reprocesa")
-  void should_not_advance_progress_when_failure_record_cannot_be_stored() throws Exception {
-    String key = UUID.randomUUID().toString();
-    Instant at = Instant.parse("2031-01-09T10:00:00Z");
-    setDltMaxMessageBytes("1");
-    try {
-      publishRaw(5, key, confirmedMessage(key, at).getBytes(StandardCharsets.UTF_8));
-      assertThat(awaitDlt(key, Duration.ofSeconds(2))).isEmpty();
-    } finally {
-      setDltMaxMessageBytes("1048588");
-    }
-    assertThat(awaitDlt(key, Duration.ofSeconds(30))).isPresent();
-    assertThat(day("2031-01-09")).isNull();
+  @DisplayName(
+      "Fallo inesperado de ventas diarias va al DLT tras tres reintentos y continúa la partición")
+  void should_send_unexpected_daily_sales_failure_to_dlt_when_four_failures_occur() {
+    seedOrderRows();
+    Instant at = Instant.parse("2031-01-13T10:00:00Z");
+    UUID target = UUID.randomUUID();
+    UUID sentinel = UUID.randomUUID();
+    stubDailyUnexpected(target);
+    var ordersBefore = jdbc.queryForList("select * from orders");
+    int stockBefore = jdbc.queryForObject("select available from stock", Integer.class);
+
+    publishRawConfirmed(0, target, at, new BigDecimal("10.10"));
+    publishRawConfirmed(0, sentinel, at.plusSeconds(1), new BigDecimal("20.20"));
+
+    Optional<ConsumerRecord<String, byte[]>> copy =
+        awaitDlt(target.toString(), Duration.ofSeconds(30));
+    assertThat(copy).isPresent();
+    assertThat(originalGroup(copy.get())).isEqualTo("daily-sales-projector");
+    assertThat(awaitDlt(sentinel.toString(), Duration.ofSeconds(2))).isEmpty();
+
+    awaitOrderProjections();
+    assertThat(day("2031-01-13")).containsEntry("paidOrderCount", 1L);
+    assertThat(total("2031-01-13")).isEqualByComparingTo("20.20");
+    assertThat(mongo.getCollection(CONTRIBUTIONS).countDocuments()).isEqualTo(1);
+    assertThat(jdbc.queryForList("select * from orders")).isEqualTo(ordersBefore);
+    assertThat(jdbc.queryForObject("select available from stock", Integer.class))
+        .isEqualTo(stockBefore);
+    verify(spiedDailySalesProjection, times(4))
+        .project(argThat(event -> event.header().orderId().equals(target)));
   }
 
   @Test
@@ -197,29 +221,35 @@ class DailySalesProjectionRunnerIT extends OrderProjectionTestSupport {
 
   @Test
   @DisplayName("Mongo caído no manda eventos al topic de fallos y al volver se proyectan")
-  void should_not_classify_storage_failure_as_invalid_event_when_mongo_is_unavailable() {
-    Instant at = Instant.parse("2031-01-10T10:00:00Z");
-    UUID first = UUID.randomUUID();
-    UUID second = UUID.randomUUID();
-    mongo
-        .indexOps(CONTRIBUTIONS)
-        .ensureIndex(
-            new Index().on("saleDay", Sort.Direction.ASC).unique().named("test_unique_sale_day"));
+  void should_keep_daily_sales_progress_when_mongo_is_unavailable() {
+    seedOrderRows();
+    Instant at = Instant.parse("2031-01-12T10:00:00Z");
+    UUID target = UUID.randomUUID();
+    UUID sentinel = UUID.randomUUID();
+    AtomicBoolean storageDown = new AtomicBoolean(true);
+    stubDailyFailure(storageDown, target);
+    var ordersBefore = jdbc.queryForList("select * from orders");
+    int stockBefore = jdbc.queryForObject("select available from stock", Integer.class);
     try {
-      publishConfirmed(first, at, new BigDecimal("10.10"));
-      publishConfirmed(second, at, new BigDecimal("20.20"));
-      publishPendingEvents();
-      Awaitility.await()
-          .atMost(Duration.ofSeconds(30))
-          .until(() -> mongo.getCollection(CONTRIBUTIONS).countDocuments() == 1);
-      UUID loser = mongo.findById(first, Document.class, CONTRIBUTIONS) == null ? first : second;
-      assertThat(awaitDlt(loser.toString(), Duration.ofSeconds(2))).isEmpty();
+      publishRawConfirmed(0, target, at, new BigDecimal("10.10"));
+      awaitDailyAttempts(target);
+      publishRawConfirmed(0, sentinel, at.plusSeconds(1), new BigDecimal("20.20"));
+
+      assertThat(awaitDlt(target.toString(), Duration.ofSeconds(2))).isEmpty();
+      assertThat(day("2031-01-12")).isNull();
+      assertThat(mongo.getCollection(CONTRIBUTIONS).countDocuments()).isZero();
+      assertThat(jdbc.queryForList("select * from orders")).isEqualTo(ordersBefore);
+      assertThat(jdbc.queryForObject("select available from stock", Integer.class))
+          .isEqualTo(stockBefore);
+
+      storageDown.set(false);
+      awaitOrderProjections();
+      assertThat(day("2031-01-12")).containsEntry("paidOrderCount", 2L);
+      assertThat(total("2031-01-12")).isEqualByComparingTo("30.30");
+      assertThat(awaitDlt(target.toString(), Duration.ofSeconds(2))).isEmpty();
     } finally {
-      mongo.indexOps(CONTRIBUTIONS).dropIndex("test_unique_sale_day");
+      storageDown.set(false);
     }
-    awaitOrderProjections();
-    assertThat(day("2031-01-10")).containsEntry("paidOrderCount", 2L);
-    assertThat(total("2031-01-10")).isEqualByComparingTo("30.30");
   }
 
   private UUID publishInvalidAmount(Instant at, ObjectNode amount) {
@@ -234,16 +264,59 @@ class DailySalesProjectionRunnerIT extends OrderProjectionTestSupport {
     return publish(order, 3, "OrderConfirmed", at, confirmedPayload("PAYING", "PAID", amount));
   }
 
-  private String confirmedMessage(String key, Instant at) {
-    return JSON.createObjectNode()
-        .put("eventId", UUID.randomUUID().toString())
-        .put("type", "OrderConfirmed")
-        .put("version", 1)
-        .put("occurredAt", at.toString())
-        .put("orderId", key)
-        .put("aggregateVersion", 3)
-        .set("payload", transitionPayload("PAYING", "PAID"))
-        .toString();
+  private void publishRawConfirmed(int partition, UUID order, Instant at, BigDecimal amount) {
+    String message =
+        JSON.createObjectNode()
+            .put("eventId", UUID.randomUUID().toString())
+            .put("type", "OrderConfirmed")
+            .put("version", 1)
+            .put("occurredAt", at.toString())
+            .put("orderId", order.toString())
+            .put("aggregateVersion", 3)
+            .set("payload", confirmedPayload("PAYING", "PAID", amount))
+            .toString();
+    publishRaw(partition, order.toString(), message.getBytes(StandardCharsets.UTF_8));
+  }
+
+  private void stubDailyFailure(AtomicBoolean storageDown, UUID orderId) {
+    doAnswer(
+            invocation -> {
+              OrderProjectionEvent event = invocation.getArgument(0);
+              if (storageDown.get() && event.header().orderId().equals(orderId)) {
+                throw new DataAccessResourceFailureException("mongo down");
+              }
+              return invocation.callRealMethod();
+            })
+        .when(spiedDailySalesProjection)
+        .project(any());
+  }
+
+  private void stubDailyUnexpected(UUID orderId) {
+    doAnswer(
+            invocation -> {
+              OrderProjectionEvent event = invocation.getArgument(0);
+              if (event.header().orderId().equals(orderId)) {
+                throw new IllegalStateException("unexpected daily sales failure");
+              }
+              return invocation.callRealMethod();
+            })
+        .when(spiedDailySalesProjection)
+        .project(any());
+  }
+
+  private void awaitDailyAttempts(UUID orderId) {
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(60))
+        .untilAsserted(
+            () ->
+                verify(spiedDailySalesProjection, atLeast(4))
+                    .project(argThat(event -> event.header().orderId().equals(orderId))));
+  }
+
+  private static String originalGroup(ConsumerRecord<String, byte[]> copy) {
+    return new String(
+        copy.headers().lastHeader(KafkaHeaders.DLT_ORIGINAL_CONSUMER_GROUP).value(),
+        StandardCharsets.UTF_8);
   }
 
   private ObjectNode transitionPayload(String from, String to) {

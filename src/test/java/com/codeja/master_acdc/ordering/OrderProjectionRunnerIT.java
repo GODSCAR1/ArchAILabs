@@ -2,25 +2,35 @@ package com.codeja.master_acdc.ordering;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
+import com.codeja.master_acdc.ordering.application.port.OrderProjectionEvent;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.readmodel.OrderDetailProjector;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.awaitility.Awaitility;
 import org.bson.Document;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.dao.DataAccessException;
-import org.springframework.data.domain.Sort;
-import org.springframework.data.mongodb.core.index.Index;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.UpdateDefinition;
+import org.springframework.kafka.support.KafkaHeaders;
 import tools.jackson.databind.node.ObjectNode;
 
 class OrderProjectionRunnerIT extends OrderProjectionTestSupport {
@@ -158,46 +168,209 @@ class OrderProjectionRunnerIT extends OrderProjectionTestSupport {
 
   @Test
   @DisplayName("Mongo caído no manda eventos al topic de fallos y al volver se proyectan")
-  void should_keep_progress_when_mongo_is_unavailable() {
-    seedOrderRows();
-    UUID other = UUID.randomUUID();
-    mongo
-        .indexOps("order_summaries")
-        .ensureIndex(
-            new Index()
-                .on("customerId", Sort.Direction.ASC)
-                .unique()
-                .named("test_unique_customer"));
-    try {
-      publish(id, 1, "OrderPlaced", AT, placedPayload(AT));
-      publish(other, 1, "OrderPlaced", AT.plusSeconds(1), placedPayload(AT.plusSeconds(1)));
-      publishPendingEvents();
-      Awaitility.await()
-          .atMost(Duration.ofSeconds(30))
-          .until(() -> complete(id) || complete(other));
-      UUID loser = complete(id) ? other : id;
-      assertThat(complete(loser)).isFalse();
-      assertThat(awaitDlt(loser.toString(), Duration.ofSeconds(2))).isEmpty();
-    } finally {
-      mongo.indexOps("order_summaries").dropIndex("test_unique_customer");
-    }
-    awaitOrderProjections();
-    assertThat(complete(id)).isTrue();
-    assertThat(complete(other)).isTrue();
+  void should_keep_summary_progress_when_mongo_is_unavailable() {
+    AtomicBoolean storageDown = new AtomicBoolean(true);
+    stubSummaryFailure(storageDown, id);
+    verifyMongoDownRecovery(storageDown, "order_summaries", () -> awaitSummaryAttempts(id));
+  }
+
+  @Test
+  @DisplayName("Mongo caído no manda eventos al topic de fallos y al volver se proyectan")
+  void should_keep_detail_progress_when_mongo_is_unavailable() {
+    AtomicBoolean storageDown = new AtomicBoolean(true);
+    stubDetailFailure(storageDown, id);
+    verifyMongoDownRecovery(storageDown, "order_details", () -> awaitDetailAttempts(id));
   }
 
   @Test
   @DisplayName("Si el topic de fallos no acepta el mensaje, el offset no avanza y se reprocesa")
   void should_rollback_progress_when_failure_record_cannot_be_stored() throws Exception {
-    String key = UUID.randomUUID().toString();
+    seedOrderRows();
+    UUID sentinel = UUID.randomUUID();
+    String key = id.toString();
     setDltMaxMessageBytes("1");
     try {
-      publishRaw(5, key, "{not valid json".getBytes(StandardCharsets.UTF_8));
+      publishRaw(0, key, "{not valid json".getBytes(StandardCharsets.UTF_8));
+      publishRawOrderPlaced(0, sentinel, AT.plusSeconds(1));
       assertThat(awaitDlt(key, Duration.ofSeconds(2))).isEmpty();
+      assertThat(complete(sentinel)).isFalse();
+      assertThat(complete(id)).isFalse();
     } finally {
       setDltMaxMessageBytes("1048588");
     }
     assertThat(awaitDlt(key, Duration.ofSeconds(30))).isPresent();
+    awaitComplete(sentinel, "order_summaries");
+    assertThat(complete(sentinel)).isTrue();
+  }
+
+  @Test
+  @DisplayName("Fallo inesperado de resumen va al DLT tras tres reintentos y continúa la partición")
+  void should_send_unexpected_summary_failure_to_dlt_when_four_failures_occur() {
+    assertUnexpectedProjectionGoesToDlt(
+        "order-summary-projector",
+        "order_summaries",
+        "order_details",
+        () -> stubSummaryUnexpected(id),
+        () ->
+            verify(spiedSummaryProjection, times(4))
+                .project(argThat(event -> event.header().orderId().equals(id))));
+  }
+
+  @Test
+  @DisplayName("Fallo inesperado de detalle va al DLT tras tres reintentos y continúa la partición")
+  void should_send_unexpected_detail_failure_to_dlt_when_four_failures_occur() {
+    assertUnexpectedProjectionGoesToDlt(
+        "order-detail-projector",
+        "order_details",
+        "order_summaries",
+        () -> stubDetailUnexpected(id),
+        () ->
+            verify(spiedDetailProjection, times(4))
+                .project(argThat(event -> event.header().orderId().equals(id))));
+  }
+
+  private void verifyMongoDownRecovery(
+      AtomicBoolean storageDown, String collection, Runnable awaitAttempts) {
+    seedOrderRows();
+    UUID sentinel = UUID.randomUUID();
+    var ordersBefore = jdbc.queryForList("select * from orders");
+    int stockBefore = jdbc.queryForObject("select available from stock", Integer.class);
+    try {
+      publishRawOrderPlaced(0, id, AT);
+      awaitAttempts.run();
+      publishRawOrderPlaced(0, sentinel, AT.plusSeconds(1));
+
+      assertThat(awaitDlt(id.toString(), Duration.ofSeconds(2))).isEmpty();
+      assertThat(mongo.findById(id, Document.class, collection)).isNull();
+      assertThat(mongo.findById(sentinel, Document.class, collection)).isNull();
+      assertThat(jdbc.queryForList("select * from orders")).isEqualTo(ordersBefore);
+      assertThat(jdbc.queryForObject("select available from stock", Integer.class))
+          .isEqualTo(stockBefore);
+
+      storageDown.set(false);
+      awaitComplete(id, collection);
+      awaitComplete(sentinel, collection);
+      assertThat(awaitDlt(id.toString(), Duration.ofSeconds(2))).isEmpty();
+    } finally {
+      storageDown.set(false);
+    }
+  }
+
+  private void assertUnexpectedProjectionGoesToDlt(
+      String group,
+      String failingCollection,
+      String otherCollection,
+      Runnable stub,
+      Runnable verifyAttempts) {
+    seedOrderRows();
+    UUID sentinel = UUID.randomUUID();
+    stub.run();
+    var ordersBefore = jdbc.queryForList("select * from orders");
+    int stockBefore = jdbc.queryForObject("select available from stock", Integer.class);
+
+    publishRawOrderPlaced(0, id, AT);
+    publishRawOrderPlaced(0, sentinel, AT.plusSeconds(1));
+
+    Optional<ConsumerRecord<String, byte[]>> copy = awaitDlt(id.toString(), Duration.ofSeconds(30));
+    assertThat(copy).isPresent();
+    assertThat(originalGroup(copy.get())).isEqualTo(group);
+    assertThat(awaitDlt(sentinel.toString(), Duration.ofSeconds(2))).isEmpty();
+
+    awaitComplete(sentinel, failingCollection);
+    assertThat(mongo.findById(id, Document.class, failingCollection)).isNull();
+    awaitComplete(id, otherCollection);
+    awaitComplete(sentinel, otherCollection);
+    assertThat(jdbc.queryForList("select * from orders")).isEqualTo(ordersBefore);
+    assertThat(jdbc.queryForObject("select available from stock", Integer.class))
+        .isEqualTo(stockBefore);
+    verifyAttempts.run();
+  }
+
+  private void stubSummaryFailure(AtomicBoolean storageDown, UUID orderId) {
+    doAnswer(
+            invocation -> {
+              OrderProjectionEvent event = invocation.getArgument(0);
+              if (storageDown.get() && event.header().orderId().equals(orderId)) {
+                throw new DataAccessResourceFailureException("mongo down");
+              }
+              return invocation.callRealMethod();
+            })
+        .when(spiedSummaryProjection)
+        .project(any());
+  }
+
+  private void stubDetailFailure(AtomicBoolean storageDown, UUID orderId) {
+    doAnswer(
+            invocation -> {
+              OrderProjectionEvent event = invocation.getArgument(0);
+              if (storageDown.get() && event.header().orderId().equals(orderId)) {
+                throw new DataAccessResourceFailureException("mongo down");
+              }
+              return invocation.callRealMethod();
+            })
+        .when(spiedDetailProjection)
+        .project(any());
+  }
+
+  private void stubSummaryUnexpected(UUID orderId) {
+    doAnswer(
+            invocation -> {
+              OrderProjectionEvent event = invocation.getArgument(0);
+              if (event.header().orderId().equals(orderId)) {
+                throw new IllegalStateException("unexpected summary failure");
+              }
+              return invocation.callRealMethod();
+            })
+        .when(spiedSummaryProjection)
+        .project(any());
+  }
+
+  private void stubDetailUnexpected(UUID orderId) {
+    doAnswer(
+            invocation -> {
+              OrderProjectionEvent event = invocation.getArgument(0);
+              if (event.header().orderId().equals(orderId)) {
+                throw new IllegalStateException("unexpected detail failure");
+              }
+              return invocation.callRealMethod();
+            })
+        .when(spiedDetailProjection)
+        .project(any());
+  }
+
+  private void awaitSummaryAttempts(UUID orderId) {
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(60))
+        .untilAsserted(
+            () ->
+                verify(spiedSummaryProjection, atLeast(4))
+                    .project(argThat(event -> event.header().orderId().equals(orderId))));
+  }
+
+  private void awaitDetailAttempts(UUID orderId) {
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(60))
+        .untilAsserted(
+            () ->
+                verify(spiedDetailProjection, atLeast(4))
+                    .project(argThat(event -> event.header().orderId().equals(orderId))));
+  }
+
+  private void awaitComplete(UUID orderId, String collection) {
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(30))
+        .until(
+            () -> {
+              Document document = mongo.findById(orderId, Document.class, collection);
+              return document != null
+                  && Boolean.TRUE.equals(document.getBoolean("snapshotComplete"));
+            });
+  }
+
+  private static String originalGroup(ConsumerRecord<String, byte[]> copy) {
+    return new String(
+        copy.headers().lastHeader(KafkaHeaders.DLT_ORIGINAL_CONSUMER_GROUP).value(),
+        StandardCharsets.UTF_8);
   }
 
   private boolean complete(UUID orderId) {

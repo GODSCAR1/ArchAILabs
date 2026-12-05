@@ -3,6 +3,7 @@ package com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
@@ -21,6 +22,9 @@ import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.AlterConfigOp;
+import org.apache.kafka.clients.admin.ConfigEntry;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -28,6 +32,7 @@ import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.config.ConfigResource;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
@@ -37,6 +42,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.kafka.autoconfigure.KafkaConnectionDetails;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.kafka.core.KafkaAdmin;
 import tools.jackson.databind.json.JsonMapper;
@@ -132,7 +138,7 @@ class OrderEventsConsumerIT extends IntegrationTest {
     UUID eventId = UUID.randomUUID();
     doAnswer(
             invocation -> {
-              throw new IllegalStateException("transient storage failure");
+              throw new DataAccessResourceFailureException("transient storage failure");
             })
         .doCallRealMethod()
         .when(spiedProductSalesView)
@@ -208,11 +214,100 @@ class OrderEventsConsumerIT extends IntegrationTest {
     assertThat(awaitDlt(key, Duration.ofSeconds(2))).isEmpty();
   }
 
+  @Test
+  @DisplayName("Fallo inesperado de ventas va al DLT tras tres reintentos y continúa la partición")
+  void should_send_unexpected_sales_failure_to_dlt_when_four_failures_occur() throws Exception {
+    UUID productId = UUID.randomUUID();
+    UUID sentinelProduct = UUID.randomUUID();
+    UUID eventId = UUID.randomUUID();
+    byte[] event = orderPlaced(eventId, productId, 2);
+    stubUnexpectedFailure(productId);
+
+    sendToPartition0(event, productId.toString());
+    sendToPartition0(
+        orderPlaced(UUID.randomUUID(), sentinelProduct, 1), sentinelProduct.toString());
+
+    List<ConsumerRecord<String, byte[]>> copies = awaitDltCopies(productId.toString());
+    assertThat(copies).hasSize(1);
+    var deadLetter = json.readTree(copies.getFirst().value());
+    assertThat(deadLetter.path("eventId").asText()).isEqualTo(eventId.toString());
+    assertThat(deadLetter.path("type").asText()).isEqualTo("OrderPlaced");
+    assertThat(deadLetter.path("payload").path("lines").get(0).path("productId").asText())
+        .isEqualTo(productId.toString());
+
+    awaitReserved(sentinelProduct, 1);
+    verify(spiedProductSalesView, times(4))
+        .recordReservation(eq(productId), anyInt(), any(), any());
+    assertThat(mongo.findById(productId, ProductSalesDocument.class)).isNull();
+  }
+
+  @Test
+  @DisplayName("DLT de ventas indisponible conserva el evento y bloquea el avance")
+  void should_keep_sales_event_pending_when_dlt_is_unavailable() throws Exception {
+    UUID productId = UUID.randomUUID();
+    UUID sentinelProduct = UUID.randomUUID();
+    byte[] event = orderPlaced(UUID.randomUUID(), productId, 2);
+    stubUnexpectedFailure(productId);
+    setDltMaxMessageBytes("1");
+    try {
+      sendToPartition0(event, productId.toString());
+      awaitAttemptsFor(productId);
+      sendToPartition0(
+          orderPlaced(UUID.randomUUID(), sentinelProduct, 1), sentinelProduct.toString());
+
+      assertThat(awaitDlt(productId.toString(), Duration.ofSeconds(2))).isEmpty();
+      assertNoView(productId);
+      assertNoView(sentinelProduct);
+    } finally {
+      setDltMaxMessageBytes("1048588");
+    }
+
+    assertThat(awaitDlt(productId.toString(), Duration.ofSeconds(30))).isPresent();
+    awaitReserved(sentinelProduct, 1);
+    assertNoView(productId);
+  }
+
+  private void stubUnexpectedFailure(UUID productId) {
+    doAnswer(
+            invocation -> {
+              if (productId.equals(invocation.getArgument(0))) {
+                throw new IllegalStateException("unexpected sales failure");
+              }
+              return invocation.callRealMethod();
+            })
+        .when(spiedProductSalesView)
+        .recordReservation(any(), anyInt(), any(), any());
+  }
+
+  private void awaitAttemptsFor(UUID productId) {
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(60))
+        .untilAsserted(
+            () ->
+                verify(spiedProductSalesView, atLeast(4))
+                    .recordReservation(eq(productId), anyInt(), any(), any()));
+  }
+
+  private void setDltMaxMessageBytes(String value) throws Exception {
+    try (Admin admin = Admin.create(kafkaAdmin.getConfigurationProperties())) {
+      ConfigResource resource = new ConfigResource(ConfigResource.Type.TOPIC, DLT);
+      admin
+          .incrementalAlterConfigs(
+              Map.of(
+                  resource,
+                  List.of(
+                      new AlterConfigOp(
+                          new ConfigEntry("max.message.bytes", value), AlterConfigOp.OpType.SET))))
+          .all()
+          .get();
+    }
+  }
+
   private void stubStorageFailure(AtomicBoolean storageDown) {
     doAnswer(
             invocation -> {
               if (storageDown.get()) {
-                throw new IllegalStateException("transient storage failure");
+                throw new DataAccessResourceFailureException("transient storage failure");
               }
               return invocation.callRealMethod();
             })

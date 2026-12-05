@@ -33,6 +33,8 @@ public final class OrderEventsDeadLetters {
             template(bootstrapServers),
             (record, failure) -> new TopicPartition(record.topic() + "-dlt", record.partition()));
     recoverer.setWaitForSendResultTimeout(SEND_TIMEOUT);
+    // Sin confirmación del DLT el registro no se da por recuperado y el offset no avanza.
+    recoverer.setFailIfSendResultIsError(true);
     return recoverer;
   }
 
