@@ -23,7 +23,7 @@ estos datos reacciona a los eventos.
 
 **Datos de inventory para publicar el stock (lab S24, ADR 0020):** `inventory` es dueño de `stock` (con su
 `stock_version`) y de `inventory_stock_outbox`. Nadie más las lee ni las escribe: Catálogo recibe el saldo por el topic
-`inventory.stock-levels`. `order_confirmation_outbox` (de `ordering`) se borró en la V17 junto con `projection_checkpoint` y `projection_failure`.
+`inventory.stock-levels`. `order_confirmation_outbox` (de `ordering`) ya no se usa y se borra en la V17 junto con `projection_checkpoint` y `projection_failure`.
 
 ## Contextos
 
