@@ -1,0 +1,47 @@
+# Tasks
+
+Solo son implementables aquí el dominio nuevo y sus unitarios. No cambiar el checkout conectado, `Order`, `OrderStatus`, fixtures comunes, contratos, configuración o archivos protegidos. Ninguna casilla se marca durante la propuesta.
+
+## 1. Tests de dominio primero
+
+Crear tipos/fábricas mínimos para compilar los tests, sin implementar antes las transiciones ni usar `@Disabled`. Nombres `should_<comportamiento>_when_<condición>` y un test por escenario con `@DisplayName("<nombre exacto del escenario>")`; parametrizar sus alternativas. El rojo debe ser una aserción de comportamiento, no un fallo de compilación.
+
+- [x] 1.1 Escribir `CheckoutSagaTest` para T01–T04: «Inicio solicita reservar stock», «Stock reservado inicia el cobro», «Compra completada», «Stock insuficiente» y «Producto desconocido en la reserva». Verificar estado, deadline, motivos y payload completo de comandos; ejecutar el test y registrar el rojo antes de implementar.
+- [x] 1.2 Ampliar `CheckoutSagaTest` para T05–T09: «Pago rechazado», «Timeout de inventario», «Timeout de pagos con cobro realizado», «Cobro anulado permite liberar stock» y «Stock liberado termina el rechazo». Parametrizar todos los motivos y comprobar que no se rechaza antes de liberar ni se libera antes de anular; ejecutar y registrar rojo.
+- [x] 1.3 Escribir `CheckoutSagaCompensationTest` para T10–T17: «Reintento de anulación de cobro», «Reintento de liberación de stock», «Presupuesto independiente al cambiar de compensación», «Anulación de cobro agota reintentos», «Liberación de stock agota reintentos», «Relanzamiento administrativo de anulación», «Relanzamiento administrativo de liberación», «Anulación confirmada mientras estaba atascada» y «Liberación confirmada mientras estaba atascada». Verificar cuatro envíos por paso, alerta única, motivo conservado, contador reiniciado y ausencia de deadline en atasco; ejecutar y registrar rojo.
+- [x] 1.4 Escribir `CheckoutSagaRepliesTest` para T18–T26: «Cobro tardío mientras se anula», «Cobro tardío mientras se libera tras pedir cobro», «Cobro tardío tras fallo que pidió cobro», «Cobro tardío con compensación atascada tras pedir cobro», «Cobro no solicitado durante la reserva», «Cobro no solicitado mientras se libera», «Cobro no solicitado tras fallo de inventario», «Cobro no solicitado con liberación atascada» y «Cobro duplicado tras compra completada». Probar ambos pasos atascados y motivos de pago/Inventario; comparar snapshot sin cambios y únicamente el RefundPayment permitido; ejecutar y registrar rojo.
+- [x] 1.5 Completar `CheckoutSagaRepliesTest` para T27–T34: «Respuesta fuera de estado durante la reserva», «Reserva duplicada o tardía durante el cobro», «Respuesta fuera de estado durante la anulación», «Respuesta fuera de estado durante la liberación», «Respuesta ajena al paso atascado», «Respuesta o timeout tras compra completada», «Respuesta o timeout tras compra fallida» y «Timeout de compensación atascada no relanza». Probar cada entrada incompatible, duplicados y reservas tardías tras timeout, también con comandos previos aún en cola; ejecutar y registrar rojo.
+- [x] 1.6 Escribir `CheckoutSagaTimeoutTest`: «Timeout anticipado no actúa» y «Timeout repetido no consume otro intento», en cada estado aplicable y con plazos distintos de los nominales. Verificar además igualdad y +1 ns respecto a deadline en T06/T07/T10–T13; ejecutar y registrar rojo.
+- [x] 1.7 Escribir `CheckoutSagaSnapshotTest`: «Identificador de otra SAGA se rechaza» para cada tipo de entrada por cada estado; «Datos iniciales inválidos se rechazan», «Estado reconstruido incoherente se rechaza», «Extraer comandos vacía la cola», «Reinicio del orquestador desde estado» y «Reconstrucción de todos los estados conserva decisiones». Comprobar excepción concreta, datos/cola conservados, copia inmutable y restore sin efectos; ejecutar y registrar rojo.
+
+## 2. Inicio, respuestas y comandos locales
+
+- [x] 2.1 Completar records inmutables/sellados de comandos, respuestas, política, datos y errores de dominio, todos correlacionados por sagaId donde son mensajes; reutilizar `OrderLine` y validar total/moneda, plazos, identificadores y líneas. Documentar el paquete nuevo en su `package-info.java`. Verificar «Datos iniciales inválidos se rechazan» de `CheckoutSagaSnapshotTest`, payload/copia defensiva de `CheckoutSagaTest` y tests de arquitectura existentes, sin dependencias nuevas.
+- [x] 2.2 Implementar `CheckoutSaga` final con constructor privado, `place(...)`, estado inicial, instantáneas observables y `pullCommands()` inmutable que vacía la cola. Verificar en verde «Inicio solicita reservar stock» y «Extraer comandos vacía la cola»; no añadir beans, puertos ni callers.
+- [x] 2.3 Implementar los `on(...)` por respuesta para T02–T05 y T08–T09, con guard de correlación y estado antes de mutar. Emitir ConfirmOrder/RejectOrder locales, sin tocar `Order`. Verificar en verde `CheckoutSagaTest` salvo los timeouts aún pendientes, con todos sus comandos exactos y sin efectos prematuros.
+
+## 3. Timeouts y compensaciones
+
+- [x] 3.1 Implementar el único handler de timeout para T06/T07, decisiones deterministas y plazos suministrados, sin reloj del sistema. Verificar `CheckoutSagaTest` completo y los escenarios anticipado/repetido de `CheckoutSagaTimeoutTest` en reserva/cobro.
+- [x] 3.2 Implementar T10–T13: reintentos propios del paso, renovación desde now, límite de tres adicionales, paso atascado y alerta. Verificar los reintentos, presupuesto independiente y agotamiento de `CheckoutSagaCompensationTest`, junto con las fronteras de deadline en `CheckoutSagaTimeoutTest`.
+- [x] 3.3 Implementar T14–T17: entrada administrativa correlacionada y aceptación de la respuesta del paso atascado, conservando motivo y reiniciando el presupuesto correcto. Verificar los cuatro escenarios de recuperación de `CheckoutSagaCompensationTest` y «Timeout de compensación atascada no relanza» de `CheckoutSagaRepliesTest`.
+
+## 4. Duplicados, respuestas tardías y reconstrucción
+
+- [x] 4.1 Implementar T18–T26 y el historial `paymentRequested`: reanular solo en los estados acordados sin alterar presupuesto/plazo, nunca en COMPLETED ni si no se pidió cobrar. Verificar en verde los nueve escenarios correspondientes de `CheckoutSagaRepliesTest`; comprobar que RefundPayment mantiene la misma identidad económica.
+- [x] 4.2 Completar T27–T34 y correlación de todas las entradas, sin borrar comandos previos. Verificar en verde la matriz completa de `CheckoutSagaRepliesTest`, «Identificador de otra SAGA se rechaza» de `CheckoutSagaSnapshotTest` y todos los casos de `CheckoutSagaTimeoutTest`.
+- [x] 4.3 Implementar `restore(snapshot)` con validación de coherencia y sin comandos; conservar todo el progreso y política, incluido paso atascado e historial de cobro. Verificar `CheckoutSagaSnapshotTest` completo y repetir en la instancia restaurada los cobros tardíos/duplicados relevantes de `CheckoutSagaRepliesTest`, sin simular BD ni atribuir un cobro real al unitario.
+
+## 5. Gates de aceptación del dominio
+
+- [x] 5.1 Ejecutar todos los `com.codeja.master_acdc.ordering.domain.checkout.*Test` y cotejar sus `@DisplayName` con los escenarios de dominio de la spec y T01–T34 del design; no dejar ninguna alternativa de estado/paso sin probar. Verificación: comando de unitarios del design en verde y correspondencia completa, sin contar los cuatro escenarios de integración como realizados.
+- [x] 5.2 Ejecutar PIT con el comando acotado del design, STRONGER y salida `target/pit-reports/checkout`; reforzar los tests que falten. Verificación: XML/HTML solo contiene clases de `ordering.domain.checkout` y ningún mutante vivo/sin cobertura en guards de estado, sagaId, deadline, reintentos, paso o `paymentRequested`; no modificar umbrales, exclusiones, `pom.xml` ni Verify.
+- [x] 5.3 Aplicar `bash ./mvnw spotless:apply` y ejecutar `HexagonalArchitectureTest`, `ContextMapTest`, `ModuleBoundariesTest` y los tests actuales `CreateOrderServiceTest`, `ConfirmOrderServiceTest`, `OrderPaymentPhasesServiceTest`. Verificación: todos en verde, sin modificar comportamiento existente, guardianes ni reglas; diff limitado a dominio/tests nuevos y estos artefactos.
+- [x] 5.4 Actualizar el grafo con `graphify update .` después de modificar código y ejecutar `openspec validate specify-checkout-saga-domain --strict` y `bash ./verify-quality.sh --fast` con timeout de al menos 600 s. Verificación: validación y Verify en verde (incluidos sus tests), resultado resumido y cualquier limitación de entorno declarada; no dar por realizado PIT de checkout solo por pasar Verify.
+
+## Workflow follow-up
+
+- La persona revisa estos artefactos antes de solicitar `/opsx-apply`; esta propuesta no autoriza implementación.
+- Changes posteriores, no casillas de esta entrega: persistencia/outbox, aplicación, participantes Kafka, job, HTTP, eventos/proyecciones, operación y pruebas reales descritos en el design. Requieren primero las decisiones humanas sobre fronteras, ADR y archivos protegidos.
+- Reservar para esos changes los escenarios «Fallo al aplicar efecto local revierte el avance», «Compensación duplicada o anterior a su acción», «Reinicio real con cobro único» y «Fallos compensados restituyen stock y dinero». Sus verificadores serán IT con infraestructura real; los dos participantes tendrán los cuatro casos de compensación cada uno.
+- Añadir PIT de checkout a Verify es trabajo humano sobre zona protegida, no parte de este alcance. No archivar ni sincronizar specs automáticamente.
