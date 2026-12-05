@@ -158,6 +158,20 @@ Qué detectó Verify en el cierre:
   - oasdiff: la línea aceptada no casaba con el mensaje real (`api path removed without deprecation`).
 - `--full` final en verde: contratos, Spectral, oasdiff, Structurizr, CQRS y PIT (pricing, proyecciones y vista de
   ventas 9/9).
+- CI (contenedores limpios, `TESTCONTAINERS_REUSE_ENABLE=false`): fallaron por timeout casi todos los IT de los
+  consumidores de catalog-service. Sin productor en ese servicio, el broker de test (autocreación activada por defecto)
+  creaba `ordering.order-events` e `inventory.stock-levels` con **una partición** al suscribirse el consumidor; el
+  consumidor solo veía la partición 0 hasta refrescar metadatos (5 minutos). En local no se veía porque el contenedor
+  reutilizado ya tenía los topics de la raíz. Corrección: Kafka de test sin autocreación (como compose), los topics
+  declarados en la configuración de test de catalog con la configuración de sus productores y
+  `allow.auto.create.topics=false` en los consumidores. Fuera de los tests era un riesgo real: un topic autocreado
+  pierde la compactación y la retención infinita. El artifact de CI incluye ahora los informes de cada servicio.
+
+Archivo: los changes se archivaron en orden de dependencia. `openspec archive` rechazó dos deltas `MODIFIED` que
+dejaban fuera escenarios vigentes (un `MODIFIED` reemplaza el bloque entero): se copiaron los que siguen siendo ciertos
+y, donde un escenario dejaba de serlo ("Los cinco tipos tienen contrato y ejemplo", "Agotamiento de reintentos de
+stock"), el requisito pasó a `REMOVED` + `ADDED` con nombre nuevo. Spec-trace pidió además tests para dos escenarios
+del reembolso y para la ruta de stock retirada.
 
 ## Corte de la publicación HTTP
 

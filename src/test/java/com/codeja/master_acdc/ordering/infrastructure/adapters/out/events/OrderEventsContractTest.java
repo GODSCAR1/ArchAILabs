@@ -243,6 +243,30 @@ class OrderEventsContractTest {
   }
 
   @Test
+  @DisplayName("Reembolso conserva estado previo y líneas")
+  void should_preserve_previous_status_and_lines_when_validating_refund_example() {
+    var refund = example("OrderRefunded");
+    var payload = refund.path("payload");
+    assertThat(errors("OrderRefunded", refund)).isEmpty();
+    assertThat(payload.path("toStatus").asText()).isEqualTo("REFUNDED");
+    assertThat(payload.path("fromStatus").asText()).isIn("PAID", "SHIPPED");
+    assertThat(payload.path("lines").get(0).path("quantity").asInt()).isPositive();
+    assertThat(payload.has("fixedAmount")).isFalse();
+    assertThat(payload.has("customerId")).isFalse();
+    assertThat(payload.has("customerName")).isFalse();
+  }
+
+  @Test
+  @DisplayName("Reembolso sin líneas o con cantidad inválida se rechaza")
+  void should_reject_refund_when_lines_or_quantity_are_invalid() {
+    assertRejected("OrderRefunded", event -> payload(event).remove("lines"), "lines");
+    assertRejected(
+        "OrderRefunded", event -> ((ArrayNode) payload(event).path("lines")).removeAll(), "lines");
+    assertRejected("OrderRefunded", event -> quantity(event, 0), "quantity");
+    assertRejected("OrderRefunded", event -> quantity(event, 1.5), "quantity");
+  }
+
+  @Test
   @DisplayName("Todos los ejemplos validan sin infraestructura")
   void should_validate_all_examples_without_infrastructure_when_running_producer_check(
       @TempDir Path temporary) {

@@ -151,8 +151,7 @@ class OrderEventsConsumerIT extends IntegrationTest {
   }
 
   @Test
-  @DisplayName(
-      "Mongo caído no manda eventos de pedidos al topic de fallos y al volver se proyectan")
+  @DisplayName("Mongo caído no manda pedidos al topic de fallos y al volver se proyectan")
   void should_retry_without_dlt_when_storage_is_down_and_project_after_recovery() throws Exception {
     UUID productId = UUID.randomUUID();
     UUID sentinelProduct = UUID.randomUUID();

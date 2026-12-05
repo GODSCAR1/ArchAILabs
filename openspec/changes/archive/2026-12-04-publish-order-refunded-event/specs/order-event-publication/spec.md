@@ -9,6 +9,11 @@ Publicar el reembolso hacia el topic de integración como un sexto tipo, en orde
 ### Requirement: Publicación atómica del evento de integración
 El sistema SHALL registrar, en la misma transacción que confirma cada transición del pedido, un evento durable con identidad estable y mensaje de integración completo para los seis tipos del contrato, incluido el reembolso. El mensaje SHALL validar contra su esquema y la identidad SHALL no cambiar entre reintentos. Una confirmación sin importe, o un reembolso sin líneas, SHALL revertir la transacción sin confirmar el pedido.
 
+#### Scenario: Confirmación publica un registro válido contra el esquema
+- **WHEN** un propietario confirma un pedido PENDING y la pasarela autoriza
+- **THEN** queda exactamente un evento durable de confirmación con clave igual al pedido y un mensaje de integración que valida contra su esquema
+- **AND** el stock reservado no cambia
+
 #### Scenario: Reembolso publica un registro válido contra el esquema
 - **WHEN** un usuario autorizado reembolsa un pedido PAID o SHIPPED
 - **THEN** queda exactamente un evento durable de reembolso con clave igual al pedido y un mensaje de integración que valida contra su esquema
