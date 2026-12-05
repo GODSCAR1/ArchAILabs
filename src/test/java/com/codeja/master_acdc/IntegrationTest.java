@@ -9,6 +9,9 @@ import com.codeja.master_acdc.inventory.domain.port.StockReservationRepository;
 import com.codeja.master_acdc.ordering.OrderReadModelFixtures;
 import com.codeja.master_acdc.ordering.api.CurrentOrderActor;
 import com.codeja.master_acdc.ordering.application.port.OrderSummaryQuery;
+import com.codeja.master_acdc.ordering.application.port.ProjectDailySales;
+import com.codeja.master_acdc.ordering.application.port.ProjectOrderDetail;
+import com.codeja.master_acdc.ordering.application.port.ProjectOrderSummary;
 import com.codeja.master_acdc.ordering.domain.port.OrderRepository;
 import com.codeja.master_acdc.ordering.domain.port.PaymentGateway;
 import com.codeja.master_acdc.ordering.domain.port.PublishOrderEvents;
@@ -81,6 +84,11 @@ public abstract class IntegrationTest {
   @MockitoSpyBean protected PublishOrderEvents spiedOrderEvents;
   @MockitoSpyBean protected PaymentGateway spiedPaymentGateway;
   @MockitoSpyBean protected InventoryFacade spiedInventory;
+  // Pendiente del lab S24 (bound-unexpected-kafka-consumer-retries): fallos dirigidos de
+  // proyección.
+  @MockitoSpyBean protected ProjectOrderSummary spiedSummaryProjection;
+  @MockitoSpyBean protected ProjectOrderDetail spiedDetailProjection;
+  @MockitoSpyBean protected ProjectDailySales spiedDailySalesProjection;
 
   @Autowired private JdbcTemplate cleanupJdbc;
   @Autowired private StringRedisTemplate cleanupRedis;
