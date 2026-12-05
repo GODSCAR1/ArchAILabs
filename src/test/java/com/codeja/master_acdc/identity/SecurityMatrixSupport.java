@@ -189,13 +189,6 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
                 + unblockTarget));
     jdbc.update(
         """
-        delete from order_confirmation_outbox
-        where order_id in (select id from orders where customer_id in (?,?))
-        """,
-        customer,
-        foreignCustomer);
-    jdbc.update(
-        """
         delete from order_lines where order_id in (select id from orders where customer_id in (?,?))
         """,
         customer,

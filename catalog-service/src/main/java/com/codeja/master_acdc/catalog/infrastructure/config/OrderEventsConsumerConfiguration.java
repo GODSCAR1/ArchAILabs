@@ -1,9 +1,8 @@
 package com.codeja.master_acdc.catalog.infrastructure.config;
 
 import com.codeja.master_acdc.catalog.application.port.ProjectOrderEvent;
-import com.codeja.master_acdc.catalog.infrastructure.adapters.in.messaging.OrderEventRejectedException;
+import com.codeja.master_acdc.catalog.infrastructure.adapters.in.messaging.KafkaConsumerFailureHandling;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.in.messaging.OrderEventsListener;
-import com.codeja.master_acdc.catalog.infrastructure.adapters.in.messaging.StockLevelEventRejectedException;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -23,22 +22,20 @@ import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.support.serializer.DelegatingByTypeSerializer;
 import org.springframework.kafka.support.serializer.JacksonJsonSerializer;
-import org.springframework.util.backoff.ExponentialBackOff;
 
 /**
  * Consumidor de eventos de Pedidos y de stock: topic de fallos, reintentos y listener (zona
- * protegida, lab S24 paso 11). Veneno (mensaje ilegible o rechazado por el mapper) al topic de
- * fallos sin reintentos; cualquier otro fallo (por ejemplo, Mongo caído) se reintenta sin límite
- * con espera exponencial y nunca va al topic de fallos: bloquear la partición conserva el evento.
+ * protegida, lab S24 paso 11), con la política común de docs/events.md
+ * (bound-unexpected-kafka-consumer-retries). Veneno al topic de fallos sin reintentos;
+ * infraestructura (por ejemplo, Mongo caído) sin límite y nunca al topic de fallos; inesperada,
+ * tres reintentos (100/200/400 ms) y al topic de fallos. El offset no avanza hasta que el topic de
+ * fallos confirma.
  */
 @Configuration
 public class OrderEventsConsumerConfiguration {
   static final String ORDER_EVENTS_DLT = "ordering.order-events-dlt";
   static final String STOCK_LEVELS_DLT = "inventory.stock-levels-dlt";
   private static final int DLT_PARTITIONS = 6;
-  private static final long INITIAL_INTERVAL_MS = 500L;
-  private static final double MULTIPLIER = 2.0;
-  private static final long MAX_INTERVAL_MS = 30_000L;
 
   @Bean
   NewTopic orderEventsDlt() {
@@ -63,19 +60,9 @@ public class OrderEventsConsumerConfiguration {
         new DeadLetterPublishingRecoverer(
             deadLetterTemplate(connectionDetails),
             (record, failure) -> new TopicPartition(record.topic() + "-dlt", record.partition()));
-    DefaultErrorHandler handler = new DefaultErrorHandler(recoverer, infrastructureBackOff());
-    // DeserializationException ya es no reintentable por defecto en DefaultErrorHandler.
-    handler.addNotRetryableExceptions(
-        OrderEventRejectedException.class, StockLevelEventRejectedException.class);
-    return handler;
-  }
-
-  /** Espera de los fallos de infraestructura: 0,5 s, factor 2, máximo 30 s y sin agotamiento. */
-  static ExponentialBackOff infrastructureBackOff() {
-    ExponentialBackOff backOff = new ExponentialBackOff(INITIAL_INTERVAL_MS, MULTIPLIER);
-    backOff.setMaxInterval(MAX_INTERVAL_MS);
-    backOff.setMaxElapsedTime(Long.MAX_VALUE);
-    return backOff;
+    // Sin confirmación del topic de fallos el registro no se da por recuperado.
+    recoverer.setFailIfSendResultIsError(true);
+    return KafkaConsumerFailureHandling.errorHandler(recoverer);
   }
 
   @Bean

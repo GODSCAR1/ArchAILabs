@@ -2,6 +2,7 @@ package com.codeja.master_acdc.catalog.infrastructure.adapters.out.mongo;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.times;
@@ -12,6 +13,7 @@ import com.codeja.master_acdc.catalog.domain.model.Category;
 import com.codeja.master_acdc.catalog.domain.model.ProductDetail;
 import com.codeja.master_acdc.catalog.domain.model.ProductRating;
 import com.codeja.master_acdc.catalog.domain.model.ProductStatus;
+import com.codeja.master_acdc.catalog.domain.model.StockLevel;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -40,8 +42,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.kafka.autoconfigure.KafkaConnectionDetails;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.kafka.core.KafkaAdmin;
+import org.springframework.kafka.support.KafkaHeaders;
 import tools.jackson.databind.json.JsonMapper;
 
 class StockLevelEventsConsumerIT extends IntegrationTest {
@@ -144,11 +148,53 @@ class StockLevelEventsConsumerIT extends IntegrationTest {
     verify(spiedStock, times(1)).update(any());
   }
 
+  @Test
+  @DisplayName("Fallo inesperado de stock va al DLT tras tres reintentos y continúa la partición")
+  void should_send_unexpected_stock_failure_to_dlt_when_four_failures_occur() throws Exception {
+    UUID productId = UUID.randomUUID();
+    UUID sentinelProduct = UUID.randomUUID();
+    insertProduct(productId);
+    insertProduct(sentinelProduct);
+    byte[] event = stockLevel(productId, 4, 2);
+    stubUnexpectedFailure(productId);
+
+    sendToPartition0(event, productId.toString());
+    sendToPartition0(stockLevel(sentinelProduct, 8, 2), sentinelProduct.toString());
+
+    List<ConsumerRecord<String, byte[]>> copies = awaitDltCopies(productId.toString());
+    assertThat(copies).hasSize(1);
+    ConsumerRecord<String, byte[]> copy = copies.getFirst();
+    assertThat(copy.partition()).isZero();
+    assertThat(copy.headers().lastHeader(KafkaHeaders.DLT_ORIGINAL_TOPIC).value())
+        .isEqualTo(TOPIC.getBytes(StandardCharsets.UTF_8));
+    assertThat(json.readTree(copy.value())).isEqualTo(json.readTree(event));
+
+    assertStock(productId, 5, null);
+    awaitStock(sentinelProduct, 8, 2);
+    verify(spiedStock, times(4))
+        .update(
+            argThat(
+                levels -> levels.stream().anyMatch(level -> level.productId().equals(productId))));
+  }
+
+  private void stubUnexpectedFailure(UUID productId) {
+    doAnswer(
+            invocation -> {
+              List<StockLevel> levels = invocation.getArgument(0);
+              if (levels.stream().anyMatch(level -> level.productId().equals(productId))) {
+                throw new IllegalStateException("unexpected stock failure");
+              }
+              return invocation.callRealMethod();
+            })
+        .when(spiedStock)
+        .update(any());
+  }
+
   private void stubStorageFailure(AtomicBoolean storageDown) {
     doAnswer(
             invocation -> {
               if (storageDown.get()) {
-                throw new IllegalStateException("transient storage failure");
+                throw new DataAccessResourceFailureException("transient storage failure");
               }
               return invocation.callRealMethod();
             })

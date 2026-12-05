@@ -3,7 +3,6 @@ package com.codeja.master_acdc.ordering;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.codeja.master_acdc.IntegrationTest;
-import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.UUID;
@@ -14,7 +13,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -94,10 +92,19 @@ class DailySalesCheckpointMigrationIT extends IntegrationTest {
         """);
   }
 
-  private java.util.List<String> invariantViolations() throws Exception {
+  private java.util.List<String> invariantViolations() {
+    // Invariante de la V14. Vivía en db/checks/, que solo guarda los del esquema vigente, y la
+    // tabla desaparece en la V17 (contraer del lab S24).
     return jdbc.queryForList(
-        new ClassPathResource("db/checks/daily_sales_checkpoint.sql")
-            .getContentAsString(StandardCharsets.UTF_8),
+        """
+        SELECT 'daily-sales' AS violation
+        WHERE NOT EXISTS (
+            SELECT 1 FROM projection_checkpoint WHERE projection_name = 'daily-sales'
+        )
+        UNION ALL
+        SELECT projection_name FROM projection_checkpoint
+        WHERE projection_name = 'daily-sales' AND last_event_id < 0
+        """,
         String.class);
   }
 

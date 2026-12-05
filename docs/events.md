@@ -196,3 +196,67 @@ en la ficha pública ni en el valor cacheado.
 El topic compactado conserva el último registro de cada producto. Reprocesar el grupo desde el
 principio es idempotente y reconstruir la disponibilidad con el último registro de cada producto
 —incluidos los agotados— no necesita versiones intermedias ni consultar Inventario.
+
+# Política de fallos de los consumidores
+
+Contrato común de los consumidores de Catálogo y de las proyecciones de Pedidos, implementado
+localmente en cada servicio con el mismo inventario de casos. No hay módulo ni dependencia
+compartida.
+
+## Clasificación
+
+Cada fallo se clasifica recorriendo toda la cadena de `getCause()`, con detección de ciclos por
+identidad. La prioridad es global, no la primera coincidencia al recorrer:
+
+1. Si cualquier causa es veneno/fatal, no se reintenta.
+2. Si no hay veneno y alguna causa es de infraestructura, se reintenta sin límite.
+3. En cualquier otro caso, el fallo es inesperado.
+
+| Categoría | Clases admitidas en ambos servicios |
+|---|---|
+| Veneno común | `org.springframework.kafka.support.serializer.DeserializationException`, `org.springframework.messaging.converter.MessageConversionException`, `org.springframework.kafka.support.converter.ConversionException`, `org.springframework.messaging.handler.invocation.MethodArgumentResolutionException`, `java.lang.NoSuchMethodException`, `java.lang.ClassCastException`: la lista fatal predeterminada de Spring Kafka 4.1.1, conservada expresamente. |
+| Veneno de Catálogo | `OrderEventRejectedException`, `StockLevelEventRejectedException`. |
+| Veneno de Pedidos | `OrderProjectionRejectedException`, incluidas confirmaciones sin importe o con importe inválido. |
+| Infraestructura común | `org.springframework.dao.TransientDataAccessException`, `org.springframework.dao.RecoverableDataAccessException`, `org.springframework.dao.DataAccessResourceFailureException`, `org.springframework.transaction.CannotCreateTransactionException`, `com.mongodb.MongoSocketException`, `com.mongodb.MongoTimeoutException`, `org.apache.kafka.common.errors.RetriableException`. |
+| Inesperada | Cualquier otra excepción: entre ellas `NullPointerException`, `IllegalStateException`, `DuplicateKeyException`, `DataIntegrityViolationException`, errores de consultas y las demás `DataAccessException`, salvo que su cadena contenga veneno o infraestructura admitida. |
+
+No se admite en bloque `DataAccessException`, `MongoException`, `SQLException`/`PSQLException`,
+`KafkaException` ni `TransactionException`. Un bloqueo o timeout de consulta traducido hereda de
+`TransientDataAccessException`; una conexión caída traducida hereda de
+`DataAccessResourceFailureException`. Un envoltorio genérico de aplicación con causa de socket es
+infraestructura; un rechazo explícito con esa misma causa sigue siendo veneno. No se clasifica por
+el texto del mensaje ni se inspeccionan excepciones `suppressed`.
+
+## Decisión por registro
+
+La identidad del presupuesto es grupo/consumidor + topic + partición + offset, no la clave de
+negocio ni solo el offset. El estado guarda únicamente los registros pendientes y se libera al
+completar, al entregar al DLT o al dejar de poseer la asignación o el hilo.
+
+| Estado observado en un fallo de procesamiento | Siguiente acción |
+|---|---|
+| Veneno/fatal | Recuperar al DLT sin espera de procesamiento. |
+| Infraestructura admitida | Esperas de 500, 1000, 2000, 4000, 8000, 16000 y 30000 ms; continuar a 30000 ms sin agotamiento. No consumir ni borrar el presupuesto de inesperadas. |
+| Primera inesperada | Conceder primer reintento tras 100 ms. |
+| Segunda inesperada del registro | Conceder segundo reintento tras 200 ms. |
+| Tercera inesperada del registro | Conceder tercer reintento tras 400 ms. |
+| Cuarta inesperada del registro | Intentar el DLT, sin otra espera ni un presupuesto nuevo. |
+| Recuperación al DLT fallida | Mantener pendiente y presupuesto agotado; reintentar su conservación sin límite y sin adelantar el offset. |
+
+El presupuesto de inesperadas se acumula por registro aunque cambie el tipo de fallo y no se consume
+ni se reinicia durante la indisponibilidad. No se comparte entre grupos, topics ni particiones.
+
+## Entrega al DLT
+
+El recoverer espera el resultado del envío (`failIfSendResultIsError=true`) y usa el destino
+`<topic>-dlt` en la misma partición, con seis particiones, serialización dual de bytes/mensajes y
+cabeceras de origen. Si el DLT no confirma, la excepción vuelve al manejador: el offset no avanza, se
+reintenta la conservación con espera de infraestructura, sin bucle ocupado y sin reiniciar el
+presupuesto agotado de inesperadas. La entrega sigue siendo al menos una vez. Un fallo de envío al
+DLT nunca se clasifica como payload corrupto.
+
+## Límite del contador
+
+El contador vive en memoria y solo cubre la asignación activa: reiniciar el proceso o reasignar la
+partición puede volver a procesar el registro con un presupuesto nuevo. No hay progreso durable
+distinto del offset confirmado ni una garantía global de cuatro ejecuciones a través de reinicios.

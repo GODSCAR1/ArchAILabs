@@ -15,7 +15,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.test.context.DynamicPropertyRegistrar;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.containers.output.Slf4jLogConsumer;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.mongodb.MongoDBContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -23,6 +22,12 @@ import org.testcontainers.utility.MountableFile;
 
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfiguration {
+  // Sin Slf4jLogConsumer (lab S24, 2026-12-05): con withReuse(true) cada arranque reproducía el
+  // log entero del contenedor, y tras días de uso el arranque tardaba más de 20 minutos. Acotar el
+  // log de Docker tampoco sirve: al rotar se pierde la línea que esperan las estrategias de
+  // arranque (por ejemplo "waiting for connections" en Mongo) y el contenedor reutilizado ya no
+  // arranca. Para depurar un contenedor: docker logs <nombre>.
+
   // Lab S16 (paso 9): con withReuse(true), las suites de procesos distintos (el Verify del
   // plugin al terminar el turno, el del agente en segundo plano, otro worktree) comparten estos
   // contenedores y la limpieza de una borra los datos de la otra. @ResourceLock solo ordena dentro
@@ -62,18 +67,13 @@ public class TestcontainersConfiguration {
   @Bean
   @ServiceConnection
   PostgreSQLContainer<?> postgres() {
-    return new PostgreSQLContainer<>("postgres:17-alpine")
-        .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("container.postgres")))
-        .withReuse(true);
+    return new PostgreSQLContainer<>("postgres:17-alpine").withReuse(true);
   }
 
   @Bean
   @ServiceConnection
   MongoDBContainer mongoContainer() {
-    return new MongoDBContainer(DockerImageName.parse("mongo:8"))
-        .withReplicaSet()
-        .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("container.mongo")))
-        .withReuse(true);
+    return new MongoDBContainer(DockerImageName.parse("mongo:8")).withReplicaSet().withReuse(true);
   }
 
   @Bean
@@ -81,7 +81,6 @@ public class TestcontainersConfiguration {
   GenericContainer<?> redis() {
     return new GenericContainer<>(DockerImageName.parse("redis:8-alpine"))
         .withExposedPorts(6379)
-        .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("container.redis")))
         .withReuse(true);
   }
 
@@ -93,7 +92,6 @@ public class TestcontainersConfiguration {
   KafkaContainer kafka() {
     return new KafkaContainer(DockerImageName.parse("apache/kafka:4.2.1"))
         .withEnv("KAFKA_AUTO_CREATE_TOPICS_ENABLE", "false")
-        .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("container.kafka")))
         .withReuse(true);
   }
 
@@ -103,7 +101,6 @@ public class TestcontainersConfiguration {
         .withExposedPorts(8080)
         .withCopyFileToContainer(
             MountableFile.forClasspathResource("wiremock/mappings"), "/home/wiremock/mappings")
-        .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("container.wiremock")))
         .withReuse(true);
   }
 

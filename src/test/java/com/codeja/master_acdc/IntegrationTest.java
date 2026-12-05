@@ -9,6 +9,9 @@ import com.codeja.master_acdc.inventory.domain.port.StockReservationRepository;
 import com.codeja.master_acdc.ordering.OrderReadModelFixtures;
 import com.codeja.master_acdc.ordering.api.CurrentOrderActor;
 import com.codeja.master_acdc.ordering.application.port.OrderSummaryQuery;
+import com.codeja.master_acdc.ordering.application.port.ProjectDailySales;
+import com.codeja.master_acdc.ordering.application.port.ProjectOrderDetail;
+import com.codeja.master_acdc.ordering.application.port.ProjectOrderSummary;
 import com.codeja.master_acdc.ordering.domain.port.OrderRepository;
 import com.codeja.master_acdc.ordering.domain.port.PaymentGateway;
 import com.codeja.master_acdc.ordering.domain.port.PublishOrderEvents;
@@ -17,10 +20,12 @@ import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.Out
 import com.github.tomakehurst.wiremock.client.WireMock;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.OffsetSpec;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
@@ -68,6 +73,15 @@ public abstract class IntegrationTest {
       TRUNCATE TABLE customers, inventory_stock_outbox, order_confirmation_outbox, order_lines, orders, outbox_event, projection_checkpoint, projection_failure, password_reset_token, refresh_token, stock, user_account
       RESTART IDENTITY CASCADE
       """;
+  private static final List<String> DOMAIN_TABLES =
+      Arrays.stream(
+              TRUNCATE_DOMAIN
+                  .substring(
+                      TRUNCATE_DOMAIN.indexOf("TRUNCATE TABLE") + "TRUNCATE TABLE".length(),
+                      TRUNCATE_DOMAIN.indexOf("RESTART"))
+                  .split(","))
+          .map(String::trim)
+          .toList();
   @MockitoSpyBean protected Clock spiedClock;
   @MockitoSpyBean protected RedisSessionVersions spiedSessionVersions;
   @MockitoSpyBean protected UserAccounts spiedAccounts;
@@ -81,6 +95,11 @@ public abstract class IntegrationTest {
   @MockitoSpyBean protected PublishOrderEvents spiedOrderEvents;
   @MockitoSpyBean protected PaymentGateway spiedPaymentGateway;
   @MockitoSpyBean protected InventoryFacade spiedInventory;
+  // Pendiente del lab S24 (bound-unexpected-kafka-consumer-retries): fallos dirigidos de
+  // proyección.
+  @MockitoSpyBean protected ProjectOrderSummary spiedSummaryProjection;
+  @MockitoSpyBean protected ProjectOrderDetail spiedDetailProjection;
+  @MockitoSpyBean protected ProjectDailySales spiedDailySalesProjection;
 
   @Autowired private JdbcTemplate cleanupJdbc;
   @Autowired private StringRedisTemplate cleanupRedis;
@@ -108,7 +127,16 @@ public abstract class IntegrationTest {
   }
 
   private void resetProjectionStores() {
-    cleanupJdbc.execute(TRUNCATE_DOMAIN);
+    // Expandir-contraer (lab S24): se vacían solo las tablas de la lista que existen, así los IT de
+    // esta versión siguen sirviendo contra el esquema de la siguiente, que puede haber retirado
+    // alguna (gate de CI "tests de persistencia de la rama base contra el esquema nuevo").
+    List<String> existing =
+        cleanupJdbc.queryForList(
+            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'",
+            String.class);
+    String tables =
+        DOMAIN_TABLES.stream().filter(existing::contains).collect(Collectors.joining(", "));
+    cleanupJdbc.execute("TRUNCATE TABLE " + tables + " RESTART IDENTITY CASCADE");
     cleanupMongo.getCollectionNames().forEach(name -> cleanupMongo.remove(new Query(), name));
   }
 

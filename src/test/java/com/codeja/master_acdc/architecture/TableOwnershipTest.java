@@ -37,9 +37,11 @@ class TableOwnershipTest {
           Map.entry("orders", "ordering"),
           Map.entry("order_lines", "ordering"),
           Map.entry("customers", "ordering"),
+          // Se retira en V17 (contraer del lab S24): el stock se publica por eventos (ADR 0020)
           Map.entry("order_confirmation_outbox", "ordering"),
           // CQRS de ordering (lab S21, docs/domain/context-map.md)
           Map.entry("outbox_event", "ordering"),
+          // Se retiran en V17 (contraer del lab S24): las proyecciones consumen el topic
           Map.entry("projection_checkpoint", "ordering"),
           Map.entry("projection_failure", "ordering"),
           Map.entry("user_account", "identity"),

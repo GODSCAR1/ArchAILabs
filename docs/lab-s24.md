@@ -55,7 +55,7 @@ Decisiones:
 | Retención | Ya era `retention.ms=-1` (paso 1): el topic conserva todo lo publicado y la reconstrucción usa el topic. |
 | Historia que no está en el topic | Las filas de `outbox_event` con `message` nulo (anteriores a V15, importados, confirmaciones incompletas, reembolsos de antes del paso 10) las proyecta `LegacyOrderProjectionPass`: una pasada sin estado, disparada a mano. Topic y pasada son fuentes disjuntas. Sin backfill ni tipo `OrderImported`. |
 | Fallos | Veneno (ilegible o rechazado por el mapper) al DLT `ordering.order-events-dlt` sin reintentos; infraestructura (Mongo caído) con backoff exponencial sin límite y nunca al DLT. |
-| `projection_checkpoint` y `projection_failure` | Dejan de usarse pero **no se borran**: `AGENTS.md` (expandir-contraer) prohíbe un `DROP` de lo que lee la versión anterior. El `DROP` va en un change posterior. Diferencia con el enunciado, que pedía retirarlas con una migración. |
+| `projection_checkpoint` y `projection_failure` | Dejan de usarse pero **no se borran**: `AGENTS.md` (expandir-contraer) prohíbe un `DROP` de lo que lee la versión anterior. El `DROP` va en un change posterior. Diferencia con el enunciado, que pedía retirarlas con una migración. **Contraer en dos pasos (2026-12-05):** la rama `lab/s24-deuda` deja de usarlas y hace que la limpieza de `IntegrationTest` salte las tablas que no existan; la V17 las borra, junto con `order_confirmation_outbox`, en el PR siguiente (el gate de CI ejecuta los IT de persistencia de la rama base contra el esquema nuevo). |
 | Tests | Los escenarios de la Sección 36 conservan nombre y aserciones; cambian el estímulo (al topic) y la espera (`awaitOrderProjections()`: relay + pasada legada + lag 0). Aislamiento por ids únicos y, en ventas diarias, una fecha por test. |
 
 Prueba con Docker Compose (comandos de `docker/lab-s24.py`). Datos: 14 pedidos; 22 filas del outbox en el topic y
@@ -139,6 +139,19 @@ mandaba al DLT eventos válidos durante una caída de Mongo, y la spec lo exigí
 `retry-catalog-infrastructure-failures`: veneno al DLT sin reintentos; infraestructura con backoff exponencial sin
 límite (máximo 30 s), nunca al DLT, igual que ordering. Configuración y spy común los hice yo (zona protegida); specs
 y tests, el agente.
+
+Change `bound-unexpected-kafka-consumer-retries` (2026-12-05): la política de reintento pasa a estar
+documentada en [docs/events.md](events.md#política-de-fallos-de-los-consumidores). Veneno al DLT sin
+reintentos; las siete familias de infraestructura se reintentan sin límite (500 ms, ×2, tope 30 s);
+las inesperadas tienen tres reintentos (100/200/400 ms) y después al DLT, sin bloquear la partición.
+El presupuesto se acumula por registro y no se reinicia al cambiar la excepción ni al intercalar
+infraestructura; si el DLT no confirma, el offset no avanza. Los errores de integridad y los
+duplicados ya no simulan indisponibilidad: los IT inyectan `DataAccessResourceFailureException` por
+los spies comunes en lugar de índices únicos artificiales. El contador es local a la asignación
+activa: un reinicio o rebalanceo puede volver a procesar el registro con presupuesto nuevo (límite
+documentado, no garantía global). Implementación local en cada servicio, con el mismo inventario de
+casos en `KafkaConsumerFailurePolicyTest`; la configuración protegida solo ensambla
+`KafkaConsumerFailureHandling` y declara el DLT con confirmación de envío.
 
 Harness: el guardián de la shell bloqueaba `./verify-quality.sh --fast > /tmp/verify.log` como escritura en la zona
 protegida. Ahora una redirección a `/tmp/` o `target/` (sin `..`) no cuenta como escritura en el repo.

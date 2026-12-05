@@ -109,8 +109,15 @@ class SessionVersionRedisIT extends SessionIntegrationSupport {
   @DisplayName("Fallo al poblar clave no autentica")
   void should_reject_reconstruction_when_redis_write_times_out() throws Exception {
     var user = registered();
+    // Diagnóstico (falla ocasional en --full, 2026-12-05): si la clave ya existiera, current() no
+    // escribiría y el test no probaría nada; y si la pausa no estuviera activa, la escritura no
+    // vencería. Se comprueban las dos precondiciones para que un fallo diga cuál de ellas fue.
+    assertThat(redis.hasKey(RedisSessionVersions.PREFIX + user.id()))
+        .as("precondición: la clave de la versión de sesión no existe")
+        .isFalse();
     pause("WRITE");
     try {
+      assertThat(pausedWrites()).as("precondición: Redis tiene las escrituras en pausa").isTrue();
       assertThatThrownBy(() -> versions.current(user.id()))
           .hasMessage("session-version-unavailable");
     } finally {
@@ -118,6 +125,8 @@ class SessionVersionRedisIT extends SessionIntegrationSupport {
     }
   }
 
+  // 10 s: la sonda de pausedWrites() consume 1 s y el test siempre la levanta en su finally, así
+  // que una pausa larga no alarga el test y no vence antes de la escritura que se quiere probar.
   private void pause(String mode) {
     redis.execute(
         (org.springframework.data.redis.core.RedisCallback<Object>)
@@ -125,8 +134,17 @@ class SessionVersionRedisIT extends SessionIntegrationSupport {
                 connection.execute(
                     "CLIENT",
                     "PAUSE".getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                    "2000".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    "10000".getBytes(java.nio.charset.StandardCharsets.UTF_8),
                     mode.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+  }
+
+  // Una escritura desde otra conexión, cortada a 1 s: si la pausa está activa no termina. No usa
+  // la conexión compartida de la aplicación.
+  private boolean pausedWrites() throws java.io.IOException, InterruptedException {
+    var probe =
+        identityRedis.execInContainer(
+            "timeout", "1", "redis-cli", "-n", "15", "SET", "pause-probe", "1");
+    return probe.getExitCode() != 0;
   }
 
   private void unpause() throws java.io.IOException, InterruptedException {

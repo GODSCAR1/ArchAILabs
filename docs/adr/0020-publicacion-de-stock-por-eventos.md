@@ -20,7 +20,7 @@
 4. `inventory_stock_outbox` es de Inventario (ADR 0014). No se reutiliza `outbox_event`, que es de Pedidos. Un relay propio publica con las garantías de `OutboxKafkaRelay`: bloqueo durante el envío, ACK antes de marcar, identidad estable y versiones no decrecientes por producto al publicar.
 5. La migración V16 añade la versión, crea el outbox y encola un evento por cada saldo existente, incluidos los de cero, para que el topic no arranque vacío.
 6. `StockReconciliationJob` se queda como red de seguridad: vuelve a encolar el saldo y la versión actuales sin incrementarla.
-7. Se retira el flujo de `order_confirmation_outbox` (escritura al confirmar, relay y su configuración) sin puente. La tabla se conserva con sus datos históricos.
+7. Se retira el flujo de `order_confirmation_outbox` (escritura al confirmar, relay y su configuración) sin puente. La tabla se conserva con sus datos históricos. **Enmienda (2026-12-05):** se borra en la V17, el contraer del lab S24 (en dos pasos, ADR 0018); su histórico no tenía lectores (el stock confirmado ya está en `inventory.stock-levels`).
 8. catalog-service consume `inventory.stock-levels` (grupo `catalog-service-stock`) y actualiza disponibilidad y `stockVersion` en una sola operación atómica, solo si la versión recibida es mayor que la guardada. Los fallos van a `inventory.stock-levels-dlt`, con el mismo manejador de errores que los eventos de pedidos y el destino resuelto por topic de origen.
 9. Se retiran `PUT /internal/catalog/stock` (la ruta se deniega), `CatalogStockClient`, `StockProjectionAdapter` y el envío HTTP. Las consultas de precios por HTTP siguen como en el ADR 0017.
 
