@@ -16,14 +16,14 @@ esquema `payments` (usuario propio de PostgreSQL); la clave de idempotencia es �
 Ningún otro servicio ni módulo accede a esa tabla. El intento de pago (`OrderPayments`) sigue en `ordering`.
 
 **Datos de ordering para CQRS (lab S21, ADR 0018):** `ordering` es dueño de `outbox_event` (todos los eventos
-del pedido, con su versión; no se borran filas), `projection_checkpoint` y `projection_failure`, y de las
+del pedido, con su versión; no se borran filas) y de las
 colecciones de MongoDB de sus read models (`order_summaries`, `order_details`, `daily_sales_contributions`,
 `daily_sales` y sus versiones `_v2`). Ningún otro módulo ni servicio las lee ni las escribe: quien necesite
 estos datos reacciona a los eventos.
 
 **Datos de inventory para publicar el stock (lab S24, ADR 0020):** `inventory` es dueño de `stock` (con su
 `stock_version`) y de `inventory_stock_outbox`. Nadie más las lee ni las escribe: Catálogo recibe el saldo por el topic
-`inventory.stock-levels`. `order_confirmation_outbox` (de `ordering`) queda sin escritores y conserva su histórico.
+`inventory.stock-levels`. `order_confirmation_outbox` (de `ordering`) se borró en la V17 junto con `projection_checkpoint` y `projection_failure`.
 
 ## Contextos
 

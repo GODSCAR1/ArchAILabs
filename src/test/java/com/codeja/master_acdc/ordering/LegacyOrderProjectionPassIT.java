@@ -41,8 +41,6 @@ class LegacyOrderProjectionPassIT extends OrderProjectionTestSupport {
         .containsEntry("snapshotComplete", true);
     assertThat(mongo.findById(invalid, Document.class, "order_summaries")).isNull();
     assertThat(mongo.findById(noAmount, Document.class, "order_details")).isNotNull();
-    assertThat(jdbc.queryForObject("select count(*) from projection_failure", Integer.class))
-        .isZero();
   }
 
   @Test

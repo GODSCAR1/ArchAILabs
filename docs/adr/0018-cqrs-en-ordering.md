@@ -181,6 +181,8 @@ Los proyectores, sus filtros y sus vistas no cambian; cambia cómo les llegan lo
 - **Expandir-contraer.** `projection_checkpoint` y `projection_failure` siguen existiendo y no se leen: durante un
   despliegue gradual pueden convivir runners viejos y listeners nuevos, y un rollback retoma desde el checkpoint
   congelado. Su `DROP` (y el ajuste de `SchemaIT` y `db/checks/daily_sales_checkpoint.sql`) va en un change posterior.
+  **Contraído (2026-12-04, V17):** ninguna versión desplegada las lee; la V17 las borra junto con
+  `order_confirmation_outbox` (ADR 0020) y el invariante de la V14 pasa a vivir dentro de su test de migración.
 
 Verificación: `project-order-events-in-ordering`; prueba manual en `docs/lab-s24.md` (paso 9).
 

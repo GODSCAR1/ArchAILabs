@@ -65,7 +65,7 @@ public abstract class IntegrationTest {
       List.of("order-summary-projector", "order-detail-projector", "daily-sales-projector");
   static final String TRUNCATE_DOMAIN =
       """
-      TRUNCATE TABLE customers, inventory_stock_outbox, order_confirmation_outbox, order_lines, orders, outbox_event, projection_checkpoint, projection_failure, password_reset_token, refresh_token, stock, user_account
+      TRUNCATE TABLE customers, inventory_stock_outbox, order_lines, orders, outbox_event, password_reset_token, refresh_token, stock, user_account
       RESTART IDENTITY CASCADE
       """;
   @MockitoSpyBean protected Clock spiedClock;
