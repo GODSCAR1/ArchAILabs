@@ -23,7 +23,7 @@ El sistema SHALL enviar al topic de fallos, sin reintentos, los mensajes con JSO
 - **THEN** el evento se aplica una sola vez tras el reintento
 - **AND** el evento no va al topic de fallos
 
-#### Scenario: Mongo caído no manda eventos de pedidos al topic de fallos y al volver se proyectan
+#### Scenario: Mongo caído no manda pedidos al topic de fallos y al volver se proyectan
 - **GIVEN** un evento válido de pedido pendiente de proyectar
 - **WHEN** el almacenamiento permanece indisponible durante más de tres intentos de procesamiento
 - **THEN** el evento sigue pendiente y se reintenta sin enviarlo al topic de fallos

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -205,7 +206,7 @@ class CatalogInternalIT extends IntegrationTest {
   }
 
   @Test
-  @DisplayName("Proyección de stock autenticada")
+  @DisplayName("Ruta de stock retirada rechaza identidad de servicio")
   void should_update_available_stock_when_service_projects_it() throws Exception {
     IntegrationTestBeans.resetReadCommands();
     mvc.perform(get("/api/products/INTERNAL-1")).andExpect(jsonPath("$.stock").value(0));
@@ -231,14 +232,16 @@ class CatalogInternalIT extends IntegrationTest {
   }
 
   @Test
-  @DisplayName("Proyección de stock sin autenticación")
+  @DisplayName("Ruta de stock retirada exige autenticación")
   void should_reject_stock_projection_when_token_is_missing() throws Exception {
     mvc.perform(
             put("/internal/catalog/stock")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(stock(id, 7)))
         .andExpect(status().isUnauthorized())
+        .andExpect(header().exists("WWW-Authenticate"))
         .andExpect(jsonPath("$.type").value("https://api.master-acdc.dev/problems/unauthorized"));
+    mvc.perform(get("/api/products/INTERNAL-1")).andExpect(jsonPath("$.stock").value(0));
   }
 
   @Test

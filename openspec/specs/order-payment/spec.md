@@ -6,12 +6,11 @@ Permitir el pago idempotente de pedidos propios y propagar de forma recuperable 
 ## Requirements
 
 ### Requirement: Confirmación y autorización del pago
-El sistema SHALL permitir POST `/api/orders/{id}/confirmation` para un pedido propio PENDING con `order:confirm-own`, reservando el estado PAYING antes de solicitar autorización. Una autorización aceptada SHALL finalizar en PAID y registrar un evento de confirmación en la misma transacción.
+El sistema SHALL permitir POST `/api/orders/{id}/confirmation` para un pedido propio PENDING con `order:confirm-own`, reservando el estado PAYING antes de solicitar autorización. Una autorización aceptada SHALL finalizar en PAID y registrar un evento de confirmación en la misma transacción. Confirmar SHALL no modificar el saldo de Inventario: el saldo se descontó al crear el pedido y su publicación sale del cambio de saldo, no de la confirmación.
 
 #### Scenario: Pago autorizado confirma pedido y proyecta stock
 - **WHEN** el propietario confirma un pedido PENDING y la pasarela autoriza
 - **THEN** responde HTTP 200 con id, status PAID y líneas, sin customerId; existe exactamente un evento de confirmación y el stock reservado no cambia
-- **AND** el catálogo refleja el stock actual en un máximo de 5 segundos en la prueba de integración
 
 #### Scenario: Pedido no pendiente no inicia pago
 - **WHEN** el propietario confirma un pedido PAYING, PAID o CANCELLED
@@ -62,17 +61,6 @@ El sistema SHALL devolver el pedido PAYING a PENDING tras rechazo, error 5xx o t
 #### Scenario: Timeout de pasarela conserva reserva
 - **WHEN** la pasarela tarda claramente más que el timeout corto configurado para la prueba
 - **THEN** responde HTTP 504 con type `https://api.master-acdc.dev/problems/payment-timeout` antes del timeout más un margen; el pedido sigue PENDING y el stock no cambia
-
-### Requirement: Entrega recuperable de confirmación
-El sistema SHALL procesar las confirmaciones pendientes al menos una vez y aplicar al catálogo el stock actual, actualizando e invalidando solo los productos cuyo stock cambió; una confirmación repetida con el mismo stock no SHALL forzar otra invalidación. Un fallo SHALL dejar el evento para otro intento. Una invalidación perdida la corrige el TTL de L2 (hasta 11 minutos). Relay y reconciliación pueden escribir fuera de orden; manda la siguiente proyección del stock actual.
-
-#### Scenario: Confirmación repetida es idempotente
-- **WHEN** la misma confirmación se procesa dos veces sin cambios adicionales de inventario
-- **THEN** el stock proyectado es idéntico al stock actual y no hay descuento adicional
-
-#### Scenario: Fallo de proyección se recupera
-- **WHEN** falla la proyección y posteriormente vuelve a estar disponible
-- **THEN** la confirmación sigue pendiente hasta procesarse correctamente y termina reflejando el stock actual
 
 ### Requirement: Indisponibilidad de precios del catálogo
 Si el servicio de precios falla o no responde a tiempo antes de fijar el importe, el sistema SHALL responder 503 con `Retry-After` y un problema propio de Pedidos, sin iniciar el intento de cobro ni modificar pedido o stock.
@@ -139,23 +127,16 @@ El sistema SHALL conservar internamente el motivo conocido de los rechazos HTTP 
 - **THEN** la confirmación responde HTTP 502 con type `https://api.master-acdc.dev/problems/payment-unavailable`, sin reintento automático; vuelve a PENDING, conserva importe, clave, contador y stock y no emite confirmación
 
 ### Requirement: Llamadas remotas sin transacción de base de datos
-El sistema SHALL consultar precios, autorizar pagos y publicar stock desde confirmaciones pendientes o reconciliación sin mantener activa una transacción de base de datos durante la llamada remota. SHALL conservar el registro atómico de pedido confirmado y evento y la entrega recuperable de confirmaciones.
+El sistema SHALL consultar precios y autorizar pagos sin mantener activa una transacción de base de datos durante la llamada remota. SHALL conservar el registro atómico de pedido confirmado y evento.
 
 #### Scenario: Confirmación libera transacciones antes de solicitar precios y pago
 - **WHEN** el propietario confirma un pedido y los servicios remotos responden correctamente
 - **THEN** las consultas remotas ocurren sin transacción de base de datos activa; responde HTTP 200 con pedido PAID, registra confirmación e identifica un único intento, sin cambiar el stock reservado
 
-### Requirement: Registro seguro de fallos de publicación de stock
-El relay de confirmaciones y `StockReconciliationJob` SHALL registrar los fallos HTTP de publicación de stock solo con el estado HTTP y el `type` del ProblemDetail si existe. SHALL no registrar el cuerpo remoto ni el mensaje de `RestClientResponseException`, y SHALL conservar la recuperación existente sin desactivar logs ni modificar el manejador global de tareas programadas para ocultar el fallo.
-
-#### Scenario: Fallos de publicación de stock no registran el cuerpo remoto
-- **WHEN** la publicación de stock del relay de confirmaciones o de `StockReconciliationJob` recibe una respuesta HTTP 4xx o 5xx con `type` y un marcador sintético en el cuerpo
-- **THEN** el registro contiene el estado HTTP y el `type`, pero no el marcador ni el cuerpo o mensaje de la excepción HTTP
-
 ### Requirement: Recuperación de confirmación tras caída de catálogo
-El sistema SHALL permitir reintentar por el gateway la confirmación que falló por catálogo caído cuando este se recupere, sin reiniciar Pedidos ni reservar stock otra vez. La proyección pendiente SHALL poder converger al stock actual.
+El sistema SHALL permitir reintentar por el gateway la confirmación que falló por catálogo caído cuando este se recupere, sin reiniciar Pedidos ni reservar stock otra vez.
 
 #### Scenario: Catálogo caído se recupera sin reiniciar pedidos
 - **WHEN** el catálogo está parado y el propietario confirma por el gateway un pedido sin importe fijado
 - **THEN** recibe HTTP 503 con type `https://api.master-acdc.dev/problems/catalog-unavailable` y `Retry-After: 1`; el pedido sigue PENDING y stock, contador e importe permanecen sin cambios
-- **AND** tras arrancar catálogo, reintentar responde HTTP 200 con PAID y una autorización efectiva; el stock no se reserva de nuevo y la proyección termina reflejando el valor actual
+- **AND** tras arrancar catálogo, reintentar responde HTTP 200 con PAID y una autorización efectiva; el stock no se reserva de nuevo

@@ -32,6 +32,11 @@ El sistema SHALL ignorar los eventos cuyo tipo no proyecta, incluidos los de pag
 ### Requirement: Proyección idempotente
 El sistema SHALL aplicar cada evento una sola vez, incluido el reembolso. La comprobación de que un evento ya fue aplicado y su efecto SHALL resolverse en una única operación atómica por producto, de modo que un evento duplicado o procesado en concurrencia SHALL no duplicar su efecto.
 
+#### Scenario: El mismo evento dos veces aplica una sola vez
+- **WHEN** el mismo evento se entrega dos veces
+- **THEN** las unidades vendidas y reservadas reflejan un único efecto
+- **AND** el identificador del evento queda registrado una sola vez
+
 #### Scenario: El mismo reembolso dos veces aplica una sola vez
 - **WHEN** el mismo evento de reembolso se entrega dos veces
 - **THEN** las unidades vendidas reflejan un único efecto
@@ -43,6 +48,11 @@ El sistema SHALL aplicar cada evento una sola vez, incluido el reembolso. La com
 
 ### Requirement: Consulta de más vendidos
 El sistema SHALL exponer la consulta de más vendidos leyendo únicamente la vista de ventas, ordenada por unidades vendidas de forma descendente, con un límite de resultados acotado y por defecto. SHALL no devolver productos con unidades vendidas negativas; un producto con cero unidades vendidas SHALL seguir apareciendo, de modo que una reversión que deje el saldo negativo no aparezca en el ranking, pero una que lo deje en cero sí.
+
+#### Scenario: Más vendidos devuelve el ranking
+- **WHEN** un cliente consulta los más vendidos
+- **THEN** responde 200 con los productos ordenados por unidades vendidas de forma descendente
+- **AND** cada resultado incluye el identificador de producto, las unidades vendidas, las reservadas y la fecha más reciente de los eventos aplicados
 
 #### Scenario: Un producto con unidades negativas no aparece en el ranking
 - **WHEN** un reembolso deja las unidades vendidas de un producto en negativas

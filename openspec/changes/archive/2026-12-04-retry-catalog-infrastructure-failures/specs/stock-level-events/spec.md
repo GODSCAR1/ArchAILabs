@@ -1,8 +1,14 @@
 # Spec Delta
 
-## MODIFIED Requirements
+## REMOVED Requirements
 
 ### Requirement: Errores aislados por topic
+**Reason:** Un fallo transitorio ya no agota sus reintentos hacia el DLT; el escenario "Agotamiento de reintentos de stock" deja de ser cierto.
+**Migration:** Sustituido por "Errores de stock aislados por topic": el veneno sigue yendo al DLT sin reintentos y un fallo de infraestructura se reintenta sin límite, nunca al DLT.
+
+## ADDED Requirements
+
+### Requirement: Errores de stock aislados por topic
 
 Los mensajes de stock ilegibles, con contrato no soportado o campos inválidos SHALL ir sin reintentos a `inventory.stock-levels-dlt`. Los fallos transitorios SHALL reintentarse sin límite, con espera exponencial de hasta 30 segundos, nunca ir al DLT y conservar pendiente el evento en su partición. Catálogo SHALL declarar este DLT con seis particiones y conservar origen, clave y contenido recuperable. Los errores de Pedidos SHALL seguir en `ordering.order-events-dlt`.
 
