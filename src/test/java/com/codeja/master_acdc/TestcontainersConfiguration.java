@@ -8,6 +8,9 @@ import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.locks.LockSupport;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,7 +53,9 @@ public class TestcontainersConfiguration {
       LOCK_DIR.resolve("worktree-" + Integer.toHexString(WORKTREE.hashCode()) + ".lock");
   private static final Logger LOG = LoggerFactory.getLogger(TestcontainersConfiguration.class);
   private static final long SLOT_POLL_NANOS = 2_000_000_000L;
-  static final FileLock REUSED_CONTAINERS_LOCK = lockWorktree();
+  private static final FileChannel LOCK_CHANNEL = openLockChannel(REUSED_CONTAINERS_LOCK_FILE);
+  static final FileLock REUSED_CONTAINERS_LOCK = lockWorktree(LOCK_CHANNEL);
+  private static final List<FileChannel> SLOT_CHANNELS = openSlotChannels();
   static final FileLock SUITE_SLOT = takeSuiteSlot();
 
   private static String worktreeRoot() {
@@ -72,8 +77,7 @@ public class TestcontainersConfiguration {
     }
   }
 
-  private static FileLock lockWorktree() {
-    FileChannel channel = openLockChannel(REUSED_CONTAINERS_LOCK_FILE);
+  private static FileLock lockWorktree(FileChannel channel) {
     try {
       FileLock lock = channel.tryLock();
       if (lock != null) {
@@ -88,49 +92,53 @@ public class TestcontainersConfiguration {
     }
   }
 
-  private static FileLock takeSuiteSlot() {
+  // Los canales de los turnos quedan abiertos mientras dura la JVM, como el del worktree: el turno
+  // tomado se libera al salir el proceso.
+  private static List<FileChannel> openSlotChannels() {
     int slots = (int) Math.max(1, envNumber("ACDC_PARALLEL_SUITES", 1));
-    long minFreeMb = envNumber("ACDC_MIN_FREE_MEMORY_MB", 0);
-    boolean warned = false;
-    while (true) {
-      if (freeMemoryMb() >= minFreeMb) {
-        for (int slot = 0; slot < slots; slot++) {
-          FileLock lock = tryLock(LOCK_DIR.resolve("slot-" + slot + ".lock"));
-          if (lock != null) {
-            return lock;
-          }
-        }
-      }
-      if (!warned) {
-        LOG.warn(
-            "Hay {} suite(s) de integración en marcha o menos de {} MB libres; espero turno ({})",
-            slots,
-            minFreeMb,
-            LOCK_DIR);
-        warned = true;
-      }
-      LockSupport.parkNanos(SLOT_POLL_NANOS);
+    List<FileChannel> channels = new ArrayList<>(slots);
+    for (int slot = 0; slot < slots; slot++) {
+      channels.add(openLockChannel(LOCK_DIR.resolve("slot-" + slot + ".lock")));
     }
+    return List.copyOf(channels);
   }
 
-  private static FileLock tryLock(Path file) {
-    FileChannel channel = openLockChannel(file);
-    FileLock lock;
+  private static FileLock takeSuiteSlot() {
+    long minFreeMb = envNumber("ACDC_MIN_FREE_MEMORY_MB", 0);
+    Optional<FileLock> lock = freeSlot(minFreeMb);
+    if (lock.isEmpty()) {
+      LOG.warn(
+          "Hay {} suite(s) de integración en marcha o menos de {} MB libres; espero turno ({})",
+          SLOT_CHANNELS.size(),
+          minFreeMb,
+          LOCK_DIR);
+    }
+    while (lock.isEmpty()) {
+      LockSupport.parkNanos(SLOT_POLL_NANOS);
+      lock = freeSlot(minFreeMb);
+    }
+    return lock.get();
+  }
+
+  private static Optional<FileLock> freeSlot(long minFreeMb) {
+    if (freeMemoryMb() < minFreeMb) {
+      return Optional.empty();
+    }
+    // Perezoso: se detiene en el primer turno libre, sin tocar los demás.
+    return SLOT_CHANNELS.stream()
+        .map(TestcontainersConfiguration::tryLock)
+        .flatMap(Optional::stream)
+        .findFirst();
+  }
+
+  private static Optional<FileLock> tryLock(FileChannel channel) {
     try {
-      lock = channel.tryLock();
+      return Optional.ofNullable(channel.tryLock());
     } catch (OverlappingFileLockException e) {
-      lock = null;
+      return Optional.empty();
     } catch (IOException e) {
-      throw new UncheckedIOException("No pude bloquear " + file, e);
+      throw new UncheckedIOException("No pude tomar un turno de " + LOCK_DIR, e);
     }
-    if (lock == null) {
-      try {
-        channel.close();
-      } catch (IOException e) {
-        throw new UncheckedIOException("No pude cerrar " + file, e);
-      }
-    }
-    return lock;
   }
 
   private static long envNumber(String name, long fallback) {
