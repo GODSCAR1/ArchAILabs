@@ -37,6 +37,9 @@ class TableOwnershipTest {
           // Participante de inventario del checkout (lab S22, ADR 0021)
           Map.entry("stock_reservation", "inventory"),
           Map.entry("inventory_checkout_outbox", "inventory"),
+          // Orquestador de checkout (lab S22, ADR 0021)
+          Map.entry("checkout_saga", "ordering"),
+          Map.entry("checkout_command_outbox", "ordering"),
           Map.entry("orders", "ordering"),
           Map.entry("order_lines", "ordering"),
           Map.entry("customers", "ordering"),

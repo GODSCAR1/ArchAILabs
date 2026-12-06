@@ -18,6 +18,7 @@ import com.codeja.master_acdc.ordering.domain.event.OrderPaymentStarted;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotConfirmableException;
 import com.codeja.master_acdc.ordering.domain.exception.PaymentPriceUnavailableException;
 import com.codeja.master_acdc.ordering.domain.model.Order;
+import com.codeja.master_acdc.ordering.domain.model.OrderConfirmation;
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
 import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
 import com.codeja.master_acdc.ordering.domain.model.PaymentAttempt;
@@ -79,7 +80,12 @@ class OrderPaymentPhasesServiceTest {
     verify(events)
         .publish(
             List.of(
-                new OrderConfirmed(id, List.of(new OrderLine(product, 2)), 8, NOW, FIXED_AMOUNT)));
+                new OrderConfirmed(
+                    id,
+                    List.of(new OrderLine(product, 2)),
+                    8,
+                    NOW,
+                    new OrderConfirmation(FIXED_AMOUNT, OrderStatus.PAYING))));
   }
 
   @Test
@@ -91,7 +97,12 @@ class OrderPaymentPhasesServiceTest {
     verify(events)
         .publish(
             List.of(
-                new OrderConfirmed(id, List.of(new OrderLine(product, 2)), 8, NOW, FIXED_AMOUNT)));
+                new OrderConfirmed(
+                    id,
+                    List.of(new OrderLine(product, 2)),
+                    8,
+                    NOW,
+                    new OrderConfirmation(FIXED_AMOUNT, OrderStatus.PAYING))));
   }
 
   @Test

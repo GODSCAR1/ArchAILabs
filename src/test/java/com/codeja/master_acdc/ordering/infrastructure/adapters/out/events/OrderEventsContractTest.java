@@ -2,6 +2,8 @@ package com.codeja.master_acdc.ordering.infrastructure.adapters.out.events;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.codeja.master_acdc.ordering.domain.checkout.CheckoutFailureReason;
+import com.codeja.master_acdc.ordering.domain.checkout.OrderRejection;
 import com.codeja.master_acdc.ordering.domain.event.OrderCancelled;
 import com.codeja.master_acdc.ordering.domain.event.OrderConfirmed;
 import com.codeja.master_acdc.ordering.domain.event.OrderEvent;
@@ -9,6 +11,8 @@ import com.codeja.master_acdc.ordering.domain.event.OrderPaymentAbandoned;
 import com.codeja.master_acdc.ordering.domain.event.OrderPaymentStarted;
 import com.codeja.master_acdc.ordering.domain.event.OrderPlaced;
 import com.codeja.master_acdc.ordering.domain.event.OrderRefunded;
+import com.codeja.master_acdc.ordering.domain.event.OrderRejected;
+import com.codeja.master_acdc.ordering.domain.model.OrderConfirmation;
 import com.codeja.master_acdc.ordering.domain.model.OrderCreation;
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
 import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
@@ -36,7 +40,7 @@ class OrderEventsContractTest extends OrderEventsContractSupport {
   @DisplayName("Los seis tipos tienen contrato y ejemplo")
   void should_have_schema_and_example_when_inspecting_initial_contract() {
     assertThat(CONTRACTS.keySet())
-        .containsExactly(
+        .contains(
             "OrderPlaced",
             "OrderPaymentStarted",
             "OrderPaymentAbandoned",
@@ -51,6 +55,14 @@ class OrderEventsContractTest extends OrderEventsContractSupport {
           assertThat(schema.path("properties").path("version").path("const").asInt()).isEqualTo(1);
         });
     assertThat(CONTRACTS.keySet()).doesNotContain("OrderImported");
+  }
+
+  @Test
+  @DisplayName("El rechazo tiene contrato y ejemplo")
+  void should_have_schema_and_example_when_inspecting_rejection_contract() {
+    assertThat(CONTRACTS.keySet()).contains("OrderRejected").hasSize(7);
+    assertThat(CONTRACTS).containsEntry("OrderRejected", "order-rejected.v1");
+    assertThat(contractFailures(EVENTS)).isEmpty();
   }
 
   @Test
@@ -371,8 +383,22 @@ class OrderEventsContractTest extends OrderEventsContractSupport {
         Map.entry("OrderPaymentStarted", new OrderPaymentStarted(order, 2, now)),
         Map.entry("OrderPaymentAbandoned", new OrderPaymentAbandoned(order, 3, now)),
         Map.entry(
-            "OrderConfirmed", new OrderConfirmed(order, lines, 4, now, new BigDecimal("25.30"))),
+            "OrderConfirmed",
+            new OrderConfirmed(
+                order,
+                lines,
+                4,
+                now,
+                new OrderConfirmation(new BigDecimal("25.30"), OrderStatus.PAYING))),
         Map.entry("OrderCancelled", new OrderCancelled(order, lines, 5, now, OrderStatus.PAID)),
-        Map.entry("OrderRefunded", new OrderRefunded(order, lines, 6, now, OrderStatus.PAID)));
+        Map.entry("OrderRefunded", new OrderRefunded(order, lines, 6, now, OrderStatus.PAID)),
+        Map.entry(
+            "OrderRejected",
+            new OrderRejected(
+                order,
+                lines,
+                7,
+                now,
+                new OrderRejection(UUID.randomUUID(), CheckoutFailureReason.INSUFFICIENT_STOCK))));
   }
 }

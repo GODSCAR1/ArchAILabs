@@ -45,9 +45,9 @@ class CheckoutMessagingContractDocumentationTest {
       assertThat(row.get("Particiones")).isEqualTo("6");
       assertThat(row.get("Retención"))
           .contains("retention.ms=604800000", "retention.bytes=-1", "cleanup.policy=delete");
-      assertThat(row.get("Grupo consumidor futuro")).isNotBlank();
-      assertThat(row.get("Declarante / primer change")).isNotBlank();
-      assertThat(row.get("Productor futuro")).isNotBlank();
+      assertThat(row.get("Grupo consumidor")).isNotBlank();
+      assertThat(row.get("Declarante")).isNotBlank();
+      assertThat(row.get("Productor")).isNotBlank();
     }
     assertThat(docs)
         .contains(
@@ -57,7 +57,7 @@ class CheckoutMessagingContractDocumentationTest {
   }
 
   @Test
-  @DisplayName("DLT y reintentos quedan definidos sin consumidores nuevos")
+  @DisplayName("DLT y reintentos quedan definidos con el orquestador activo")
   void should_define_dlts_and_retries_when_reviewing_documentation() {
     var docs = readText(DOCUMENTATION);
     var dlts = table(docs, "| Topic origen | DLT |");
@@ -70,8 +70,10 @@ class CheckoutMessagingContractDocumentationTest {
             "veneno sin reintentos",
             "infraestructura sin agotamiento",
             "tres reintentos",
-            "No se declaran topics",
-            "se arrancan consumidores de checkout",
+            "`ordering.checkout-replies`",
+            "`ordering.checkout-replies-dlt`",
+            "`checkout-orchestrator`",
+            "arranca en",
             "seis particiones y sin compactar");
   }
 

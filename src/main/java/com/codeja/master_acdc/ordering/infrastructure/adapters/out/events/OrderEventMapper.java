@@ -7,6 +7,8 @@ import com.codeja.master_acdc.ordering.domain.event.OrderPaymentAbandoned;
 import com.codeja.master_acdc.ordering.domain.event.OrderPaymentStarted;
 import com.codeja.master_acdc.ordering.domain.event.OrderPlaced;
 import com.codeja.master_acdc.ordering.domain.event.OrderRefunded;
+import com.codeja.master_acdc.ordering.domain.event.OrderRejected;
+import com.codeja.master_acdc.ordering.domain.model.OrderConfirmation;
 import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
 import java.time.Instant;
 import java.util.UUID;
@@ -51,6 +53,7 @@ final class OrderEventMapper {
               OrderStatus.PENDING);
       case OrderConfirmed confirmed -> confirmed(confirmed);
       case OrderCancelled cancelled -> cancelled(cancelled);
+      case OrderRejected rejected -> rejected(rejected);
       case OrderRefunded refunded ->
           transition(
               base(
@@ -99,6 +102,8 @@ final class OrderEventMapper {
   }
 
   private static ObjectNode confirmed(OrderConfirmed event) {
+    OrderConfirmation confirmation = event.confirmation();
+    OrderStatus from = confirmation == null ? OrderStatus.PAYING : confirmation.fromStatus();
     var payload =
         transition(
             base(
@@ -106,14 +111,34 @@ final class OrderEventMapper {
                 event.orderId(),
                 event.aggregateVersion(),
                 event.occurredAt()),
-            OrderStatus.PAYING,
+            from,
             OrderStatus.PAID);
     var products = payload.putArray("productIds");
     event.lines().forEach(line -> products.add(line.productId().toString()));
-    var fixedAmount = event.fixedAmount();
-    if (fixedAmount != null) {
-      payload.put("fixedAmount", fixedAmount);
+    if (confirmation != null) {
+      payload.put("fixedAmount", confirmation.amount());
     }
+    return payload;
+  }
+
+  private static ObjectNode rejected(OrderRejected event) {
+    var payload =
+        transition(
+            base(
+                "order.rejected.v1", event.orderId(), event.aggregateVersion(), event.occurredAt()),
+            OrderStatus.PENDING,
+            OrderStatus.REJECTED);
+    payload.put("sagaId", event.rejection().sagaId().toString());
+    payload.put("reason", event.rejection().reason().name());
+    var lines = payload.putArray("lines");
+    event
+        .lines()
+        .forEach(
+            line ->
+                lines
+                    .addObject()
+                    .put("productId", line.productId().toString())
+                    .put("quantity", line.quantity()));
     return payload;
   }
 

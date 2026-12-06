@@ -5,15 +5,21 @@ import static com.codeja.master_acdc.ordering.OrderFixtures.NOW;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.codeja.master_acdc.ordering.domain.checkout.CheckoutFailureReason;
+import com.codeja.master_acdc.ordering.domain.checkout.OrderRejection;
 import com.codeja.master_acdc.ordering.domain.event.OrderCancelled;
 import com.codeja.master_acdc.ordering.domain.event.OrderConfirmed;
 import com.codeja.master_acdc.ordering.domain.event.OrderEvent;
+import com.codeja.master_acdc.ordering.domain.event.OrderRejected;
 import com.codeja.master_acdc.ordering.domain.model.Order;
+import com.codeja.master_acdc.ordering.domain.model.OrderConfirmation;
 import com.codeja.master_acdc.ordering.domain.model.OrderCreation;
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
+import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -108,7 +114,11 @@ class OrderEventMapperTest {
     var row =
         OrderEventMapper.toRow(
             new OrderConfirmed(
-                UUID.randomUUID(), List.of(new OrderLine(product, 2)), 3, NOW, amount));
+                UUID.randomUUID(),
+                List.of(new OrderLine(product, 2)),
+                3,
+                NOW,
+                new OrderConfirmation(amount, OrderStatus.PAYING)));
     var payload = JSON.readTree(row.payload());
     assertThat(row.type()).isEqualTo("order.confirmed.v1");
     assertThat(row.version()).isEqualTo(3);
@@ -130,6 +140,30 @@ class OrderEventMapperTest {
     var payload = JSON.readTree(row.payload());
     assertThat(payload.has("fixedAmount")).isFalse();
     assertThat(payload.path("toStatus").asText()).isEqualTo("PAID");
+  }
+
+  @Test
+  @DisplayName("El rechazo escribe motivo y líneas")
+  void should_write_saga_and_reason_when_mapping_rejection() {
+    UUID saga = UUID.randomUUID();
+    var event =
+        new OrderRejected(
+            UUID.randomUUID(),
+            List.of(new OrderLine(product, 2)),
+            2,
+            NOW,
+            new OrderRejection(saga, CheckoutFailureReason.INSUFFICIENT_STOCK));
+    var row = OrderEventMapper.toRow(event);
+    var payload = JSON.readTree(row.payload());
+    assertThat(row.type()).isEqualTo("order.rejected.v1");
+    assertThat(row.version()).isEqualTo(2);
+    assertThat(payload.path("fromStatus").asText()).isEqualTo("PENDING");
+    assertThat(payload.path("toStatus").asText()).isEqualTo("REJECTED");
+    assertThat(payload.path("sagaId").asText()).isEqualTo(saga.toString());
+    assertThat(payload.path("reason").asText()).isEqualTo("INSUFFICIENT_STOCK");
+    assertThat(payload.path("lines").get(0).path("productId").asText())
+        .isEqualTo(product.toString());
+    assertThat(payload.path("lines").get(0).path("quantity").asInt()).isEqualTo(2);
   }
 
   @Test

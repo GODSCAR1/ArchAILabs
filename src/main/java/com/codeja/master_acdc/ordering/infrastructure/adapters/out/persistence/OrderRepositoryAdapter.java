@@ -6,6 +6,7 @@ import com.codeja.master_acdc.ordering.domain.port.OrderRepository;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 
 public class OrderRepositoryAdapter implements OrderRepository {
 
@@ -46,5 +47,21 @@ public class OrderRepositoryAdapter implements OrderRepository {
   @Override
   public boolean refundIfRefundable(UUID orderId, int version) {
     return orderJpaRepository.refundIfRefundable(orderId, version) == 1;
+  }
+
+  @Override
+  public void confirmCheckoutIfPending(UUID orderId, int version) {
+    if (orderJpaRepository.confirmCheckoutIfPending(orderId, version) != 1) {
+      throw new ObjectOptimisticLockingFailureException(Order.class, orderId);
+    }
+    orderJpaRepository.flush();
+  }
+
+  @Override
+  public void rejectIfPending(UUID orderId, int version) {
+    if (orderJpaRepository.rejectIfPending(orderId, version) != 1) {
+      throw new ObjectOptimisticLockingFailureException(Order.class, orderId);
+    }
+    orderJpaRepository.flush();
   }
 }

@@ -2,6 +2,8 @@ package com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.codeja.master_acdc.ordering.application.CheckoutReplyRejectedException;
+import com.codeja.master_acdc.ordering.application.CheckoutSagaNotFoundException;
 import com.codeja.master_acdc.ordering.application.OrderProjectionRejectedException;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging.KafkaConsumerFailurePolicy.Category;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging.KafkaConsumerFailurePolicy.Decision;
@@ -10,6 +12,7 @@ import com.mongodb.MongoSocketOpenException;
 import com.mongodb.MongoTimeoutException;
 import com.mongodb.ServerAddress;
 import java.lang.reflect.Method;
+import java.util.UUID;
 import org.apache.kafka.common.errors.NotLeaderOrFollowerException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -26,6 +29,7 @@ import org.springframework.kafka.support.serializer.DeserializationException;
 import org.springframework.messaging.converter.MessageConversionException;
 import org.springframework.messaging.handler.invocation.MethodArgumentResolutionException;
 import org.springframework.messaging.support.GenericMessage;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.transaction.CannotCreateTransactionException;
 
 class KafkaConsumerFailurePolicyTest {
@@ -48,6 +52,16 @@ class KafkaConsumerFailurePolicyTest {
         .isEqualTo(Category.INFRASTRUCTURE);
     assertThat(classify(new MongoTimeoutException("timeout"))).isEqualTo(Category.INFRASTRUCTURE);
     assertThat(classify(new NotLeaderOrFollowerException("kafka")))
+        .isEqualTo(Category.INFRASTRUCTURE);
+    assertThat(
+            classify(
+                new ObjectOptimisticLockingFailureException("CheckoutSaga", UUID.randomUUID())))
+        .isEqualTo(Category.INFRASTRUCTURE);
+    assertThat(
+            classify(
+                new RuntimeException(
+                    "wrapper",
+                    new ObjectOptimisticLockingFailureException("Order", UUID.randomUUID()))))
         .isEqualTo(Category.INFRASTRUCTURE);
   }
 
@@ -78,6 +92,12 @@ class KafkaConsumerFailurePolicyTest {
     assertThat(classify(new NoSuchMethodException())).isEqualTo(Category.POISON);
     assertThat(classify(new ClassCastException())).isEqualTo(Category.POISON);
     assertThat(classify(new OrderProjectionRejectedException("missing-amount")))
+        .isEqualTo(Category.POISON);
+    assertThat(classify(new CheckoutReplyRejectedException("bad-reply")))
+        .isEqualTo(Category.POISON);
+    assertThat(classify(new CheckoutSagaNotFoundException(UUID.randomUUID())))
+        .isEqualTo(Category.POISON);
+    assertThat(classify(new RuntimeException("wrapper", new CheckoutReplyRejectedException("x"))))
         .isEqualTo(Category.POISON);
   }
 

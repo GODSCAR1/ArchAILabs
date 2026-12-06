@@ -7,9 +7,10 @@ import com.codeja.master_acdc.ordering.domain.event.OrderPaymentAbandoned;
 import com.codeja.master_acdc.ordering.domain.event.OrderPaymentStarted;
 import com.codeja.master_acdc.ordering.domain.event.OrderPlaced;
 import com.codeja.master_acdc.ordering.domain.event.OrderRefunded;
+import com.codeja.master_acdc.ordering.domain.event.OrderRejected;
+import com.codeja.master_acdc.ordering.domain.model.OrderConfirmation;
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
 import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -49,6 +50,7 @@ final class OrderIntegrationEventMapper {
               OrderStatus.PENDING);
       case OrderConfirmed confirmed -> confirmed(confirmed, eventId);
       case OrderCancelled cancelled -> cancelled(cancelled, eventId);
+      case OrderRejected rejected -> rejected(rejected, eventId);
       case OrderRefunded refunded -> refunded(refunded, eventId);
     };
   }
@@ -77,13 +79,13 @@ final class OrderIntegrationEventMapper {
   }
 
   private static ObjectNode confirmed(OrderConfirmed event, UUID eventId) {
-    BigDecimal fixedAmount = event.fixedAmount();
-    if (fixedAmount == null) {
+    OrderConfirmation confirmation = event.confirmation();
+    if (confirmation == null) {
       throw new IllegalArgumentException("OrderConfirmed requires its fixed amount");
     }
     ObjectNode payload =
-        transitionPayload(OrderStatus.PAYING, OrderStatus.PAID, event.lines())
-            .put("fixedAmount", fixedAmount);
+        transitionPayload(confirmation.fromStatus(), OrderStatus.PAID, event.lines())
+            .put("fixedAmount", confirmation.amount());
     return envelope(
         header(
             eventId,
@@ -91,6 +93,21 @@ final class OrderIntegrationEventMapper {
             event.orderId(),
             requireVersion(event.aggregateVersion()),
             requireTime(event.occurredAt())),
+        payload);
+  }
+
+  private static ObjectNode rejected(OrderRejected event, UUID eventId) {
+    ObjectNode payload =
+        transitionPayload(OrderStatus.PENDING, OrderStatus.REJECTED, event.lines())
+            .put("sagaId", event.rejection().sagaId().toString())
+            .put("reason", event.rejection().reason().name());
+    return envelope(
+        header(
+            eventId,
+            "OrderRejected",
+            event.orderId(),
+            event.aggregateVersion(),
+            event.occurredAt()),
         payload);
   }
 

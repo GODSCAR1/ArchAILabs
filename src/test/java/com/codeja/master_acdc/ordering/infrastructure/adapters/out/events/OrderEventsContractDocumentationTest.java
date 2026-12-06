@@ -86,8 +86,8 @@ class OrderEventsContractDocumentationTest {
   }
 
   @Test
-  @DisplayName("Contrato de rechazo precede a su publicación productiva")
-  void should_document_consumers_before_producer_when_rejection_contract_arrives() {
+  @DisplayName("Contrato de rechazo y su productor activo")
+  void should_document_consumers_and_producer_when_rejection_contract_is_active() {
     var events = readText(DOCUMENTATION);
     assertThat(events)
         .contains(
@@ -101,8 +101,10 @@ class OrderEventsContractDocumentationTest {
             "INVENTORY_TIMEOUT",
             "PAYMENT_TIMEOUT",
             "REJECTED",
-            "antes de habilitar cualquier productor",
-            "ningún productor productivo emite todavía");
+            "productor de `OrderRejected` está activo",
+            "rechazo local desde PENDING",
+            "motivo original",
+            "no exponen ese motivo");
     assertThat(EVENTS.resolve("order-rejected.v1.schema.json")).exists();
     assertThat(EVENTS.resolve("order-rejected.v1.example.json")).exists();
   }

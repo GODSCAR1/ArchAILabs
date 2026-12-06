@@ -39,4 +39,20 @@ public interface OrderJpaRepository
       where o.id = :orderId and o.status in ('PAID', 'SHIPPED') and o.version = :version - 1
       """)
   int refundIfRefundable(@Param("orderId") UUID orderId, @Param("version") int version);
+
+  @Modifying(flushAutomatically = true)
+  @Query(
+      """
+      update OrderJpaEntity o set o.status = 'PAID', o.version = :version
+      where o.id = :orderId and o.status = 'PENDING' and o.version = :version - 1
+      """)
+  int confirmCheckoutIfPending(@Param("orderId") UUID orderId, @Param("version") int version);
+
+  @Modifying(flushAutomatically = true)
+  @Query(
+      """
+      update OrderJpaEntity o set o.status = 'REJECTED', o.version = :version
+      where o.id = :orderId and o.status = 'PENDING' and o.version = :version - 1
+      """)
+  int rejectIfPending(@Param("orderId") UUID orderId, @Param("version") int version);
 }

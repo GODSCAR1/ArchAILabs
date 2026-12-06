@@ -1,0 +1,135 @@
+package com.codeja.master_acdc.ordering;
+
+import static com.codeja.master_acdc.ordering.OrderFixtures.CREATION;
+
+import com.codeja.master_acdc.IntegrationTest;
+import com.codeja.master_acdc.inventory.infrastructure.adapters.out.messaging.InventoryCheckoutKafkaRelay;
+import com.codeja.master_acdc.ordering.application.port.CheckoutDetail;
+import com.codeja.master_acdc.ordering.application.port.HandleCheckoutReplyUseCase;
+import com.codeja.master_acdc.ordering.application.port.StartCheckoutCommand;
+import com.codeja.master_acdc.ordering.application.port.StartCheckoutUseCase;
+import com.codeja.master_acdc.ordering.domain.model.Order;
+import com.codeja.master_acdc.ordering.domain.model.OrderLine;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.CheckoutCommandKafkaRelay;
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.util.Currency;
+import java.util.List;
+import java.util.UUID;
+import org.awaitility.Awaitility;
+import org.junit.jupiter.api.Assertions;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.testcontainers.kafka.KafkaContainer;
+
+/** Base de los IT del orquestador: pedidos, SAGA, relays y respuestas contractuales. */
+public abstract class CheckoutSupport extends IntegrationTest {
+  static final Currency EUR = Currency.getInstance("EUR");
+
+  @Autowired protected KafkaContainer kafka;
+  @Autowired protected JdbcTemplate jdbc;
+  @Autowired protected StartCheckoutUseCase startCheckout;
+  @Autowired protected HandleCheckoutReplyUseCase handleReply;
+  @Autowired protected CheckoutCommandKafkaRelay checkoutRelay;
+  @Autowired protected InventoryCheckoutKafkaRelay inventoryRelay;
+
+  protected CheckoutKafka kafkaClient() {
+    return new CheckoutKafka(kafka.getBootstrapServers());
+  }
+
+  protected Order pendingOrder(List<OrderLine> lines) {
+    Order order = Order.place(UUID.randomUUID(), lines, CREATION);
+    spiedOrders.save(order);
+    return order;
+  }
+
+  protected void stock(UUID productId, int available) {
+    jdbc.update(
+        "insert into stock (product_id, available, stock_version) values (?, ?, 1)",
+        productId,
+        available);
+  }
+
+  protected CheckoutDetail start(UUID sagaId, Order order, String total) {
+    return startCheckout.start(
+        new StartCheckoutCommand(sagaId, order.id(), new BigDecimal(total), EUR));
+  }
+
+  protected void settleCheckout() {
+    for (int attempt = 0; attempt < 10; attempt++) {
+      checkoutRelay.publishPending();
+      inventoryRelay.publishPending();
+      awaitProjectionConsumers();
+      if (pendingCommands() == 0 && pendingReplies() == 0) {
+        return;
+      }
+    }
+    Assertions.fail("checkout did not reach a fixed point");
+  }
+
+  protected void sendReply(String json, UUID sagaId) {
+    kafkaClient().sendReply(json, sagaId.toString());
+  }
+
+  protected int pendingCommands() {
+    return jdbc.queryForObject(
+        "select count(*) from checkout_command_outbox where published_at is null", Integer.class);
+  }
+
+  protected int pendingReplies() {
+    return jdbc.queryForObject(
+        "select count(*) from inventory_checkout_outbox where published_at is null", Integer.class);
+  }
+
+  protected int commands(String topic, UUID sagaId) {
+    return jdbc.queryForObject(
+        """
+        select count(*) from checkout_command_outbox where topic = ? and saga_id = ?
+        """,
+        Integer.class,
+        topic,
+        sagaId);
+  }
+
+  protected String sagaState(UUID sagaId) {
+    List<String> states =
+        jdbc.queryForList("select state from checkout_saga where id = ?", String.class, sagaId);
+    return states.isEmpty() ? null : states.getFirst();
+  }
+
+  protected String sagaReason(UUID sagaId) {
+    return jdbc.queryForObject(
+        "select reason from checkout_saga where id = ?", String.class, sagaId);
+  }
+
+  protected int sagaVersion(UUID sagaId) {
+    return jdbc.queryForObject(
+        "select version from checkout_saga where id = ?", Integer.class, sagaId);
+  }
+
+  protected String orderStatus(UUID orderId) {
+    return jdbc.queryForObject("select status from orders where id = ?", String.class, orderId);
+  }
+
+  protected int available(UUID productId) {
+    return jdbc.queryForObject(
+        "select available from stock where product_id = ?", Integer.class, productId);
+  }
+
+  protected List<String> events(UUID orderId) {
+    return jdbc.queryForList(
+        "select event_type from outbox_event where aggregate_id = ? order by aggregate_version",
+        String.class,
+        orderId);
+  }
+
+  protected Duration checkoutTimeout() {
+    return Duration.ofSeconds(30);
+  }
+
+  protected void awaitSagaState(UUID sagaId, String expected) {
+    Awaitility.await()
+        .atMost(checkoutTimeout())
+        .untilAsserted(() -> Assertions.assertEquals(expected, sagaState(sagaId)));
+  }
+}

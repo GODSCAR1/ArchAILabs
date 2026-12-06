@@ -37,6 +37,12 @@ orquestador). Nadie más las lee ni las escribe. Inventario sigue en el proceso 
 SAGA participa como si fuera remoto: recibe comandos y responde por Kafka. La reserva síncrona
 (`InventoryFacade`, fila 2) se mantiene hasta que el orquestador la sustituya.
 
+**Orquestador de checkout (lab S22, ADR 0021):** `ordering` es dueño de `checkout_saga` (snapshot completo,
+plazo y versión optimista, una SAGA por pedido) y de `checkout_command_outbox` (comandos remotos con clave
+`sagaId`, separado de `outbox_event`). Ningún otro contexto accede a estas tablas. Ordering consume
+`ordering.checkout-replies` con `checkout-orchestrator`; confirma y rechaza localmente en la misma transacción
+que guarda la SAGA y sus comandos. El inicio HTTP y la reserva síncrona actuales se conservan hasta el change 4b.
+
 ## Contextos
 
 | Contexto | Módulo | Responsabilidad | Agregados | Subdominio |
@@ -102,11 +108,11 @@ contextos futuros.
 |---|---|---|---|---|---|
 | 1 | Catálogo → Pedidos | Cliente-proveedor, Pedidos con ACL | HTTP a catalog-service: precios al confirmar (`/internal/catalog/prices`, JWT del usuario) y nombres capturados al crear (`/internal/catalog/products`); los GET usan snapshots, no consultan Catálogo (ADR 0018) | `ordering.infrastructure.adapters.out.catalog`, `config` | ✅ (ADR 0017, 0018) |
 | 2 | Inventario → Pedidos | Cliente-proveedor, Pedidos con ACL | `inventory.api.InventoryFacade` (`reserve` al crear; `release` desde `OrderCancelledListener`, ADR 0016) | `ordering.infrastructure.adapters.out.inventory`, `config` | ✅ con deuda (abajo) |
-| 2b | Pedidos ⇄ participante de Inventario | Comandos y respuestas con lenguaje publicado, SAGA orquestada | `inventory.checkout-commands` / `ordering.checkout-replies`, clave `sagaId`; respuestas por `inventory_checkout_outbox` | `ordering.infrastructure.adapters.out.messaging` (futuro) → `inventory.infrastructure.adapters.in.messaging`; `inventory.infrastructure.adapters.out.messaging` → `ordering.infrastructure.adapters.in.messaging` (futuro) | Inventario en el lab S22; orquestador pendiente (ADR 0021) |
+| 2b | Pedidos ⇄ participante de Inventario | Comandos y respuestas con lenguaje publicado, SAGA orquestada | `inventory.checkout-commands` / `ordering.checkout-replies`, clave `sagaId`; comandos por `checkout_command_outbox`; ordering declara respuestas y DLT; respuestas por `inventory_checkout_outbox` | `ordering.infrastructure.adapters.out.messaging` → `inventory.infrastructure.adapters.in.messaging`; `inventory.infrastructure.adapters.out.messaging` → `ordering.infrastructure.adapters.in.messaging` | ✅ participantes y orquestador internos (ADR 0021); conexión HTTP pendiente del change 4b |
 | 3 | Precios ⇄ Pedidos | Shared kernel | `pricing.domain.model` | `ordering.infrastructure.adapters.out.catalog`, `config` | ✅ |
 | 4 | Pedidos → Identidad | Open host service (Pedidos publica `ordering.api` e Identidad lo implementa) | `CurrentOrderActor`, `CustomerRegistrationFacade` (`register` es un efecto síncrono, ADR 0016) | `identity.infrastructure.adapters.out.ordering`, `config` | ✅ |
 | 5 | Pasarela de pagos → Pagos | ACL | `PaymentGateway`, HTTP a payments-service (JWT del usuario) | `ordering.infrastructure.adapters.out.payment` | ✅ (ADR 0017) |
-| 5b | Pedidos ⇄ participante de Pagos | Comandos y respuestas con lenguaje publicado, SAGA orquestada | `payments.checkout-commands` / `ordering.checkout-replies`, clave `sagaId`; respuestas por `payments.checkout_reply_outbox` | `ordering.infrastructure.adapters.out.messaging` (futuro) → `payments.infrastructure.adapters.in.messaging`; `payments.infrastructure.adapters.out.messaging` → `ordering.infrastructure.adapters.in.messaging` (futuro) | Pagos en el lab S22; orquestador pendiente (ADR 0021) |
+| 5b | Pedidos ⇄ participante de Pagos | Comandos y respuestas con lenguaje publicado, SAGA orquestada | `payments.checkout-commands` / `ordering.checkout-replies`, clave `sagaId`; comandos por `checkout_command_outbox`; ordering declara respuestas y DLT; respuestas por `payments.checkout_reply_outbox` | `ordering.infrastructure.adapters.out.messaging` → `payments.infrastructure.adapters.in.messaging`; `payments.infrastructure.adapters.out.messaging` → `ordering.infrastructure.adapters.in.messaging` | ✅ participantes y orquestador internos (ADR 0021); conexión HTTP pendiente del change 4b |
 | 6 | Pedidos → Catálogo | Lenguaje publicado (evento) | `ordering.order-events` (`OrderPlaced`, `OrderConfirmed`, `OrderCancelled`) → `product_sales_view`; Catálogo ignora los datos personales (ADR 0019) | `ordering.infrastructure.adapters.out.messaging` → `catalog.infrastructure.adapters.in.messaging` | ✅ (lab S24) |
 | 6b | Inventario → Catálogo | Lenguaje publicado (evento) | `inventory.stock-levels` (`StockLevelChanged`, saldo absoluto versionado, topic compactado) → disponibilidad visible | `inventory.infrastructure.adapters.out.messaging` → `catalog.infrastructure.adapters.in.messaging` | ✅ (ADR 0020) |
 | 6c | Inventario → Identidad | Open host service (Inventario publica el puerto e Identidad lo implementa) | `inventory.api.ServiceTokens` (token de servicio para las llamadas sin usuario) | `identity.infrastructure.adapters.out.inventory`, `config` | ✅ (ADR 0017) |

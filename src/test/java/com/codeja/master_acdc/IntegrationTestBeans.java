@@ -18,11 +18,12 @@ public class IntegrationTestBeans {
     return builder -> builder.addCommandListener(new OrderMongoCommandCapture());
   }
 
-  // Lab S22: ordering.checkout-replies lo declarará el orquestador en producción; hasta entonces
-  // solo lo crean los tests, con la configuración de docs/events.md.
+  // Lab S22: ordering.checkout-replies lo declara el orquestador en producción. Pagos declara
+  // payments.checkout-commands en su servicio; los IT del monolito no levantan payments-service y
+  // lo crean aquí, con la configuración de docs/events.md.
   @Bean
-  NewTopic checkoutRepliesTopic() {
-    return TopicBuilder.name("ordering.checkout-replies")
+  NewTopic paymentsCheckoutCommandsTopic() {
+    return TopicBuilder.name("payments.checkout-commands")
         .partitions(6)
         .replicas(1)
         .config("retention.ms", "604800000")

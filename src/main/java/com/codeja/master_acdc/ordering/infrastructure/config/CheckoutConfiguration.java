@@ -1,0 +1,208 @@
+package com.codeja.master_acdc.ordering.infrastructure.config;
+
+import com.codeja.master_acdc.ordering.application.CheckoutCommandProcessor;
+import com.codeja.master_acdc.ordering.application.HandleCheckoutReplyService;
+import com.codeja.master_acdc.ordering.application.StartCheckoutService;
+import com.codeja.master_acdc.ordering.application.port.HandleCheckoutReplyUseCase;
+import com.codeja.master_acdc.ordering.application.port.StartCheckoutUseCase;
+import com.codeja.master_acdc.ordering.domain.checkout.CheckoutPolicy;
+import com.codeja.master_acdc.ordering.domain.port.CheckoutSagaStore;
+import com.codeja.master_acdc.ordering.domain.port.EnqueueCheckoutCommands;
+import com.codeja.master_acdc.ordering.domain.port.OrderRepository;
+import com.codeja.master_acdc.ordering.domain.port.PublishOrderEvents;
+import com.codeja.master_acdc.ordering.domain.port.ReportCheckoutCompensationStuck;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging.CheckoutRepliesListener;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging.CheckoutReplyMessage;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging.KafkaConsumerFailureHandling;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.CheckoutCommandKafkaRelay;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.OrderEventsDeadLetters;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.ScheduledCheckoutCommandRelay;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.out.observability.CheckoutCompensationLogAdapter;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.CheckoutCommandOutboxAdapter;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.CheckoutSagaStoreAdapter;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.Map;
+import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.common.config.TopicConfig;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.apache.kafka.common.serialization.StringSerializer;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.kafka.autoconfigure.KafkaConnectionDetails;
+import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
+import org.springframework.kafka.config.TopicBuilder;
+import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
+import org.springframework.kafka.core.DefaultKafkaProducerFactory;
+import org.springframework.kafka.core.ProducerFactory;
+import org.springframework.kafka.listener.ContainerProperties;
+import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
+import org.springframework.kafka.support.serializer.JacksonJsonDeserializer;
+import org.springframework.kafka.support.serializer.JacksonJsonSerializer;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/** Orquestador de checkout (ADR 0021): persistencia, transacciones, respuestas y relay. */
+@Configuration
+public class CheckoutConfiguration {
+  static final String REPLIES_TOPIC = "ordering.checkout-replies";
+  static final String REPLIES_DLT = REPLIES_TOPIC + "-dlt";
+  static final String GROUP_ID = "checkout-orchestrator";
+  static final String CONTAINER_FACTORY = "checkoutRepliesContainerFactory";
+  static final int PARTITIONS = 6;
+
+  @Bean
+  NewTopic checkoutRepliesChannelTopic() {
+    return TopicBuilder.name(REPLIES_TOPIC)
+        .partitions(PARTITIONS)
+        .replicas(1)
+        .config(TopicConfig.RETENTION_MS_CONFIG, "604800000")
+        .config(TopicConfig.RETENTION_BYTES_CONFIG, "-1")
+        .config(TopicConfig.CLEANUP_POLICY_CONFIG, TopicConfig.CLEANUP_POLICY_DELETE)
+        .build();
+  }
+
+  @Bean
+  NewTopic checkoutRepliesDlt() {
+    return TopicBuilder.name(REPLIES_DLT)
+        .partitions(PARTITIONS)
+        .replicas(1)
+        .config(TopicConfig.CLEANUP_POLICY_CONFIG, TopicConfig.CLEANUP_POLICY_DELETE)
+        .build();
+  }
+
+  @Bean
+  CheckoutContext checkoutContext(
+      @Value("${shop.checkout.reservation-timeout}") Duration reservationTimeout,
+      @Value("${shop.checkout.payment-timeout}") Duration paymentTimeout,
+      @Value("${shop.checkout.refund-timeout}") Duration refundTimeout,
+      @Value("${shop.checkout.release-timeout}") Duration releaseTimeout,
+      Clock clock) {
+    return new CheckoutContext(
+        new CheckoutPolicy(reservationTimeout, paymentTimeout, refundTimeout, releaseTimeout),
+        clock);
+  }
+
+  @Bean
+  CheckoutSagaStore checkoutSagaStore(JdbcTemplate jdbc) {
+    return new CheckoutSagaStoreAdapter(jdbc);
+  }
+
+  @Bean
+  EnqueueCheckoutCommands enqueueCheckoutCommands(JdbcTemplate jdbc, Clock clock) {
+    return new CheckoutCommandOutboxAdapter(jdbc, clock);
+  }
+
+  @Bean
+  ReportCheckoutCompensationStuck reportCheckoutCompensationStuck() {
+    return new CheckoutCompensationLogAdapter();
+  }
+
+  @Bean
+  CheckoutCommandProcessor checkoutCommandProcessor(
+      OrderRepository orders,
+      PublishOrderEvents events,
+      EnqueueCheckoutCommands commands,
+      ReportCheckoutCompensationStuck alerts) {
+    return new CheckoutCommandProcessor(orders, events, commands, alerts);
+  }
+
+  @Bean
+  StartCheckoutUseCase startCheckoutUseCase(
+      CheckoutSagaStore store,
+      EnqueueCheckoutCommands commands,
+      OrderRepository orders,
+      CheckoutContext context,
+      PlatformTransactionManager manager) {
+    StartCheckoutService service =
+        new StartCheckoutService(store, commands, orders, context.policy(), context.clock());
+    return new TransactionalStartCheckout(service, new TransactionTemplate(manager));
+  }
+
+  @Bean
+  HandleCheckoutReplyUseCase handleCheckoutReplyUseCase(
+      CheckoutSagaStore store,
+      CheckoutCommandProcessor processor,
+      Clock clock,
+      PlatformTransactionManager manager) {
+    HandleCheckoutReplyService service = new HandleCheckoutReplyService(store, processor, clock);
+    return new TransactionalHandleCheckoutReply(service, new TransactionTemplate(manager));
+  }
+
+  @Bean
+  CheckoutRepliesListener checkoutRepliesListener(HandleCheckoutReplyUseCase replies) {
+    return new CheckoutRepliesListener(replies);
+  }
+
+  @Bean
+  KafkaConsumerFailureHandling checkoutRepliesFailureHandling() {
+    return new KafkaConsumerFailureHandling();
+  }
+
+  @Bean(CONTAINER_FACTORY)
+  ConcurrentKafkaListenerContainerFactory<String, CheckoutReplyMessage>
+      checkoutRepliesContainerFactory(
+          KafkaProperties properties,
+          KafkaConnectionDetails connectionDetails,
+          KafkaConsumerFailureHandling handling) {
+    ConcurrentKafkaListenerContainerFactory<String, CheckoutReplyMessage> factory =
+        new ConcurrentKafkaListenerContainerFactory<>();
+    factory.setConsumerFactory(consumerFactory(properties, connectionDetails));
+    factory.setCommonErrorHandler(
+        handling.handler(
+            OrderEventsDeadLetters.recoverer(connectionDetails.getBootstrapServers())));
+    factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.RECORD);
+    factory.getContainerProperties().setConsumerRebalanceListener(handling);
+    return factory;
+  }
+
+  private static DefaultKafkaConsumerFactory<String, CheckoutReplyMessage> consumerFactory(
+      KafkaProperties properties, KafkaConnectionDetails connectionDetails) {
+    Map<String, Object> config = new HashMap<>(properties.buildConsumerProperties());
+    config.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, connectionDetails.getBootstrapServers());
+    config.put(ConsumerConfig.GROUP_ID_CONFIG, GROUP_ID);
+    config.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+    config.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+    config.put(ConsumerConfig.ALLOW_AUTO_CREATE_TOPICS_CONFIG, false);
+    config.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
+    config.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ErrorHandlingDeserializer.class);
+    config.put(
+        ErrorHandlingDeserializer.VALUE_DESERIALIZER_CLASS,
+        JacksonJsonDeserializer.class.getName());
+    config.put(JacksonJsonDeserializer.VALUE_DEFAULT_TYPE, CheckoutReplyMessage.class.getName());
+    config.put(JacksonJsonDeserializer.USE_TYPE_INFO_HEADERS, false);
+    return new DefaultKafkaConsumerFactory<>(config);
+  }
+
+  @Bean
+  ProducerFactory<Object, Object> checkoutCommandProducerFactory(
+      KafkaProperties properties, KafkaConnectionDetails connectionDetails) {
+    Map<String, Object> config = new HashMap<>(properties.buildProducerProperties());
+    config.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, connectionDetails.getBootstrapServers());
+    config.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
+    config.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, JacksonJsonSerializer.class);
+    return new DefaultKafkaProducerFactory<>(config);
+  }
+
+  @Bean
+  CheckoutCommandKafkaRelay checkoutCommandKafkaRelay(
+      JdbcTemplate jdbc,
+      PlatformTransactionManager manager,
+      @Qualifier("checkoutCommandProducerFactory") ProducerFactory<Object, Object> producerFactory) {
+    return new CheckoutCommandKafkaRelay(jdbc, new TransactionTemplate(manager), producerFactory);
+  }
+
+  @Bean
+  ScheduledCheckoutCommandRelay scheduledCheckoutCommandRelay(CheckoutCommandKafkaRelay relay) {
+    return new ScheduledCheckoutCommandRelay(relay::publishPending);
+  }
+}
+
+record CheckoutContext(CheckoutPolicy policy, Clock clock) {}

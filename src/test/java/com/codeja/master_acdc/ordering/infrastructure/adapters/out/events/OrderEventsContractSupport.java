@@ -170,6 +170,7 @@ abstract class OrderEventsContractSupport {
     contracts.put("OrderConfirmed", "order-confirmed.v1");
     contracts.put("OrderCancelled", "order-cancelled.v1");
     contracts.put("OrderRefunded", "order-refunded.v1");
+    contracts.put("OrderRejected", "order-rejected.v1");
     return contracts;
   }
 

@@ -27,7 +27,7 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
             !docs README.md
             api = container "Aplicación de la tienda" "Expone la API y ejecuta los módulos de la tienda." "Spring Boot 4.1.1, Java 25" {
                 inventario = component "Inventario" "Saldos y reservas de stock." "Java / Spring"
-                pedidos = component "Pedidos" "Ciclo versionado del pedido; incluye pagos y riesgo, historial append-only y outbox de confirmación con su relay." "Java / Spring"
+                pedidos = component "Pedidos" "Ciclo versionado del pedido; incluye pagos y riesgo, historial append-only, outbox de eventos, SAGA de checkout con su outbox de comandos y relay." "Java / Spring"
                 precios = component "Precios y promociones" "Cálculo de importes y gestión de promociones." "Java"
                 identidad = component "Identidad y acceso" "Cuentas, autenticación y autorización." "Java / Spring Security"
                 exportaciones = component "Exportaciones" "Descarga de archivos; módulo técnico, no bounded context." "Java / Spring"
@@ -42,7 +42,7 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
             redisSesiones = container "Redis de sesiones" "Guarda las versiones de sesión de Identidad." "Redis 7" "Database"
             archivos = container "Archivos locales" "Contiene archivos de exportación que lee exports." "Sistema de archivos local" "Database"
             // compose.yaml: kafka; src/main/java/com/codeja/master_acdc/ordering/infrastructure/config/OrderEventsKafkaConfiguration.java
-            kafka = container "Kafka" "Conserva indefinidamente el historial de pedidos ordering.order-events, sin compactación." "Apache Kafka 4.2.1"
+            kafka = container "Kafka" "Conserva el historial indefinido de pedidos y los canales operativos del checkout con retención de siete días." "Apache Kafka 4.2.1"
         }
 
         operario -> tienda.api "Gestiona mercancía y prepara pedidos" "Protocolo por definir" "Futuro"
@@ -102,7 +102,7 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         // src/main/java/com/codeja/master_acdc/inventory/infrastructure/adapters/out/persistence/CheckoutReplyOutboxAdapter.java
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/events/OrderEventsAdapter.java
         // src/main/java/com/codeja/master_acdc/ordering/application/OrderPaymentPhasesService.java
-        tienda.api.pedidos -> tienda.postgres "Lee y escribe pedidos, versiones, intentos e historial; el relay publica solo outbox_event" "JPA / JDBC"
+        tienda.api.pedidos -> tienda.postgres "Lee y escribe pedidos, versiones, intentos, historial, checkout_saga y checkout_command_outbox" "JPA / JDBC"
         tienda.api.identidad -> tienda.postgres "Lee y escribe cuentas y tokens" "JPA / JDBC"
         tienda.api.identidad -> tienda.redisSesiones "Lee y publica versiones de sesión" "RESP"
         tienda.api.exportaciones -> tienda.archivos "Lee archivos de exportación" "Sistema de archivos"
@@ -127,6 +127,12 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         tienda.kafka -> tienda.api.inventario "Consume inventory.checkout-commands con el grupo inventory-checkout" "Protocolo Kafka"
         // src/main/java/com/codeja/master_acdc/inventory/infrastructure/adapters/out/messaging/InventoryCheckoutKafkaRelay.java
         tienda.api.inventario -> tienda.kafka "Publica las respuestas durables en ordering.checkout-replies con clave sagaId" "Protocolo Kafka"
+        // src/main/java/com/codeja/master_acdc/ordering/infrastructure/config/CheckoutConfiguration.java
+        // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/in/messaging/CheckoutRepliesListener.java
+        tienda.kafka -> tienda.api.pedidos "Consume ordering.checkout-replies con el grupo checkout-orchestrator" "Protocolo Kafka"
+        // src/main/java/com/codeja/master_acdc/ordering/infrastructure/config/CheckoutConfiguration.java
+        // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/messaging/CheckoutCommandKafkaRelay.java
+        tienda.api.pedidos -> tienda.kafka "Declara ordering.checkout-replies y su DLT y publica comandos desde checkout_command_outbox con clave sagaId" "Protocolo Kafka"
         // catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/in/messaging/StockLevelEventsListener.java
         tienda.catalogo -> tienda.kafka "Consume inventory.stock-levels con el grupo catalog-service-stock" "Protocolo Kafka"
     }

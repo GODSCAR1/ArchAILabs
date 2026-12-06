@@ -6,16 +6,20 @@ import com.codeja.master_acdc.identity.domain.port.UserSummaryQuery;
 import com.codeja.master_acdc.identity.infrastructure.adapters.out.redis.RedisSessionVersions;
 import com.codeja.master_acdc.inventory.api.InventoryFacade;
 import com.codeja.master_acdc.inventory.domain.port.StockReservationRepository;
+import com.codeja.master_acdc.inventory.infrastructure.adapters.out.messaging.InventoryCheckoutKafkaRelay;
 import com.codeja.master_acdc.ordering.OrderReadModelFixtures;
 import com.codeja.master_acdc.ordering.api.CurrentOrderActor;
 import com.codeja.master_acdc.ordering.application.port.OrderSummaryQuery;
 import com.codeja.master_acdc.ordering.application.port.ProjectDailySales;
 import com.codeja.master_acdc.ordering.application.port.ProjectOrderDetail;
 import com.codeja.master_acdc.ordering.application.port.ProjectOrderSummary;
+import com.codeja.master_acdc.ordering.domain.port.CheckoutSagaStore;
+import com.codeja.master_acdc.ordering.domain.port.EnqueueCheckoutCommands;
 import com.codeja.master_acdc.ordering.domain.port.OrderRepository;
 import com.codeja.master_acdc.ordering.domain.port.PaymentGateway;
 import com.codeja.master_acdc.ordering.domain.port.PublishOrderEvents;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.projection.LegacyOrderProjectionPass;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.CheckoutCommandKafkaRelay;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.OutboxKafkaRelay;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import java.time.Clock;
@@ -74,9 +78,12 @@ public abstract class IntegrationTest {
   // Lab S22: el participante de inventario consume los comandos del checkout con su grupo.
   private static final String CHECKOUT_COMMANDS_TOPIC = "inventory.checkout-commands";
   private static final List<String> CHECKOUT_GROUPS = List.of("inventory-checkout");
+  // Lab S22: el orquestador consume las respuestas del checkout con su grupo.
+  private static final String CHECKOUT_REPLIES_TOPIC = "ordering.checkout-replies";
+  private static final List<String> CHECKOUT_REPLIES_GROUPS = List.of("checkout-orchestrator");
   static final String TRUNCATE_DOMAIN =
       """
-      TRUNCATE TABLE customers, inventory_checkout_outbox, inventory_stock_outbox, order_lines, orders, outbox_event, password_reset_token, refresh_token, stock, stock_reservation, user_account
+      TRUNCATE TABLE checkout_command_outbox, checkout_saga, customers, inventory_checkout_outbox, inventory_stock_outbox, order_lines, orders, outbox_event, password_reset_token, refresh_token, stock, stock_reservation, user_account
       RESTART IDENTITY CASCADE
       """;
   private static final List<String> DOMAIN_TABLES =
@@ -101,6 +108,9 @@ public abstract class IntegrationTest {
   @MockitoSpyBean protected PublishOrderEvents spiedOrderEvents;
   @MockitoSpyBean protected PaymentGateway spiedPaymentGateway;
   @MockitoSpyBean protected InventoryFacade spiedInventory;
+  // Lab S22: puertos reales del orquestador para la barrera de concurrencia y los fallos.
+  @MockitoSpyBean protected CheckoutSagaStore spiedCheckoutSagas;
+  @MockitoSpyBean protected EnqueueCheckoutCommands spiedCheckoutCommands;
   // Pendiente del lab S24 (bound-unexpected-kafka-consumer-retries): fallos dirigidos de
   // proyección.
   @MockitoSpyBean protected ProjectOrderSummary spiedSummaryProjection;
@@ -111,6 +121,8 @@ public abstract class IntegrationTest {
   @Autowired private StringRedisTemplate cleanupRedis;
   @Autowired private MongoTemplate cleanupMongo;
   @Autowired private OutboxKafkaRelay orderEventsRelay;
+  @Autowired private InventoryCheckoutKafkaRelay inventoryCheckoutRelay;
+  @Autowired private CheckoutCommandKafkaRelay checkoutCommandRelay;
   @Autowired private LegacyOrderProjectionPass legacyProjectionPass;
   @Autowired private KafkaAdmin kafkaAdmin;
 
@@ -119,7 +131,9 @@ public abstract class IntegrationTest {
 
   @BeforeEach
   void cleanStores() {
-    // Ningún evento de un test anterior se proyecta después de vaciar los almacenes.
+    // Ningún evento de un test anterior se proyecta después de vaciar los almacenes. Lab S22: ni
+    // ningún comando o respuesta del checkout de un test anterior se procesa después.
+    awaitCheckoutFixedPoint();
     awaitProjectionConsumers();
     resetProjectionStores();
     // Lab S22: con dos worktrees en paralelo, el primer flushDb puede superar bajo carga los 200 ms
@@ -194,8 +208,44 @@ public abstract class IntegrationTest {
   }
 
   /**
-   * Espera a que los grupos de proyección y el participante de inventario del checkout hayan
-   * confirmado todo lo publicado en sus topics.
+   * Lab S22: drena los dos outboxes del checkout hasta punto fijo. Consumir una respuesta puede
+   * encolar un comando nuevo y consumir un comando puede encolar una respuesta, así que se repite
+   * hasta que no quede nada pendiente y el participante de inventario y el orquestador estén al
+   * día.
+   */
+  private void awaitCheckoutFixedPoint() {
+    try (Admin admin = Admin.create(kafkaAdmin.getConfigurationProperties())) {
+      org.awaitility.Awaitility.await()
+          .atMost(Duration.ofSeconds(60))
+          .pollInterval(Duration.ofMillis(100))
+          .until(
+              () -> {
+                inventoryCheckoutRelay.publishPending();
+                checkoutCommandRelay.publishPending();
+                return !hasPendingCheckoutMessages() && checkoutLag(admin) == 0L;
+              });
+    }
+  }
+
+  private boolean hasPendingCheckoutMessages() {
+    Long pending =
+        cleanupJdbc.queryForObject(
+            """
+            select (select count(*) from checkout_command_outbox where published_at is null)
+                 + (select count(*) from inventory_checkout_outbox where published_at is null)
+            """,
+            Long.class);
+    return pending != null && pending > 0L;
+  }
+
+  private static long checkoutLag(Admin admin) throws Exception {
+    return consumerLag(admin, CHECKOUT_COMMANDS_TOPIC, CHECKOUT_GROUPS)
+        + consumerLag(admin, CHECKOUT_REPLIES_TOPIC, CHECKOUT_REPLIES_GROUPS);
+  }
+
+  /**
+   * Espera a que los grupos de proyección, el participante de inventario del checkout y el
+   * orquestador hayan confirmado todo lo publicado en sus topics.
    */
   protected void awaitProjectionConsumers() {
     try (Admin admin = Admin.create(kafkaAdmin.getConfigurationProperties())) {
@@ -207,12 +257,11 @@ public abstract class IntegrationTest {
   }
 
   private static long projectionLag(Admin admin) throws Exception {
-    return consumerLag(admin, ORDER_EVENTS_TOPIC, PROJECTION_GROUPS)
-        + consumerLag(admin, CHECKOUT_COMMANDS_TOPIC, CHECKOUT_GROUPS);
+    return consumerLag(admin, ORDER_EVENTS_TOPIC, PROJECTION_GROUPS) + checkoutLag(admin);
   }
 
   private static long consumerLag(Admin admin, String topic, List<String> groups) throws Exception {
-    // Lab S22: el topic de comandos lo declara el participante; mientras no existe no hay lag.
+    // Lab S22: un topic que aún no existe (nadie lo ha declarado) no tiene lag.
     if (!admin.listTopics().names().get().contains(topic)) {
       return 0L;
     }

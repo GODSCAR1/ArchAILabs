@@ -2,11 +2,15 @@ package com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging;
 
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging.KafkaConsumerFailurePolicy.Decision;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging.KafkaConsumerFailurePolicy.RetryKey;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.common.TopicPartition;
 import org.jspecify.annotations.Nullable;
+import org.springframework.kafka.listener.ConsumerAwareRebalanceListener;
 import org.springframework.kafka.listener.ConsumerRecordRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.listener.RetryListener;
@@ -24,7 +28,8 @@ import org.springframework.util.backoff.BackOffExecution;
  * avanza: el siguiente fallo espera como infraestructura (0,5 s, factor 2, máximo 30 s) antes de
  * volver a intentar el DLT, sin bucle ocupado.
  */
-public final class KafkaConsumerFailureHandling implements RetryListener {
+public final class KafkaConsumerFailureHandling
+    implements RetryListener, ConsumerAwareRebalanceListener, AutoCloseable {
 
   // Espera de la comprobación inicial del manejador y de un fallo sin decisión registrada: nunca
   // STOP, para que el manejador no se configure sin reintentos.
@@ -40,20 +45,69 @@ public final class KafkaConsumerFailureHandling implements RetryListener {
   private final Map<RetryKey, Integer> failedRecoveries = new HashMap<>();
   private final Map<RetryKey, Boolean> recoveryWaitDue = new HashMap<>();
 
-  private KafkaConsumerFailureHandling() {}
+  public KafkaConsumerFailureHandling() {}
 
   /** Manejador de errores con la política común sobre el recoverer del servicio. */
   public static DefaultErrorHandler errorHandler(ConsumerRecordRecoverer recoverer) {
+    return new KafkaConsumerFailureHandling().handler(recoverer);
+  }
+
+  /**
+   * Manejador de errores con esta instancia, para conectar también sus callbacks de ciclo de vida
+   * (rebalanceo y cierre) desde una configuración propia.
+   */
+  public DefaultErrorHandler handler(ConsumerRecordRecoverer recoverer) {
     Objects.requireNonNull(recoverer, "recoverer");
-    KafkaConsumerFailureHandling handling = new KafkaConsumerFailureHandling();
-    DefaultErrorHandler handler = new DefaultErrorHandler(recoverer, handling.backOff());
+    DefaultErrorHandler handler = new DefaultErrorHandler(recoverer, backOff());
     // La política decide para toda excepción (el veneno, con STOP inmediato): el clasificador del
     // manejador no recupera por su cuenta ni se salta el control del DLT fallido.
     handler.setClassifications(Map.of(), true);
     handler.setResetStateOnExceptionChange(false);
     handler.setResetStateOnRecoveryFailure(false);
-    handler.setRetryListeners(handling);
+    handler.setRetryListeners(this);
     return handler;
+  }
+
+  @Override
+  public void onPartitionsRevokedAfterCommit(
+      Consumer<?, ?> consumer, Collection<TopicPartition> partitions) {
+    forgetGroup();
+  }
+
+  @Override
+  public void onPartitionsLost(Consumer<?, ?> consumer, Collection<TopicPartition> partitions) {
+    forgetGroup();
+  }
+
+  @Override
+  public void close() {
+    synchronized (this) {
+      policy.forgetAll();
+      pendingByPartition.clear();
+      failedRecoveries.clear();
+      recoveryWaitDue.clear();
+    }
+  }
+
+  /** Fallos de recuperación acumulados de un registro: evidencia observable del recoverer. */
+  public int recoveryFailures(String consumer, String topic, int partition, long offset) {
+    synchronized (this) {
+      return failedRecoveries.getOrDefault(new RetryKey(consumer, topic, partition, offset), 0);
+    }
+  }
+
+  private void forgetGroup() {
+    @Nullable String group = KafkaUtils.getConsumerGroupId();
+    forgetConsumer(group == null ? UNKNOWN_CONSUMER : group);
+  }
+
+  private void forgetConsumer(String consumer) {
+    synchronized (this) {
+      policy.forgetConsumer(consumer);
+      pendingByPartition.keySet().removeIf(key -> key.consumer().equals(consumer));
+      failedRecoveries.keySet().removeIf(key -> key.consumer().equals(consumer));
+      recoveryWaitDue.keySet().removeIf(key -> key.consumer().equals(consumer));
+    }
   }
 
   @Override
@@ -93,7 +147,7 @@ public final class KafkaConsumerFailureHandling implements RetryListener {
     }
   }
 
-  private BackOff backOff() {
+  BackOff backOff() {
     return () -> this::takeNextWait;
   }
 

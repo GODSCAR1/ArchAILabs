@@ -1,5 +1,7 @@
 package com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging;
 
+import com.codeja.master_acdc.ordering.application.CheckoutReplyRejectedException;
+import com.codeja.master_acdc.ordering.application.CheckoutSagaNotFoundException;
 import com.codeja.master_acdc.ordering.application.OrderProjectionRejectedException;
 import com.mongodb.MongoSocketException;
 import com.mongodb.MongoTimeoutException;
@@ -107,6 +109,11 @@ final class KafkaConsumerFailurePolicy {
     retries.keySet().removeIf(key -> key.consumer().equals(consumer));
   }
 
+  /** Libera todo el estado al cerrar el consumidor. */
+  public void forgetAll() {
+    retries.clear();
+  }
+
   private static boolean isPoison(Throwable failure) {
     return failure instanceof DeserializationException
         || failure instanceof MessageConversionException
@@ -114,7 +121,9 @@ final class KafkaConsumerFailurePolicy {
         || failure instanceof MethodArgumentResolutionException
         || failure instanceof NoSuchMethodException
         || failure instanceof ClassCastException
-        || failure instanceof OrderProjectionRejectedException;
+        || failure instanceof OrderProjectionRejectedException
+        || failure instanceof CheckoutReplyRejectedException
+        || failure instanceof CheckoutSagaNotFoundException;
   }
 
   private static boolean isInfrastructure(Throwable failure) {
