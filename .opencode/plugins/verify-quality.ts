@@ -8,6 +8,7 @@
 //    su siguiente turno (ya no arranca solo a corregir, como en V1).
 import path from "node:path"
 import fs from "node:fs"
+import os from "node:os"
 import { alivePlugins, editedPaths, heartbeat, isShell, missingPlugins, run, runSync, subscribe } from "../lib/acdc.ts"
 
 const MAX_ATTEMPTS = 3
@@ -35,8 +36,16 @@ function guardMessage(rel: string): string {
 // Failsafe, PIT) no corren en el PC de la persona: van al homelab con scripts/remote-run.sh, igual que el
 // Verify. Solo se mira lo que se ejecuta en local, es decir, lo que va antes de remote-run.sh.
 const LOCAL_TESTS = /(^|[\s;&|(])(\.\/|\S*[\\/])?mvnw?(\.cmd)?\s[^;&|]*?(?<![\w-])(test|verify|integration-test|install|package|failsafe:\S*|org\.pitest\S*|pitest\S*)(?![\w-])/i
+// El host sale de la variable o de ~/.acdc-remote-verify: la shell bash del agente no siempre hereda las
+// variables de Windows, y el plugin tiene que bloquear igual.
+function remoteHost(): string {
+  if (process.env.ACDC_REMOTE_VERIFY) return process.env.ACDC_REMOTE_VERIFY
+  const file = path.join(os.homedir(), ".acdc-remote-verify")
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() : ""
+}
+
 function checkRemoteTests(cmd: string): void {
-  if (!process.env.ACDC_REMOTE_VERIFY) return
+  if (!remoteHost()) return
   const local = cmd.split(/scripts[\\/]remote-run\.sh/)[0]
   if (LOCAL_TESTS.test(local)) throw new Error(
     "AC/DC: en este equipo los tests se ejecutan en el homelab (ACDC_REMOTE_VERIFY), no en el PC de la persona. " +

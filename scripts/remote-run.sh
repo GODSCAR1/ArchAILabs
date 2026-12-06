@@ -18,6 +18,11 @@
 # es lo que miran los gates (git diff origin/main, git ls-files -m -o). target/ no viaja ni se borra
 # allí: los informes de la última ejecución se pueden leer con otro remote-run.
 set -euo pipefail
+# El host sale de ACDC_REMOTE_VERIFY o, si no existe, de ~/.acdc-remote-verify (una línea).
+if [[ -z "${ACDC_REMOTE_VERIFY:-}" && -f "$HOME/.acdc-remote-verify" ]]; then
+  ACDC_REMOTE_VERIFY=$(tr -d '\r\n[:space:]' < "$HOME/.acdc-remote-verify")
+  export ACDC_REMOTE_VERIFY
+fi
 
 HOST=${ACDC_REMOTE_VERIFY:?"AC/DC: ACDC_REMOTE_VERIFY no está definido (host ssh del homelab)"}
 BASE=${ACDC_REMOTE_DIR:-acdc}

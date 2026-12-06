@@ -6,7 +6,13 @@ case "${1:---fast}" in
   *) echo "uso: verify-quality.sh --fast | --full" >&2; exit 64 ;;
 esac
 # Homelab (2026-12-05): con ACDC_REMOTE_VERIFY=<host ssh>, este Verify se ejecuta en ese host con el
-# estado exacto del worktree (scripts/remote-verify.sh). Sin la variable, todo sigue en local.
+# estado exacto del worktree (scripts/remote-verify.sh). Sin la variable, se lee ~/.acdc-remote-verify
+# (una línea con el host): no todas las shells que lanza el agente heredan las variables de Windows.
+# Sin ninguna de las dos, todo sigue en local.
+if [[ -z "${ACDC_REMOTE_VERIFY:-}" && -f "$HOME/.acdc-remote-verify" ]]; then
+  ACDC_REMOTE_VERIFY=$(tr -d '\r\n[:space:]' < "$HOME/.acdc-remote-verify")
+  export ACDC_REMOTE_VERIFY
+fi
 if [[ -n "${ACDC_REMOTE_VERIFY:-}" && -z "${ACDC_ON_REMOTE:-}" && "${GITHUB_ACTIONS:-}" != "true" ]]; then
   exec bash scripts/remote-verify.sh "$@"
 fi

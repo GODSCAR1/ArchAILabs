@@ -12,6 +12,11 @@
 # Nunca toca contenedores que no sean de Testcontainers (compose, pihole…). Solo la persona edita
 # este archivo.
 set -euo pipefail
+# El host sale de ACDC_REMOTE_VERIFY o, si no existe, de ~/.acdc-remote-verify (una línea).
+if [[ -z "${ACDC_REMOTE_VERIFY:-}" && -f "$HOME/.acdc-remote-verify" ]]; then
+  ACDC_REMOTE_VERIFY=$(tr -d '\r\n[:space:]' < "$HOME/.acdc-remote-verify")
+  export ACDC_REMOTE_VERIFY
+fi
 
 DRY=0
 ALL=0
