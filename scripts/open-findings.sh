@@ -14,6 +14,10 @@ for sarif in "$@"; do
     .runs[] as $run
     | ($run.tool.driver.name) as $tool
     | $run.results[]?
+    # Homelab (2026-12-05): en SARIF, Semgrep también lista los hallazgos suprimidos en el código
+    # (nosemgrep), marcados con suppressions[].kind = "inSource". No están abiertos: las supresiones
+    # ya las controla verify-quality.sh contra scripts/security-suppressions.txt.
+    | select(((.suppressions // []) | length) == 0)
     | [ $tool,
         (.ruleId | split(".") | last),
         (.level // "warning"),
