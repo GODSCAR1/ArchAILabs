@@ -51,6 +51,9 @@ nombre, ese desajuste ya está apuntado en la columna *En el código*: no invent
 |---|---|---|---|
 | Saldo de stock | Unidades disponibles de un producto según el sistema | `StockBalance.available` | Inventario |
 | Reserva | Unidades apartadas **en el sistema** para un pedido creado. No es el apartado físico | `ProductReservation`, `InventoryFacade.reserve` | Inventario |
+| Reserva de checkout | Reserva durable identificada por `sagaId`, con líneas y resultado histórico; la compensación la deja `RELEASED` sin borrarla | `StockReservation` | Inventario |
+| Resultado histórico de la reserva | Primer resultado de `ReserveStock` (reservado, insuficiente, desconocido o cancelado antes de crear), que se conserva aunque la reserva se libere | `StockReservationOutcome` | Inventario |
+| Liberación anticipada | `ReleaseStock` que llega antes que cualquier `ReserveStock` de esa compra; deja la marca `cancelledBeforeCreation` e impide reservar después | `StockReservation.cancelledBeforeCreation` | Inventario |
 | Stock liberado | Unidades de una reserva que vuelven a estar disponibles | `InventoryFacade.release` | Inventario |
 | Reserva caducada | Reserva de un pedido no pagado que vence por tiempo (H4) | — | Inventario |
 

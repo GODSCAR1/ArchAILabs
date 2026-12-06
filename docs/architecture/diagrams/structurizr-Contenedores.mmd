@@ -74,12 +74,14 @@ graph LR
     12-- "<div>Proyecta historial en<br />resúmenes/detalles y ventas<br />brutas diarias; sirve<br />consultas sin leer agregados</div><div style='font-size: 70%'>[Protocolo MongoDB]</div>" -->22
     19-- "<div>Usa caché de fichas y<br />distribuye invalidaciones</div><div style='font-size: 70%'>[RESP]</div>" -->23
     19-- "<div>Obtiene claves públicas JWKS</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->12
-    12-- "<div>Lee y escribe saldos y<br />reservas</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->21
+    12-- "<div>Lee y escribe saldos,<br />versión, outbox de stock,<br />reservas de checkout y<br />respuestas durables</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->21
     12-- "<div>Lee y publica versiones de<br />sesión</div><div style='font-size: 70%'>[RESP]</div>" -->24
     12-- "<div>Lee archivos de exportación</div><div style='font-size: 70%'>[Sistema de archivos]</div>" -->25
     12-- "<div>Solicita autorización de pago<br />con JWT del usuario</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->20
     20-- "<div>Registra autorizaciones en su<br />esquema</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->21
     20-- "<div>Obtiene claves públicas JWKS</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->12
     12-- "<div>Declara y administra el topic<br />ordering.order-events</div><div style='font-size: 70%'>[Protocolo Kafka]</div>" -->26
+    26-- "<div>Consume<br />inventory.checkout-commands<br />con el grupo<br />inventory-checkout</div><div style='font-size: 70%'>[Protocolo Kafka]</div>" -->12
+    19-- "<div>Consume<br />inventory.stock-levels con el<br />grupo catalog-service-stock</div><div style='font-size: 70%'>[Protocolo Kafka]</div>" -->26
 
   end

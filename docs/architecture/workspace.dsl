@@ -97,7 +97,9 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         tienda.catalogo -> tienda.redis "Usa caché de fichas y distribuye invalidaciones" "RESP"
         // catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/config/CatalogSecurityConfiguration.java
         tienda.catalogo -> tienda.api.identidad "Obtiene claves públicas JWKS" "HTTP/JSON"
-        tienda.api.inventario -> tienda.postgres "Lee y escribe saldos, versión y outbox de stock" "JPA / JDBC"
+        tienda.api.inventario -> tienda.postgres "Lee y escribe saldos, versión, outbox de stock, reservas de checkout y respuestas durables" "JPA / JDBC"
+        // src/main/java/com/codeja/master_acdc/inventory/infrastructure/adapters/out/persistence/StockReservationRepositoryAdapter.java
+        // src/main/java/com/codeja/master_acdc/inventory/infrastructure/adapters/out/persistence/CheckoutReplyOutboxAdapter.java
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/events/OrderEventsAdapter.java
         // src/main/java/com/codeja/master_acdc/ordering/application/OrderPaymentPhasesService.java
         tienda.api.pedidos -> tienda.postgres "Lee y escribe pedidos, versiones, intentos e historial; el relay publica solo outbox_event" "JPA / JDBC"
@@ -117,6 +119,11 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         // src/main/java/com/codeja/master_acdc/inventory/infrastructure/config/InventoryStockKafkaConfiguration.java
         // src/main/java/com/codeja/master_acdc/inventory/infrastructure/adapters/out/messaging/InventoryStockKafkaRelay.java
         tienda.api.inventario -> tienda.kafka "Declara y publica inventory.stock-levels con saldo absoluto, versión y clave productId" "Protocolo Kafka"
+        // src/main/java/com/codeja/master_acdc/inventory/infrastructure/config/InventoryCheckoutConfiguration.java
+        // src/main/java/com/codeja/master_acdc/inventory/infrastructure/adapters/in/messaging/InventoryCheckoutCommandListener.java
+        tienda.kafka -> tienda.api.inventario "Consume inventory.checkout-commands con el grupo inventory-checkout" "Protocolo Kafka"
+        // src/main/java/com/codeja/master_acdc/inventory/infrastructure/adapters/out/messaging/InventoryCheckoutKafkaRelay.java
+        tienda.api.inventario -> tienda.kafka "Publica las respuestas durables en ordering.checkout-replies con clave sagaId" "Protocolo Kafka"
         // catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/in/messaging/StockLevelEventsListener.java
         tienda.catalogo -> tienda.kafka "Consume inventory.stock-levels con el grupo catalog-service-stock" "Protocolo Kafka"
     }

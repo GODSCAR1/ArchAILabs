@@ -34,6 +34,9 @@ class TableOwnershipTest {
           Map.entry("stock", "inventory"),
           // Publicación del stock por eventos (lab S24, ADR 0020)
           Map.entry("inventory_stock_outbox", "inventory"),
+          // Participante de inventario del checkout (lab S22, ADR 0021)
+          Map.entry("stock_reservation", "inventory"),
+          Map.entry("inventory_checkout_outbox", "inventory"),
           Map.entry("orders", "ordering"),
           Map.entry("order_lines", "ordering"),
           Map.entry("customers", "ordering"),

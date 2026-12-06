@@ -25,11 +25,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
 import java.util.stream.Collectors;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.OffsetSpec;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.errors.GroupIdNotFoundException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.parallel.ResourceLock;
@@ -38,6 +40,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.redis.core.RedisCallback;
@@ -68,9 +71,12 @@ public abstract class IntegrationTest {
   private static final String ORDER_EVENTS_TOPIC = "ordering.order-events";
   private static final List<String> PROJECTION_GROUPS =
       List.of("order-summary-projector", "order-detail-projector", "daily-sales-projector");
+  // Lab S22: el participante de inventario consume los comandos del checkout con su grupo.
+  private static final String CHECKOUT_COMMANDS_TOPIC = "inventory.checkout-commands";
+  private static final List<String> CHECKOUT_GROUPS = List.of("inventory-checkout");
   static final String TRUNCATE_DOMAIN =
       """
-      TRUNCATE TABLE customers, inventory_stock_outbox, order_lines, orders, outbox_event, password_reset_token, refresh_token, stock, user_account
+      TRUNCATE TABLE customers, inventory_checkout_outbox, inventory_stock_outbox, order_lines, orders, outbox_event, password_reset_token, refresh_token, stock, stock_reservation, user_account
       RESTART IDENTITY CASCADE
       """;
   private static final List<String> DOMAIN_TABLES =
@@ -116,11 +122,22 @@ public abstract class IntegrationTest {
     // Ningún evento de un test anterior se proyecta después de vaciar los almacenes.
     awaitProjectionConsumers();
     resetProjectionStores();
-    cleanupRedis.execute(
-        (RedisCallback<Void>)
-            connection -> {
-              connection.serverCommands().flushDb();
-              return null;
+    // Lab S22: con dos worktrees en paralelo, el primer flushDb puede superar bajo carga los 200 ms
+    // de conexión de application.properties. Solo se reintenta esta limpieza, con límite: el
+    // timeout del servicio no cambia (SessionVersionRedisIT prueba que falle rápido).
+    org.awaitility.Awaitility.await()
+        .atMost(Duration.ofSeconds(10))
+        .pollInterval(Duration.ofMillis(250))
+        .ignoreExceptionsInstanceOf(DataAccessException.class)
+        .until(
+            () -> {
+              cleanupRedis.execute(
+                  (RedisCallback<Void>)
+                      connection -> {
+                        connection.serverCommands().flushDb();
+                        return null;
+                      });
+              return true;
             });
     wiremock().resetToDefaultMappings();
     wiremock().resetRequests();
@@ -176,7 +193,10 @@ public abstract class IntegrationTest {
     awaitProjectionConsumers();
   }
 
-  /** Espera a que los grupos de proyección hayan confirmado todo lo publicado en el topic. */
+  /**
+   * Espera a que los grupos de proyección y el participante de inventario del checkout hayan
+   * confirmado todo lo publicado en sus topics.
+   */
   protected void awaitProjectionConsumers() {
     try (Admin admin = Admin.create(kafkaAdmin.getConfigurationProperties())) {
       org.awaitility.Awaitility.await()
@@ -187,15 +207,18 @@ public abstract class IntegrationTest {
   }
 
   private static long projectionLag(Admin admin) throws Exception {
+    return consumerLag(admin, ORDER_EVENTS_TOPIC, PROJECTION_GROUPS)
+        + consumerLag(admin, CHECKOUT_COMMANDS_TOPIC, CHECKOUT_GROUPS);
+  }
+
+  private static long consumerLag(Admin admin, String topic, List<String> groups) throws Exception {
+    // Lab S22: el topic de comandos lo declara el participante; mientras no existe no hay lag.
+    if (!admin.listTopics().names().get().contains(topic)) {
+      return 0L;
+    }
     List<TopicPartition> partitions =
-        admin
-            .describeTopics(List.of(ORDER_EVENTS_TOPIC))
-            .allTopicNames()
-            .get()
-            .get(ORDER_EVENTS_TOPIC)
-            .partitions()
-            .stream()
-            .map(partition -> new TopicPartition(ORDER_EVENTS_TOPIC, partition.partition()))
+        admin.describeTopics(List.of(topic)).allTopicNames().get().get(topic).partitions().stream()
+            .map(partition -> new TopicPartition(topic, partition.partition()))
             .toList();
     Map<TopicPartition, OffsetSpec> latest = new HashMap<>();
     Map<TopicPartition, OffsetSpec> earliest = new HashMap<>();
@@ -207,9 +230,8 @@ public abstract class IntegrationTest {
     var ends = admin.listOffsets(latest).all().get();
     var starts = admin.listOffsets(earliest).all().get();
     long lag = 0;
-    for (String group : PROJECTION_GROUPS) {
-      Map<TopicPartition, OffsetAndMetadata> committed =
-          admin.listConsumerGroupOffsets(group).partitionsToOffsetAndMetadata().get();
+    for (String group : groups) {
+      Map<TopicPartition, OffsetAndMetadata> committed = committedOffsets(admin, group);
       for (TopicPartition partition : partitions) {
         OffsetAndMetadata position = committed.get(partition);
         long consumed = position == null ? starts.get(partition).offset() : position.offset();
@@ -217,6 +239,19 @@ public abstract class IntegrationTest {
       }
     }
     return lag;
+  }
+
+  // Un grupo que aún no existe no ha confirmado nada: se cuenta desde el principio y se espera.
+  private static Map<TopicPartition, OffsetAndMetadata> committedOffsets(Admin admin, String group)
+      throws Exception {
+    try {
+      return admin.listConsumerGroupOffsets(group).partitionsToOffsetAndMetadata().get();
+    } catch (ExecutionException failure) {
+      if (failure.getCause() instanceof GroupIdNotFoundException) {
+        return Map.of();
+      }
+      throw failure;
+    }
   }
 
   @AfterEach

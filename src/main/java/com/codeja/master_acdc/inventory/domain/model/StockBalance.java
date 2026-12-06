@@ -25,4 +25,15 @@ public record StockBalance(UUID productId, int available) {
     }
     return new StockBalance(productId, available - units);
   }
+
+  public StockBalance release(int units) {
+    if (units <= 0) {
+      throw new InvalidStockException("units must be greater than 0");
+    }
+    long released = (long) available + units;
+    if (released > Integer.MAX_VALUE) {
+      throw new InvalidStockException("available stock would overflow");
+    }
+    return new StockBalance(productId, (int) released);
+  }
 }

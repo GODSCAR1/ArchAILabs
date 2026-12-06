@@ -224,8 +224,10 @@ principio es idempotente y reconstruir la disponibilidad con el último registro
 # Comandos y respuestas del checkout
 
 Contratos de los mensajes que el orquestador de checkout intercambiará con Inventario y Pagos
-(ADR 0021). Esta sección fija la forma versionada y la topología; **no declara topics, no arranca
-consumidores y no publica mensajes** en esta entrega. Los cuatro comandos remotos y las seis
+(ADR 0021). Esta sección fija la forma versionada y la topología. El participante de Inventario ya
+está activo: consume comandos y responde por su outbox, con las declaraciones de su subsección. Los
+participantes de Pagos y el orquestador siguen siendo futuros; para ellos **No se declaran topics
+ni se arrancan consumidores de checkout** hasta sus changes. Los cuatro comandos remotos y las seis
 respuestas tienen un JSON Schema draft 2020-12 autónomo y un ejemplo en `api/events/`. Los comandos
 locales `ConfirmOrder`, `RejectOrder` y `AlertCompensationStuck` no tienen contrato de transporte.
 
@@ -279,9 +281,10 @@ cambia el dominio del checkout.
 | `payments.checkout-commands` | CapturePayment, RefundPayment | ordering-service, orquestador | payments-service, change de pagos 3a | `payments-checkout` | 6 | `retention.ms=604800000`, `retention.bytes=-1`, `cleanup.policy=delete` |
 | `ordering.checkout-replies` | las seis respuestas | Inventario y payments-service, desde su outbox | ordering-service, change del orquestador | `checkout-orchestrator` | 6 | `retention.ms=604800000`, `retention.bytes=-1`, `cleanup.policy=delete` |
 
-Los tres usan la clave textual del UUID `sagaId`, seis particiones y sin compactación. No se
-declaran en esta entrega: cada dueño los declarará en su `infrastructure/config` en el change que
-los use.
+Los tres usan la clave textual del UUID `sagaId`, seis particiones y sin compactación. Inventario
+declara ya `inventory.checkout-commands` y su DLT en su `infrastructure/config`; `ordering.checkout-replies`
+se crea solo en la configuración común de tests de este change y lo declarará el orquestador en
+producción. No se declaran topics de Pagos ni del orquestador todavía.
 
 La retención de siete días corresponde a canales operativos, no a fuentes de reconstrucción. El
 estado durable estará en `checkout_saga` y en el outbox de cada dueño; desde `COMPENSATION_STUCK`
@@ -297,11 +300,12 @@ parado más de siete días no encontrará el mensaje original; no se promete rep
 | `payments.checkout-commands` | `payments.checkout-commands-dlt` | consumidor de payments-service, change 3a |
 | `ordering.checkout-replies` | `ordering.checkout-replies-dlt` | consumidor del orquestador |
 
-Cada consumidor futuro declara y usa su DLT con la clave, el contenido recuperable, las cabeceras de
+Cada consumidor declara y usa su DLT con la clave, el contenido recuperable, las cabeceras de
 origen y la partición; seis particiones y sin compactar. Aplica la política de fallos de los
 consumidores de este documento completa: veneno sin reintentos, infraestructura sin agotamiento,
-inesperadas con tres reintentos y entrega confirmada al DLT antes de avanzar. No se declaran topics
-ni DLT ni se arrancan consumidores de checkout en esta entrega.
+inesperadas con tres reintentos y entrega confirmada al DLT antes de avanzar. Inventario ya declara
+y usa su DLT; Pagos y el orquestador aún no declaran topics ni DLT ni arrancan sus consumidores de
+checkout en esta entrega.
 
 ## Reserva cancelada
 
@@ -316,6 +320,38 @@ ignora la respuesta tardía. No se amplía `CheckoutFailureReason` ni se modific
 | StockRejected / `INSUFFICIENT_STOCK` | `CheckoutReply.StockRejected(sagaId, INSUFFICIENT_STOCK)` |
 | StockRejected / `UNKNOWN_PRODUCT` | `CheckoutReply.StockRejected(sagaId, UNKNOWN_PRODUCT)` |
 | StockRejected / `RESERVATION_CANCELLED` | `CheckoutReply.StockRejected(sagaId, INVENTORY_TIMEOUT)` |
+
+### Participante de Inventario
+
+El participante de Inventario está **activo** en este change. Su consumidor vive en
+`inventory.infrastructure.adapters.in.messaging`, usa el grupo `inventory-checkout`, arranca en
+`earliest`, no confirma offsets por auto-commit y deserializa con su propio container factory, sin
+confiar en cabeceras de tipos Java. Valida el sobre v1 completo, el tipo, la versión numérica, los
+UUID, la fecha con zona y la clave igual a `sagaId`; exige líneas no vacías, productos distintos y
+cantidades enteras dentro del contrato, y admite campos adicionales. Un mensaje inválido o un
+comando que contradice el pedido o las líneas ya conocidas se conserva como veneno en
+`inventory.checkout-commands-dlt`, sin respuesta de negocio ni cambios de reserva, pedido o stock.
+
+Las respuestas durables viven en `inventory_checkout_outbox`, propiedad de Inventario. Cada
+recepción válida —también un duplicado— registra una respuesta nueva con `eventId` propio, `sagaId`
+como clave, `occurredAt` con zona y versión 1; reserva, cambios de saldo, eventos de saldo y
+respuesta se confirman o revierten juntos. El relay `InventoryCheckoutKafkaRelay` reclama pendientes
+con `FOR UPDATE SKIP LOCKED`, no adelanta una respuesta anterior pendiente de la misma saga, espera
+la confirmación del broker y marca la fila en la misma transacción. `ordering.checkout-replies` no
+se declara en producción en este change: lo crea solo la configuración común de tests hasta que el
+orquestador lo declare.
+
+La reserva conserva estado (`ACTIVE`, `REJECTED`, `RELEASED`) y resultado histórico. Un
+`ReserveStock` repetido responde el resultado original sin repetir efectos; tras una liberación
+normal responde `StockReserved` o el rechazo histórico, sin reactivar la reserva ni tocar el stock.
+`RESERVATION_CANCELLED` queda reservado a la liberación anterior a la creación
+(`cancelledBeforeCreation`), que impide reservar después y cuya traducción a `INVENTORY_TIMEOUT`
+sigue siendo responsabilidad del futuro orquestador. No se añade `CONSUMED` ni caducidad.
+
+La política de fallos se implementa localmente en Inventario, con el inventario completo de este
+documento y sin importar clases de Pedidos ni crear un módulo compartido. El consumidor libera su
+presupuesto de inesperadas al completar, recuperar o perder la asignación y al cerrar. Siguen
+futuros el orquestador, `checkout_saga`, los timeouts de la SAGA y el participante de Pagos.
 
 # Política de fallos de los consumidores
 

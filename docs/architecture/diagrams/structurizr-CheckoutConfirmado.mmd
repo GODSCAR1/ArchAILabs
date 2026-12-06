@@ -29,6 +29,8 @@ graph LR
       style 21 fill:#ffffff,stroke:#444444,color:#444444
       22[("<div style='font-weight: bold'>MongoDB</div><div style='font-size: 70%; margin-top: 0px'>[Container: MongoDB 7]</div><div style='font-size: 80%; margin-top:10px'>Guarda Catálogo y, en la base<br />ordering, vistas<br />independientes de pedidos.</div>")]
       style 22 fill:#ffffff,stroke:#444444,color:#444444
+      26["<div style='font-weight: bold'>Kafka</div><div style='font-size: 70%; margin-top: 0px'>[Container: Apache Kafka 4.2.1]</div><div style='font-size: 80%; margin-top:10px'>Conserva indefinidamente el<br />historial de pedidos<br />ordering.order-events, sin<br />compactación.</div>"]
+      style 26 fill:#ffffff,stroke:#444444,color:#444444
     end
 
     1["<div style='font-weight: bold'>Cliente</div><div style='font-size: 70%; margin-top: 0px'>[Person]</div><div style='font-size: 80%; margin-top:10px'>Compra productos y consulta o<br />cancela sus pedidos.</div>"]
@@ -41,6 +43,8 @@ graph LR
     style 21 fill:#ffffff,stroke:#444444,color:#444444
     22[("<div style='font-weight: bold'>MongoDB</div><div style='font-size: 70%; margin-top: 0px'>[Container: MongoDB 7]</div><div style='font-size: 80%; margin-top:10px'>Guarda Catálogo y, en la base<br />ordering, vistas<br />independientes de pedidos.</div>")]
     style 22 fill:#ffffff,stroke:#444444,color:#444444
+    26["<div style='font-weight: bold'>Kafka</div><div style='font-size: 70%; margin-top: 0px'>[Container: Apache Kafka 4.2.1]</div><div style='font-size: 80%; margin-top:10px'>Conserva indefinidamente el<br />historial de pedidos<br />ordering.order-events, sin<br />compactación.</div>"]
+    style 26 fill:#ffffff,stroke:#444444,color:#444444
 
     1-- "<div>1. Solicita confirmar la<br />compra</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->14
     14-- "<div>2. Lee el pedido y busca un<br />importe fijado</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->21
@@ -48,12 +52,10 @@ graph LR
     14-- "<div>4. Calcula el subtotal</div><div style='font-size: 70%'>[Shared kernel OrderPricing, PricingOrder y PricingLine]</div>" -->15
     14-- "<div>5. Fija importe e inicia<br />intento; guarda versión y<br />OrderPaymentStarted en una<br />transacción corta</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->21
     14-- "<div>6. Solicita autorización; la<br />pasarela responde autorizado</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->20
-    14-- "<div>7. Registra PAID, versión y<br />OrderConfirmed en ambos<br />outboxes, en una transacción<br />corta</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->21
-    14-- "<div>8. El relay programado lee el<br />outbox</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->21
-    14-- "<div>9. El relay solicita publicar<br />la disponibilidad</div><div style='font-size: 70%'>[inventory.api.StockProjection]</div>" -->13
-    13-- "<div>10. Consulta el stock actual</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->21
-    13-- "<div>11. Inventario publica la<br />disponibilidad</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->19
-    19-- "<div>12. Actualiza la<br />disponibilidad visible</div><div style='font-size: 70%'>[Protocolo MongoDB]</div>" -->22
-    14-- "<div>13. El relay marca procesado<br />el evento</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->21
+    14-- "<div>7. Registra PAID, versión y<br />OrderConfirmed; no modifica<br />stock ni escribe el outbox de<br />confirmaciones</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->21
+    13-- "<div>8. La reserva previa capturó<br />saldo, versión y su evento en<br />inventory_stock_outbox en la<br />misma transacción</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->21
+    13-- "<div>9. El relay de stock publica<br />los saldos pendientes con<br />clave productId</div><div style='font-size: 70%'>[Protocolo Kafka]</div>" -->26
+    19-- "<div>10. Consume<br />inventory.stock-levels con el<br />grupo catalog-service-stock</div><div style='font-size: 70%'>[Protocolo Kafka]</div>" -->26
+    19-- "<div>11. Actualiza disponibilidad<br />y stockVersion solo si la<br />versión es mayor; no invalida<br />si el saldo no cambió</div><div style='font-size: 70%'>[Protocolo MongoDB]</div>" -->22
 
   end

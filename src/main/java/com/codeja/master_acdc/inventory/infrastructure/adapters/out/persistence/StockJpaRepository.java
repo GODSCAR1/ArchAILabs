@@ -3,6 +3,7 @@ package com.codeja.master_acdc.inventory.infrastructure.adapters.out.persistence
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.QueryHint;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -21,4 +22,11 @@ public interface StockJpaRepository extends JpaRepository<StockJpaEntity, UUID> 
   @QueryHints(@QueryHint(name = "jakarta.persistence.lock.timeout", value = "2000"))
   @Query("select stock from StockJpaEntity stock where stock.productId = :productId")
   Optional<StockJpaEntity> findForUpdateById(@Param("productId") UUID productId);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @QueryHints(@QueryHint(name = "jakarta.persistence.lock.timeout", value = "2000"))
+  @Query(
+      "select stock from StockJpaEntity stock where stock.productId in :productIds"
+          + " order by stock.productId")
+  List<StockJpaEntity> findAllForUpdateByIdIn(@Param("productIds") Collection<UUID> productIds);
 }
