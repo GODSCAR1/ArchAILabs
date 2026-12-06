@@ -35,6 +35,9 @@ CLEAN=$(cat <<'SCRIPT'
 set -euo pipefail
 DRY=$1; ALL=$2; BASE=$3; LIVE=" $4 "
 run() { if [[ "$DRY" == 1 ]]; then echo "  (dry-run) $*"; else "$@"; fi; }
+# Copias que se retiran en esta pasada: en --dry-run siguen en disco, pero sus contenedores también se
+# borrarían.
+GONE=" "
 if [[ -n "$BASE" && -d "$HOME/$BASE/repo.git" ]]; then
   echo "▶ Copias de worktrees en $HOME/$BASE"
   for dir in "$HOME/$BASE"/*/; do
@@ -42,6 +45,7 @@ if [[ -n "$BASE" && -d "$HOME/$BASE/repo.git" ]]; then
     [[ "$name" == repo.git ]] && continue
     if [[ "$LIVE" != *" $name "* ]]; then
       echo "  $name: el worktree ya no existe en el equipo de la persona"
+      GONE+="$HOME/$BASE/$name "
       run git -C "$HOME/$BASE/repo.git" worktree remove --force "$HOME/$BASE/$name"
       run rm -f "$HOME/$BASE/$name.lock"
     fi
@@ -57,7 +61,7 @@ while IFS='|' read -r id worktree name image; do
     reason="--all"
   elif [[ -z "$worktree" ]]; then
     reason="sin etiqueta acdc.worktree (anterior al lab S22)"
-  elif [[ ! -d "$worktree" ]]; then
+  elif [[ ! -d "$worktree" || "$GONE" == *" $worktree "* ]]; then
     reason="su worktree ya no existe ($worktree)"
   else
     continue
