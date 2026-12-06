@@ -7,7 +7,7 @@ Las reglas marcadas "(pendiente: … Sxx)" aún NO tienen verificador automátic
 
 ## Comandos (tu shell en Windows es PowerShell: invoca los scripts con `bash`)
 - Compilar y probar: `bash ./mvnw -q test`. Formato: `bash ./mvnw spotless:apply`.
-- Verify: `bash ./verify-quality.sh --fast` (specs + capa 1 + tests; tarda varios minutos: ejecútalo con un timeout de al menos 600 s). Solo estilo: `bash ./mvnw -q checkstyle:check`.
+- Verify: `bash ./verify-quality.sh --fast` (specs, capas 1 y 2, unitarios y ArchUnit de raíz y servicios, y `SchemaIT`; ejecútalo con un timeout de al menos 600 s). Los IT no van en `--fast`: antes de cerrar un encargo, ejecuta con `scripts/remote-run.sh` los IT del módulo que tocaste. El `--full` (todos los IT, matrices, cobertura y PIT) lo lanza la persona antes del PR, y CI en cada PR. Solo estilo: `bash ./mvnw -q checkstyle:check`.
 - Capa 1 completa (formato, estilo, compilación con Error Prone/NullAway, SpotBugs y PMD): `bash ./mvnw -B spotless:check checkstyle:check compile spotbugs:check pmd:check`. Sin `-q`: PMD informa como `[WARNING] PMD Failure`.
 
 ## Dominio y bounded contexts (lab S19, `docs/lab-s19.md`)
