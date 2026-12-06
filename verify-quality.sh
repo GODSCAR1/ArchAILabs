@@ -5,6 +5,11 @@ case "${1:---fast}" in
   --fast|--full) ;;
   *) echo "uso: verify-quality.sh --fast | --full" >&2; exit 64 ;;
 esac
+# Homelab (2026-12-05): con ACDC_REMOTE_VERIFY=<host ssh>, este Verify se ejecuta en ese host con el
+# estado exacto del worktree (scripts/remote-verify.sh). Sin la variable, todo sigue en local.
+if [[ -n "${ACDC_REMOTE_VERIFY:-}" && -z "${ACDC_ON_REMOTE:-}" && "${GITHUB_ACTIONS:-}" != "true" ]]; then
+  exec bash scripts/remote-verify.sh "$@"
+fi
 export OPENSPEC_TELEMETRY=0
 # Lab S21: marca de inicio; los gates que leen informes de target/ solo aceptan los posteriores.
 ACDC_RUN_STAMP=$(mktemp)
@@ -246,7 +251,10 @@ CTX_STATS=(-Dlogging.level.org.springframework.test.context.cache=DEBUG -Dmaven.
 COVERAGE_HINT='AC/DC: fallan los tests o la cobertura de ramas de identity (salida de cada IT en target/failsafe-reports/*-output.txt). Si es la cobertura ("Rule violated … branches covered ratio"), escribe tests que verifiquen las ramas de regla de negocio (target/site/jacoco/index.html). El umbral (pom.xml) no se baja y un test sin aserciones no cuenta.'
 case "${1:---fast}" in
   --fast)
-    ./mvnw -q test
+    # Homelab (2026-12-05): la salida de cada clase va a target/surefire-reports/*-output.txt, como la
+    # de los IT. Al modelo le llega el resumen de Maven y el mensaje de AC/DC, no los logs de Spring.
+    ./mvnw -q -Dmaven.test.redirectTestOutputToFile=true test \
+      || { echo "AC/DC: fallan los tests unitarios de la raíz (salida de cada clase en target/surefire-reports/*-output.txt). Corrige la causa; no desactives ni debilites tests." >&2; exit 1; }
     # Lab S12: el flujo real de autenticación (Testcontainers) también corre en el loop rápido.
     # Lab S14: el check de JaCoCo va al final de este verify. SessionVersionRedisIT entra porque la
     # carrera de reconstrucción en Redis (SETNX) solo se prueba con Redis real; comparte el contexto
