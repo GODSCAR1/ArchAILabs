@@ -29,7 +29,7 @@ import org.springframework.util.backoff.BackOffExecution;
  * volver a intentar el DLT, sin bucle ocupado.
  */
 public final class KafkaConsumerFailureHandling
-    implements RetryListener, ConsumerAwareRebalanceListener {
+    implements RetryListener, ConsumerAwareRebalanceListener, AutoCloseable {
 
   // Espera de la comprobación inicial del manejador y de un fallo sin decisión registrada: nunca
   // STOP, para que el manejador no se configure sin reintentos.
@@ -100,12 +100,54 @@ public final class KafkaConsumerFailureHandling
   @Override
   public void onPartitionsRevokedBeforeCommit(
       Consumer<?, ?> consumer, Collection<TopicPartition> partitions) {
-    policy.forgetConsumer(consumer.groupMetadata().groupId());
+    forgetConsumer(consumer.groupMetadata().groupId());
   }
 
   @Override
   public void onPartitionsLost(Consumer<?, ?> consumer, Collection<TopicPartition> partitions) {
-    policy.forgetConsumer(consumer.groupMetadata().groupId());
+    forgetConsumer(consumer.groupMetadata().groupId());
+  }
+
+  @Override
+  public void close() {
+    synchronized (this) {
+      policy.forgetAll();
+      pendingByPartition.clear();
+      failedRecoveries.clear();
+      recoveryWaitDue.clear();
+      nextWait.remove();
+    }
+  }
+
+  /** Si un registro conserva seguimiento en memoria. Lectura para las pruebas del ciclo de vida. */
+  boolean isTracking(RetryKey key) {
+    synchronized (this) {
+      return key.equals(pendingByPartition.get(PartitionKey.of(key)))
+          || failedRecoveries.containsKey(key)
+          || recoveryWaitDue.containsKey(key)
+          || policy.isTracking(key);
+    }
+  }
+
+  /**
+   * Si algún registro conserva seguimiento en memoria. Lectura para las pruebas del ciclo de vida.
+   */
+  boolean hasTracking() {
+    synchronized (this) {
+      return !pendingByPartition.isEmpty()
+          || !failedRecoveries.isEmpty()
+          || !recoveryWaitDue.isEmpty()
+          || policy.hasTracking();
+    }
+  }
+
+  private void forgetConsumer(String consumer) {
+    synchronized (this) {
+      policy.forgetConsumer(consumer);
+      pendingByPartition.keySet().removeIf(key -> key.consumer().equals(consumer));
+      failedRecoveries.keySet().removeIf(key -> key.consumer().equals(consumer));
+      recoveryWaitDue.keySet().removeIf(key -> key.consumer().equals(consumer));
+    }
   }
 
   private BackOff backOff() {

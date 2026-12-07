@@ -105,6 +105,23 @@ final class KafkaConsumerFailurePolicy {
     retries.keySet().removeIf(key -> key.consumer().equals(consumer));
   }
 
+  /** Libera todo el estado del consumidor cerrado. */
+  public void forgetAll() {
+    retries.clear();
+  }
+
+  /**
+   * Si el presupuesto de un registro sigue retenido. Lectura para las pruebas del ciclo de vida.
+   */
+  boolean isTracking(RetryKey key) {
+    return retries.containsKey(key);
+  }
+
+  /** Si algún presupuesto sigue retenido. Lectura para las pruebas del ciclo de vida. */
+  boolean hasTracking() {
+    return !retries.isEmpty();
+  }
+
   private static boolean isPoison(Throwable failure) {
     return failure instanceof DeserializationException
         || failure instanceof MessageConversionException

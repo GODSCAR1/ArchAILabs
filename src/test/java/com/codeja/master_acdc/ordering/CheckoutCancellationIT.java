@@ -151,6 +151,29 @@ class CheckoutCancellationIT extends CheckoutHttpSupport {
     assertThat(available(product)).isEqualTo(stock);
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  @DisplayName("Pedido PAID no admite cancelación con ni sin SAGA")
+  void should_preserve_paid_order_when_cancellation_has_or_has_no_saga(boolean orchestrated)
+      throws Exception {
+    UUID id = orchestrated ? orchestratedPaid() : legacyPaid(2);
+    assertThat(orderStatus(id)).isEqualTo("PAID");
+    if (orchestrated) {
+      assertThat(sagaState(id)).isEqualTo("COMPLETED");
+    } else {
+      assertThat(sagaState(id)).isNull();
+    }
+    var before = purchaseSnapshot();
+
+    rejected(cancel(id));
+
+    before.assertSame(purchaseSnapshot());
+    assertThat(orderStatus(id)).isEqualTo("PAID");
+    assertThat(commands(CheckoutKafka.INVENTORY_COMMANDS, id)).isEqualTo(orchestrated ? 1 : 0);
+    assertThat(commands(CheckoutKafka.PAYMENTS_COMMANDS, id)).isEqualTo(orchestrated ? 1 : 0);
+    assertNoAuthorizations();
+  }
+
   @Test
   @DisplayName("Pedido PENDING anterior sin SAGA conserva cancelación")
   void should_cancel_legacy_pending_when_no_checkout_exists() throws Exception {
@@ -192,6 +215,28 @@ class CheckoutCancellationIT extends CheckoutHttpSupport {
   private UUID legacyPending(int quantity) {
     UUID id = UUID.randomUUID();
     jdbc.update("insert into orders(id,customer_id,status) values (?,?,'PENDING')", id, customer);
+    jdbc.update(
+        "insert into order_lines(order_id,product_id,quantity) values (?,?,?)",
+        id,
+        product,
+        quantity);
+    jdbc.update("update stock set available = ? where product_id = ?", 10 - quantity, product);
+    return id;
+  }
+
+  private UUID orchestratedPaid() {
+    Order order = checkoutOrder(2);
+    UUID saga = order.id();
+    start(saga, order, "100.00");
+    settleCheckout();
+    sendReply(CheckoutKafka.paymentCaptured(saga), saga);
+    settleCheckout();
+    return saga;
+  }
+
+  private UUID legacyPaid(int quantity) {
+    UUID id = UUID.randomUUID();
+    jdbc.update("insert into orders(id,customer_id,status) values (?,?,'PAID')", id, customer);
     jdbc.update(
         "insert into order_lines(order_id,product_id,quantity) values (?,?,?)",
         id,

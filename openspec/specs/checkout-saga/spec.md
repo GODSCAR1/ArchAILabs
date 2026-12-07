@@ -294,15 +294,3 @@ En integración posterior, los participantes SHALL deduplicar por sagaId, respon
 #### Scenario: Compensación duplicada o anterior a su acción
 - **WHEN** cada participante recibe su compensación normal, duplicada, antes de la acción o seguida de la acción tardía
 - **THEN** responde en todos los casos y deja el efecto neto compensado una sola vez, sin stock extra ni dinero retenido
-
-### Requirement: Recuperación durable e invariantes de la compra
-
-En integración posterior, una caída y recuperación SHALL continuar desde el progreso confirmado y los mensajes pendientes sin duplicar cobros. COMPLETED SHALL dejar pedido PAID, stock inicial menos unidades y cobro neto igual al total. FAILED SHALL dejar pedido REJECTED, stock inicial y cobro neto cero. COMPENSATION_STUCK SHALL permanecer visible y pendiente, nunca aparentar éxito.
-
-#### Scenario: Reinicio real con cobro único
-- **WHEN** se detiene el procesamiento del orquestador en CAPTURING_PAYMENT, Pagos responde y después se reanuda
-- **THEN** llega a COMPLETED con pedido PAID, exactamente un cobro efectivo y stock inicial menos las unidades compradas
-
-#### Scenario: Fallos compensados restituyen stock y dinero
-- **WHEN** se ejecutan compras con stock insuficiente, pago rechazado, timeout de Inventario y timeout de Pagos que sí cobró, hasta completar sus compensaciones
-- **THEN** cada compra acaba FAILED con pedido REJECTED, stock inicial y cobro neto cero, sin perder identidad ni líneas del pedido

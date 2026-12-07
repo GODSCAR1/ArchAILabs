@@ -73,15 +73,6 @@ La sección «Comandos y respuestas del checkout» de `docs/events.md` SHALL fij
 - **AND** asigna declaraciones a inventario 3b, pagos 3a y orquestador respectivamente
 - **AND** explica que un relanzamiento emite un mensaje nuevo y no reconstruye desde estos topics
 
-### Requirement: Fallos futuros de checkout con política común
-
-La documentación SHALL asignar a cada consumidor futuro un DLT `<topic>-dlt` y exigir la política común de fallos de `docs/events.md`: veneno sin reintentos, infraestructura sin agotamiento, inesperadas con tres reintentos y entrega confirmada al DLT antes de avanzar. SHALL no crear topics ni consumidores de checkout en esta entrega.
-
-#### Scenario: DLT y reintentos quedan definidos sin consumidores nuevos
-- **WHEN** se revisa la topología contractual de checkout
-- **THEN** cada topic tiene DLT, consumidor responsable y referencia a la política común
-- **AND** no se presenta su declaración ni su consumo como implementados
-
 ### Requirement: Verificación contractual y documental sin infraestructura
 
 La verificación SHALL validar los diez ejemplos y los propios esquemas, detectar pares ausentes o inválidos y cotejar tipos, campos, límites, motivos y topología con `docs/events.md`. SHALL probar evolución aditiva en sobre, payload y líneas sin conectarse a infraestructura ni producir comandos o respuestas.
@@ -95,3 +86,12 @@ La verificación SHALL validar los diez ejemplos y los propios esquemas, detecta
 - **WHEN** se cotejan esquemas y ejemplos con la sección de checkout
 - **THEN** coinciden inventario de tipos, campos requeridos, límites, motivos y configuración contractual de topics y DLT
 - **AND** consta la traducción RESERVATION_CANCELLED a INVENTORY_TIMEOUT
+
+### Requirement: Fallos de checkout con consumidores activos
+
+La documentación SHALL identificar para cada canal de checkout su consumidor activo y destino de fallos con sufijo `-dlt`. SHALL conservar la política común: veneno sin reintentos, infraestructura sin agotamiento, inesperadas con tres reintentos y entrega confirmada al destino de fallos antes de avanzar.
+
+#### Scenario: DLT y reintentos quedan definidos con el orquestador activo
+- **WHEN** se revisa la topología contractual de checkout
+- **THEN** los tres canales tienen destino de fallos, responsable y política común documentados
+- **AND** consta la activación del orquestador y de los participantes, sin presentarlos como consumidores futuros

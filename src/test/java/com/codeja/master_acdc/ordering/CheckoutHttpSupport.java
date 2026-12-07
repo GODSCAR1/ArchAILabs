@@ -11,8 +11,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.codeja.master_acdc.OrderBearer;
 import com.codeja.master_acdc.identity.domain.port.AccessTokenIssuer;
-import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -83,29 +81,5 @@ abstract class CheckoutHttpSupport extends CheckoutSupport {
 
   void assertNoAuthorizations() {
     wiremock().verifyThat(0, postRequestedFor(urlEqualTo("/authorizations")));
-  }
-
-  PurchaseSnapshot purchaseSnapshot() {
-    return new PurchaseSnapshot(
-        jdbc.queryForList("select * from orders order by id"),
-        jdbc.queryForList("select * from order_lines order by order_id, product_id"),
-        jdbc.queryForList("select * from outbox_event order by id"),
-        new CheckoutRows(
-            jdbc.queryForList("select * from checkout_saga order by id"),
-            jdbc.queryForList("select * from checkout_command_outbox order by id")),
-        jdbc.queryForList("select * from stock order by product_id"));
-  }
-
-  record CheckoutRows(List<Map<String, Object>> sagas, List<Map<String, Object>> commands) {}
-
-  record PurchaseSnapshot(
-      List<Map<String, Object>> orders,
-      List<Map<String, Object>> lines,
-      List<Map<String, Object>> events,
-      CheckoutRows checkout,
-      List<Map<String, Object>> stock) {
-    void assertSame(PurchaseSnapshot actual) {
-      assertThat(actual).isEqualTo(this);
-    }
   }
 }

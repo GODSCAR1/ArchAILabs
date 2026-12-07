@@ -146,12 +146,16 @@ Los seis esquemas v1 anteriores SHALL permanecer intactos. REJECTED SHALL aparec
 - **THEN** solo se añade el par OrderRejected y los seis esquemas anteriores siguen idénticos
 - **AND** el nuevo esquema admite los seis orígenes previos y fija REJECTED como destino
 
-### Requirement: Consumidores de rechazo preparados antes del productor
+### Requirement: Rechazo compatible con consumidores y productor activos
 
-La documentación SHALL registrar cómo Catálogo, resumen, detalle y ventas diarias interpretan OrderRejected y exigir su despliegue antes de habilitar el productor futuro. La verificación SHALL validar el ejemplo y su evolución aditiva, cotejar esquema con documentación y comprobar aceptación por los cuatro consumidores. Esta entrega SHALL no publicar OrderRejected desde código productivo.
+La documentación SHALL describir el productor activo de OrderRejected desde PENDING y su interpretación por Catálogo, resumen, detalle y ventas diarias. La verificación SHALL validar el ejemplo, su evolución aditiva y su aceptación por los cuatro consumidores. La compatibilidad de los consumidores SHALL preceder a la activación de productores.
 
-#### Scenario: Contrato de rechazo precede a su publicación productiva
-- **WHEN** se verifica la preparación de los consumidores con el ejemplo OrderRejected
-- **THEN** los cuatro lo interpretan según su función y los campos adicionales no rompen la aceptación
-- **AND** la documentación fija consumidores antes que productor y no afirma que ya se publique
-- **AND** ningún productor de esta entrega emite OrderRejected
+#### Scenario: Contrato de rechazo y su productor activo
+- **WHEN** se cotejan el contrato de rechazo y su documentación
+- **THEN** figuran el productor activo, los cuatro consumidores, sagaId y motivo original en el contenido, y las reglas de interpretación del rechazo
+- **AND** la documentación no promete una entrega sin productor; esta comprobación no modifica pedido ni stock
+
+#### Scenario: Consumidores activos aceptan rechazo con campos adicionales
+- **WHEN** Catálogo, resumen, detalle y ventas diarias reciben un rechazo válido con campos adicionales en el sobre y contenido
+- **THEN** los cuatro lo aceptan conservando su interpretación vigente, sin consultas al productor ni cambios de contrato
+- **AND** el pedido y el stock no cambian por interpretar el rechazo; solo se actualizan las vistas de cada consumidor

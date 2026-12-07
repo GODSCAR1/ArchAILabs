@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class PaymentCheckoutCompensationIT extends PaymentCheckoutITSupport {
 
@@ -151,5 +153,80 @@ class PaymentCheckoutCompensationIT extends PaymentCheckoutITSupport {
       assertThat(movements(saga, "REFUND")).isEqualTo(1);
       assertThat(net(saga)).isEqualByComparingTo("0.00");
     }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Compensation.class)
+  @DisplayName("Compensación duplicada o anterior a su acción")
+  void should_preserve_compensated_effect_when_compensation_is_normal_duplicated_or_early(
+      Compensation compensation) {
+    UUID saga = UUID.randomUUID();
+    UUID order = UUID.randomUUID();
+    try (PaymentCheckoutKafkaProbe probe = probe()) {
+      var start = probe.endOffsets(PaymentCheckoutKafkaProbe.REPLIES);
+      scenario(compensation, probe, saga, order).run();
+      awaitCheckoutCommandsConsumed();
+      publishAllReplies();
+
+      var replies = probe.read(PaymentCheckoutKafkaProbe.REPLIES, start, compensation.replies);
+
+      assertThat(replies).hasSize(compensation.replies);
+      assertReply(replies.getLast(), compensation.lastReply, saga);
+      assertThat(status(saga)).isEqualTo("REFUNDED");
+      assertThat(net(saga)).isEqualByComparingTo("0.00");
+      assertThat(movements(saga, "REFUND")).isEqualTo(compensation.refunds);
+      assertThat(cancelledBeforeCapture(saga))
+          .isEqualTo(
+              compensation == Compensation.EARLY || compensation == Compensation.LATE_ACTION);
+    }
+  }
+
+  private static Runnable scenario(
+      Compensation compensation, PaymentCheckoutKafkaProbe probe, UUID saga, UUID order) {
+    return switch (compensation) {
+      case NORMAL ->
+          () -> {
+            capture(probe, saga, order);
+            refund(probe, saga, order);
+          };
+      case DUPLICATED ->
+          () -> {
+            capture(probe, saga, order);
+            refund(probe, saga, order);
+            refund(probe, saga, order);
+          };
+      case EARLY -> () -> refund(probe, saga, order);
+      case LATE_ACTION ->
+          () -> {
+            refund(probe, saga, order);
+            capture(probe, saga, order);
+          };
+    };
+  }
+
+  private enum Compensation {
+    NORMAL(2, 1, "PaymentRefunded"),
+    DUPLICATED(3, 1, "PaymentRefunded"),
+    EARLY(1, 0, "PaymentRefunded"),
+    LATE_ACTION(2, 0, "PaymentDeclined");
+
+    private final int replies;
+    private final int refunds;
+    private final String lastReply;
+
+    Compensation(int replies, int refunds, String lastReply) {
+      this.replies = replies;
+      this.refunds = refunds;
+      this.lastReply = lastReply;
+    }
+  }
+
+  private static void capture(PaymentCheckoutKafkaProbe probe, UUID saga, UUID order) {
+    probe.sendCommand(
+        saga.toString(), PaymentCheckoutFixtures.capture(saga, order, "10.00", "EUR"));
+  }
+
+  private static void refund(PaymentCheckoutKafkaProbe probe, UUID saga, UUID order) {
+    probe.sendCommand(saga.toString(), PaymentCheckoutFixtures.refund(saga, order));
   }
 }

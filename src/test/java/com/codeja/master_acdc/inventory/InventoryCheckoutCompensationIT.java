@@ -16,6 +16,8 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -152,6 +154,68 @@ class InventoryCheckoutCompensationIT extends IntegrationTest {
     assertThat(late.reason()).isEqualTo(StockRejectionReason.INSUFFICIENT_STOCK);
     assertThat(state(sagaId)).isEqualTo("RELEASED");
     assertThat(available(A)).isEqualTo(1);
+  }
+
+  @ParameterizedTest
+  @EnumSource(Compensation.class)
+  @DisplayName("Compensación duplicada o anterior a su acción")
+  void should_preserve_compensated_effect_when_compensation_is_normal_duplicated_or_early(
+      Compensation compensation) {
+    insert(A, 10);
+    UUID sagaId = UUID.randomUUID();
+    UUID orderId = UUID.randomUUID();
+
+    Runnable scenario =
+        switch (compensation) {
+          case NORMAL ->
+              () -> {
+                reserve(sagaId, orderId);
+                releaseOne(sagaId, orderId);
+              };
+          case DUPLICATED ->
+              () -> {
+                reserve(sagaId, orderId);
+                releaseOne(sagaId, orderId);
+                releaseOne(sagaId, orderId);
+              };
+          case EARLY -> () -> releaseOne(sagaId, orderId);
+          case LATE_ACTION ->
+              () -> {
+                releaseOne(sagaId, orderId);
+                reserve(sagaId, orderId);
+              };
+        };
+    scenario.run();
+
+    assertThat(state(sagaId)).isEqualTo("RELEASED");
+    assertThat(available(A)).isEqualTo(10);
+    assertThat(replyTypes(sagaId)).hasSize(compensation.replies);
+    assertThat(stockEventCount()).isEqualTo(compensation.stockEvents);
+    assertThat(cancelledBeforeCreation(sagaId))
+        .isEqualTo(compensation == Compensation.EARLY || compensation == Compensation.LATE_ACTION);
+  }
+
+  private enum Compensation {
+    NORMAL(2, 2),
+    DUPLICATED(3, 2),
+    EARLY(1, 0),
+    LATE_ACTION(2, 0);
+
+    private final int replies;
+    private final int stockEvents;
+
+    Compensation(int replies, int stockEvents) {
+      this.replies = replies;
+      this.stockEvents = stockEvents;
+    }
+  }
+
+  private void reserve(UUID sagaId, UUID orderId) {
+    reserve.reserve(new ReserveCheckoutStockCommand(sagaId, orderId, lines(A, 3)));
+  }
+
+  private void releaseOne(UUID sagaId, UUID orderId) {
+    release.release(new ReleaseCheckoutStockCommand(sagaId, orderId));
   }
 
   private static List<StockLine> lines(UUID productId, int quantity) {

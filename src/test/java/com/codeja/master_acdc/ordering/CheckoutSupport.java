@@ -15,6 +15,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.Currency;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Assertions;
@@ -131,5 +132,30 @@ public abstract class CheckoutSupport extends IntegrationTest {
     Awaitility.await()
         .atMost(checkoutTimeout())
         .untilAsserted(() -> Assertions.assertEquals(expected, sagaState(sagaId)));
+  }
+
+  protected PurchaseSnapshot purchaseSnapshot() {
+    return new PurchaseSnapshot(
+        jdbc.queryForList("select * from orders order by id"),
+        jdbc.queryForList("select * from order_lines order by order_id, product_id"),
+        jdbc.queryForList("select * from outbox_event order by id"),
+        new CheckoutRows(
+            jdbc.queryForList("select * from checkout_saga order by id"),
+            jdbc.queryForList("select * from checkout_command_outbox order by id")),
+        jdbc.queryForList("select * from stock order by product_id"));
+  }
+
+  protected record CheckoutRows(
+      List<Map<String, Object>> sagas, List<Map<String, Object>> commands) {}
+
+  protected record PurchaseSnapshot(
+      List<Map<String, Object>> orders,
+      List<Map<String, Object>> lines,
+      List<Map<String, Object>> events,
+      CheckoutRows checkout,
+      List<Map<String, Object>> stock) {
+    protected void assertSame(PurchaseSnapshot actual) {
+      Assertions.assertEquals(this, actual);
+    }
   }
 }

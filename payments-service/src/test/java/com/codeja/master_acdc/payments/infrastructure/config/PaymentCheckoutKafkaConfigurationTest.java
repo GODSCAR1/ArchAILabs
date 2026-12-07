@@ -99,57 +99,60 @@ class PaymentCheckoutKafkaConfigurationTest {
   @Test
   @DisplayName("El consumidor confirma por registro y arranca desde el principio")
   void should_build_record_acknowledged_consumer_when_properties_are_set() {
-    var handling = configuration.paymentsCheckoutFailureHandling();
-    ConcurrentKafkaListenerContainerFactory<String, JsonNode> factory =
-        configuration.paymentsCheckoutContainerFactory(
-            properties,
-            connectionDetails,
-            configuration.paymentsCheckoutErrorHandler(handling, connectionDetails),
-            handling);
+    try (var handling = configuration.paymentsCheckoutFailureHandling()) {
+      ConcurrentKafkaListenerContainerFactory<String, JsonNode> factory =
+          configuration.paymentsCheckoutContainerFactory(
+              properties,
+              connectionDetails,
+              configuration.paymentsCheckoutErrorHandler(handling, connectionDetails),
+              handling);
 
-    DefaultKafkaConsumerFactory<String, JsonNode> consumer =
-        (DefaultKafkaConsumerFactory<String, JsonNode>) factory.getConsumerFactory();
-    assertThat(consumer.getConfigurationProperties())
-        .containsEntry(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, List.of(BROKER))
-        .containsEntry(ConsumerConfig.GROUP_ID_CONFIG, "payments-checkout")
-        .containsEntry(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false)
-        .containsEntry(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest")
-        .containsEntry(ConsumerConfig.ALLOW_AUTO_CREATE_TOPICS_CONFIG, false);
-    assertThat(consumer.getKeyDeserializer()).isInstanceOf(StringDeserializer.class);
-    assertThat(consumer.getValueDeserializer()).isInstanceOf(ErrorHandlingDeserializer.class);
-    assertThat(factory.getContainerProperties().getAckMode())
-        .isEqualTo(ContainerProperties.AckMode.RECORD);
-    assertThat(factory.getContainerProperties().getConsumerRebalanceListener()).isSameAs(handling);
+      DefaultKafkaConsumerFactory<String, JsonNode> consumer =
+          (DefaultKafkaConsumerFactory<String, JsonNode>) factory.getConsumerFactory();
+      assertThat(consumer.getConfigurationProperties())
+          .containsEntry(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, List.of(BROKER))
+          .containsEntry(ConsumerConfig.GROUP_ID_CONFIG, "payments-checkout")
+          .containsEntry(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false)
+          .containsEntry(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest")
+          .containsEntry(ConsumerConfig.ALLOW_AUTO_CREATE_TOPICS_CONFIG, false);
+      assertThat(consumer.getKeyDeserializer()).isInstanceOf(StringDeserializer.class);
+      assertThat(consumer.getValueDeserializer()).isInstanceOf(ErrorHandlingDeserializer.class);
+      assertThat(factory.getContainerProperties().getAckMode())
+          .isEqualTo(ContainerProperties.AckMode.RECORD);
+      assertThat(factory.getContainerProperties().getConsumerRebalanceListener())
+          .isSameAs(handling);
+    }
   }
 
   @Test
   @DisplayName("La deserialización conserva el decimal exacto desde los bytes")
   void should_keep_exact_decimal_when_deserializing_from_kafka_bytes() {
-    var handling = configuration.paymentsCheckoutFailureHandling();
-    ConcurrentKafkaListenerContainerFactory<String, JsonNode> factory =
-        configuration.paymentsCheckoutContainerFactory(
-            properties,
-            connectionDetails,
-            configuration.paymentsCheckoutErrorHandler(handling, connectionDetails),
-            handling);
-    DefaultKafkaConsumerFactory<String, JsonNode> consumer =
-        (DefaultKafkaConsumerFactory<String, JsonNode>) factory.getConsumerFactory();
-    try (ErrorHandlingDeserializer<JsonNode> deserializer =
-        (ErrorHandlingDeserializer<JsonNode>) consumer.getValueDeserializer()) {
-      deserializer.configure(consumer.getConfigurationProperties(), false);
+    try (var handling = configuration.paymentsCheckoutFailureHandling()) {
+      ConcurrentKafkaListenerContainerFactory<String, JsonNode> factory =
+          configuration.paymentsCheckoutContainerFactory(
+              properties,
+              connectionDetails,
+              configuration.paymentsCheckoutErrorHandler(handling, connectionDetails),
+              handling);
+      DefaultKafkaConsumerFactory<String, JsonNode> consumer =
+          (DefaultKafkaConsumerFactory<String, JsonNode>) factory.getConsumerFactory();
+      try (ErrorHandlingDeserializer<JsonNode> deserializer =
+          (ErrorHandlingDeserializer<JsonNode>) consumer.getValueDeserializer()) {
+        deserializer.configure(consumer.getConfigurationProperties(), false);
 
-      JsonNode maximum =
-          deserializer.deserialize(
-              "payments.checkout-commands",
-              "{\"payload\":{\"total\":99999999999999999.99}}".getBytes(UTF_8));
-      JsonNode trailingScale =
-          deserializer.deserialize(
-              "payments.checkout-commands", "{\"payload\":{\"total\":1.2300}}".getBytes(UTF_8));
+        JsonNode maximum =
+            deserializer.deserialize(
+                "payments.checkout-commands",
+                "{\"payload\":{\"total\":99999999999999999.99}}".getBytes(UTF_8));
+        JsonNode trailingScale =
+            deserializer.deserialize(
+                "payments.checkout-commands", "{\"payload\":{\"total\":1.2300}}".getBytes(UTF_8));
 
-      assertThat(maximum.path("payload").path("total").decimalValue().toPlainString())
-          .isEqualTo("99999999999999999.99");
-      assertThat(trailingScale.path("payload").path("total").decimalValue().toPlainString())
-          .isEqualTo("1.2300");
+        assertThat(maximum.path("payload").path("total").decimalValue().toPlainString())
+            .isEqualTo("99999999999999999.99");
+        assertThat(trailingScale.path("payload").path("total").decimalValue().toPlainString())
+            .isEqualTo("1.2300");
+      }
     }
   }
 

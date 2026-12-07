@@ -114,6 +114,35 @@ class OrderRejectedProjectionIT extends OrderProjectionTestSupport {
   }
 
   @Test
+  @DisplayName("Consumidores activos aceptan rechazo con campos adicionales")
+  void should_accept_rejection_with_extra_fields_when_active_consumers_receive_it() {
+    seedPlaced();
+    awaitOrderProjections();
+    var ordersBefore = orders();
+    var stockBefore = stock();
+    var dailySalesBefore = mongo.findAll(Document.class, "daily_sales");
+    var contributionsBefore = mongo.findAll(Document.class, "daily_sales_contributions");
+
+    publishRaw(0, id.toString(), rejectionWithExtraFields());
+    awaitOrderProjections();
+
+    assertSummary("REJECTED", 2);
+    assertThat(detail())
+        .containsEntry("status", "REJECTED")
+        .containsEntry("version", 2)
+        .containsEntry("snapshotComplete", true)
+        .doesNotContainKeys("reason", "sagaId", "traceId", "postalCode");
+    assertThat(historyStatuses()).containsExactlyInAnyOrder("PENDING", "REJECTED");
+    assertThat(mongo.findAll(Document.class, "daily_sales")).isEqualTo(dailySalesBefore);
+    assertThat(mongo.findAll(Document.class, "daily_sales_contributions"))
+        .isEqualTo(contributionsBefore);
+    assertThat(mongo.findById(id, Document.class, "daily_sales_contributions")).isNull();
+    assertThat(orders()).isEqualTo(ordersBefore);
+    assertThat(stock()).isEqualTo(stockBefore);
+    assertThat(awaitDlt(id.toString(), Duration.ofSeconds(2))).isEmpty();
+  }
+
+  @Test
   @DisplayName("Rechazo no crea ni resta ventas diarias")
   void should_not_create_or_subtract_daily_sales_when_rejection_arrives() {
     seedPlaced();
@@ -238,5 +267,22 @@ class OrderRejectedProjectionIT extends OrderProjectionTestSupport {
         .put("productId", productId.toString())
         .put("quantity", quantity);
     return payload;
+  }
+
+  private byte[] rejectionWithExtraFields() {
+    ObjectNode payload = rejectionPayload(product, 3);
+    payload.put("postalCode", "28001");
+    String message =
+        JSON.createObjectNode()
+            .put("eventId", UUID.randomUUID().toString())
+            .put("type", "OrderRejected")
+            .put("version", 1)
+            .put("occurredAt", AT.plusSeconds(2).toString())
+            .put("orderId", id.toString())
+            .put("aggregateVersion", 2)
+            .put("traceId", UUID.randomUUID().toString())
+            .set("payload", payload)
+            .toString();
+    return message.getBytes(StandardCharsets.UTF_8);
   }
 }

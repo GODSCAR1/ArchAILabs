@@ -4,7 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.codeja.master_acdc.payments.infrastructure.adapters.in.messaging.KafkaConsumerFailurePolicy.RetryKey;
+import com.codeja.master_acdc.payments.infrastructure.config.PaymentCheckoutKafkaConfiguration;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerGroupMetadata;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -13,6 +16,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.boot.kafka.autoconfigure.KafkaConnectionDetails;
+import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.listener.FailedRecordProcessor;
@@ -21,6 +29,7 @@ import org.springframework.util.backoff.BackOffExecution;
 
 class KafkaConsumerFailureHandlingTest {
   private static final String GROUP = "payments-checkout";
+  private static final String OTHER_GROUP = "payments-checkout-other";
   private static final String TOPIC = "payments.checkout-commands";
   private static final ConsumerRecord<String, String> RECORD =
       new ConsumerRecord<>(TOPIC, 0, 42L, "key", "value");
@@ -103,7 +112,7 @@ class KafkaConsumerFailureHandlingTest {
 
   @Test
   @DisplayName("DLT indisponible mantiene el registro y el presupuesto")
-  void should_keep_budget_exhausted_when_recovery_fails() {
+  void should_keep_budget_exhausted_when_recovery_fails() throws Exception {
     handling.failedDelivery(RECORD, new IllegalStateException("first"), 1);
     handling.failedDelivery(RECORD, new IllegalStateException("second"), 2);
     handling.failedDelivery(RECORD, new IllegalStateException("third"), 3);
@@ -112,11 +121,13 @@ class KafkaConsumerFailureHandlingTest {
 
     handling.recoveryFailed(
         RECORD, new IllegalStateException("fourth"), new IllegalStateException("dlt"));
+    assertThat(handling.isTracking(key(RECORD))).isTrue();
     handling.failedDelivery(RECORD, new DataAccessResourceFailureException("dlt down"), 5);
     assertThat(handling.takeNextWait()).isEqualTo(500L);
     handling.failedDelivery(RECORD, new IllegalStateException("still exhausted"), 6);
 
     assertThat(handling.takeNextWait()).isEqualTo(BackOffExecution.STOP);
+    assertThat(handling.isTracking(key(RECORD))).isTrue();
   }
 
   @Test
@@ -140,6 +151,112 @@ class KafkaConsumerFailureHandlingTest {
     handling.failedDelivery(RECORD, new IllegalStateException("new thread"), 1);
 
     assertThat(handling.takeNextWait()).isEqualTo(100L);
+  }
+
+  @Test
+  @DisplayName("La revocación de un grupo conserva el presupuesto de otro")
+  void should_keep_other_group_budget_when_one_group_is_revoked() {
+    RetryKey other = new RetryKey(OTHER_GROUP, TOPIC, 0, RECORD.offset());
+    KafkaUtils.setConsumerGroupId(OTHER_GROUP);
+    handling.failedDelivery(RECORD, new IllegalStateException("other first"), 1);
+    assertThat(handling.takeNextWait()).isEqualTo(100L);
+
+    KafkaUtils.setConsumerGroupId(GROUP);
+    exhaustUnexpectedFailuresAndLeaveRecoveryPending();
+    handling.onPartitionsRevokedBeforeCommit(
+        consumer(GROUP), List.of(new TopicPartition(TOPIC, 0)));
+
+    assertThat(handling.isTracking(other)).isTrue();
+    assertThat(handling.isTracking(key(RECORD))).isFalse();
+
+    KafkaUtils.setConsumerGroupId(OTHER_GROUP);
+    handling.failedDelivery(RECORD, new IllegalStateException("other second"), 2);
+    assertThat(handling.takeNextWait()).isEqualTo(200L);
+  }
+
+  @ParameterizedTest
+  @EnumSource(LifecycleEnd.class)
+  @DisplayName("Fin de procesamiento libera el presupuesto en memoria")
+  void should_release_budget_when_processing_ends(LifecycleEnd end) {
+    exhaustUnexpectedFailuresAndLeaveRecoveryPending();
+    RetryKey key = key(RECORD);
+    assertThat(handling.isTracking(key)).isTrue();
+
+    endProcessing(end);
+
+    assertThat(handling.isTracking(key)).isFalse();
+    handling.failedDelivery(RECORD, new IllegalStateException("new assignment"), 1);
+    assertThat(handling.takeNextWait()).isEqualTo(100L);
+  }
+
+  @Test
+  @DisplayName("Cerrar el consumidor de Pagos libera su seguimiento")
+  void should_release_tracking_when_payments_consumer_bean_is_destroyed() {
+    AtomicReference<KafkaConsumerFailureHandling> destroyed = new AtomicReference<>();
+    try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+      KafkaConnectionDetails connectionDetails = () -> List.of("broker:9092");
+      context.registerBean(KafkaProperties.class, KafkaProperties::new);
+      context.registerBean(KafkaConnectionDetails.class, () -> connectionDetails);
+      context.register(PaymentCheckoutKafkaConfiguration.class);
+      context.refresh();
+      destroyed.set(
+          context.getBean("paymentsCheckoutFailureHandling", KafkaConsumerFailureHandling.class));
+      leaveRecoveryPending(destroyed.get());
+
+      assertThat(destroyed.get().isTracking(key(RECORD))).isTrue();
+      assertThat(destroyed.get().hasTracking()).isTrue();
+    }
+
+    assertThat(destroyed.get().hasTracking()).isFalse();
+  }
+
+  private enum LifecycleEnd {
+    RECOVERED,
+    NEXT_OFFSET,
+    REVOKED,
+    LOST,
+    CLOSED
+  }
+
+  private void exhaustUnexpectedFailuresAndLeaveRecoveryPending() {
+    leaveRecoveryPending(handling);
+  }
+
+  private void leaveRecoveryPending(KafkaConsumerFailureHandling target) {
+    for (int attempt = 0; attempt < 4; attempt++) {
+      target.failedDelivery(
+          RECORD, new IllegalStateException("unexpected " + attempt), attempt + 1);
+      target.takeNextWait();
+    }
+    target.recoveryFailed(
+        RECORD, new IllegalStateException("exhausted"), new IllegalStateException("dlt down"));
+  }
+
+  private void endProcessing(LifecycleEnd end) {
+    Runnable ending =
+        switch (end) {
+          case RECOVERED ->
+              () -> handling.recovered(RECORD, new IllegalStateException("dlt confirmed"));
+          case NEXT_OFFSET ->
+              () ->
+                  handling.failedDelivery(
+                      new ConsumerRecord<>(TOPIC, 0, 43L, "key", "next"),
+                      new IllegalStateException("next record"),
+                      1);
+          case REVOKED ->
+              () ->
+                  handling.onPartitionsRevokedBeforeCommit(
+                      consumer(GROUP), List.of(new TopicPartition(TOPIC, 0)));
+          case LOST ->
+              () ->
+                  handling.onPartitionsLost(consumer(GROUP), List.of(new TopicPartition(TOPIC, 0)));
+          case CLOSED -> handling::close;
+        };
+    ending.run();
+  }
+
+  private static RetryKey key(ConsumerRecord<String, String> record) {
+    return new RetryKey(GROUP, record.topic(), record.partition(), record.offset());
   }
 
   private void exhaustThreeUnexpectedFailures() {

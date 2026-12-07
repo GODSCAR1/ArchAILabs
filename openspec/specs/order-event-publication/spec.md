@@ -89,17 +89,12 @@ La serialización de cada evento de integración real SHALL validar contra su es
 - **THEN** cada uno valida contra su esquema y conserva los campos obligatorios
 - **AND** todos los ejemplos existentes siguen validando
 
-### Requirement: Confirmación conserva importe y origen reales
+### Requirement: Confirmación orquestada conserva importe fijado
 
-OrderConfirmed SHALL reflejar el origen real: PENDING para la compra orquestada y PAYING para la autorización HTTP anterior. La compra orquestada SHALL usar como fixedAmount el total fijado en su SAGA, sin recalcular ni redondear. SHALL conservar el contrato v1 y el resto de datos de la confirmación, sin fabricar un paso de pago iniciado.
+La confirmación orquestada SHALL publicar origen PENDING y destino PAID con el importe fijado de la compra, sin recalcular ni redondear. SHALL conservar el contrato v1 y los demás datos de la confirmación, aumentar la versión una sola vez y no fabricar un paso de pago iniciado. Los eventos históricos con origen PAYING SHALL seguir siendo compatibles.
 
 #### Scenario: Confirmación orquestada conserva origen e importe
 - **WHEN** se acepta el cobro de una compra orquestada con pedido PENDING
 - **THEN** se registra un solo OrderConfirmed con fromStatus PENDING, toStatus PAID y fixedAmount igual al total de la compra
 - **AND** la versión del pedido aumenta una sola vez y no se añade un evento de entrada en PAYING
 - **AND** el stock reservado permanece sin cambios
-
-#### Scenario: Confirmación HTTP conserva origen PAYING
-- **WHEN** la autorización HTTP anterior completa su fase de pago
-- **THEN** responde HTTP 200 y conserva OrderPaymentStarted seguido de OrderConfirmed con fromStatus PAYING y el importe fijado del intento
-- **AND** mantiene sus versiones consecutivas y no modifica el stock
