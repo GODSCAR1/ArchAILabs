@@ -16,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 ENV = dict(os.environ, COMPOSE_DISABLE_ENV_FILE="1")
 ENV.pop("COMPOSE_ENV_FILES", None)
 BASE = ["docker", "compose", "--project-directory", str(ROOT), "-p", PROJECT]
+VERBS = {"version", "config", "up", "ps", "inspect", "kill", "pause", "unpause", "start",
+         "exec", "port", "down"}
 
 READY = """
 SELECT EXISTS (
@@ -71,7 +73,10 @@ def execute(command, data=None, timeout=120):
     result = subprocess.run(command, input=data, text=True, capture_output=True,
                             env=ENV, cwd=ROOT, timeout=timeout, check=False)
     if result.returncode:
-        raise SystemExit("Fallo del comando operativo; no se imprime contenido sensible.")
+        # El config va por stdin y no se imprime: la salida de error de docker no lo contiene.
+        verb = next((arg for arg in command[1:] if arg in VERBS), command[0])
+        tail = "\n".join(result.stderr.strip().splitlines()[-5:])
+        raise SystemExit(f"Fallo del comando operativo ({verb}):\n{tail}")
     return result.stdout.strip()
 
 
@@ -171,10 +176,26 @@ class Drill:
             raise SystemExit("Se requiere un contenedor de Pagos del drill.")
         return rows[0]["State"]["Paused"]
 
+    def start_ordering(self):
+        # docker start del contenedor (etiqueta comprobada), no "compose start": este espera a que
+        # todas las dependencias estén sanas y falla si Pagos acaba de salir de una pausa.
+        rows = self.containers("ordering-service")
+        if len(rows) != 1:
+            raise SystemExit("Se requiere un contenedor de Pedidos del drill.")
+        if not rows[0]["State"]["Running"]:
+            execute(["docker", "start", rows[0]["Id"]])
+        deadline = time.monotonic() + 240
+        while time.monotonic() < deadline:
+            state = self.containers("ordering-service")[0]["State"]
+            if state.get("Health", {}).get("Status") == "healthy":
+                return
+            time.sleep(2)
+        raise SystemExit("Pedidos no quedó sano tras arrancarlo.")
+
     def restore(self):
         if self.paused():
             self.mutate("unpause", "payments-service")
-        self.mutate("start", "ordering-service")
+        self.start_ordering()
 
     def sql(self, query, saga, payments=False):
         owner = "payments" if payments else "ordering"
@@ -206,7 +227,7 @@ class Drill:
             if self.sql(READY, saga) != "t":
                 raise SystemExit("El progreso cambió o venció antes del arranque.")
             print("ordering_stopped=true payment_reply_published=true captures=1 refunds=0")
-            self.mutate("start", "ordering-service")
+            self.start_ordering()
             self.wait_for(PAID, saga, seconds=180)
             self.wait_for(CAPTURED, saga, payments=True)
             if self.sql(STOCK, saga) != stock:

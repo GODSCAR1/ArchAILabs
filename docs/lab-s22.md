@@ -413,9 +413,46 @@ python3 scripts/verify-checkout-restart.py down
 
 #### Evidencia manual
 
-**Pendiente de ejecución por PERSONA (tareas 2.1, 2.2 y 3.2).** Pegar aquí fecha, revisión Git,
-versión Compose, proyecto, sagaId y la salida saneada real de `run`, más saldo inicial/final e
-importe. No hay salida de ejemplo presentada como resultado. No se ha ejecutado el drill.
+Ejecutado por PERSONA el 2026-12-07 en el homelab, sobre `lab/s22` en `2486266` más los dos scripts
+del drill sin commitear (foto de remote-run `c7c1c5a2664e`), con docker compose 5.8.1 y proyecto
+aislado `acdc-s22-restart`. Se lanzó de principio a fin con `scripts/checkout-restart-drill.py`,
+que usa `verify-checkout-restart.py` y credenciales desechables propias en `~/.acdc-drill` (no lee
+`~/.acdc-secrets` ni toca el stack `acdc-*`):
+
+```bash
+bash scripts/remote-run.sh './mvnw -B -q package -DskipTests && ./mvnw -f catalog-service/pom.xml -B -q package -DskipTests && ./mvnw -f payments-service/pom.xml -B -q package -DskipTests && ./mvnw -f gateway/pom.xml -B -q package -DskipTests'
+bash scripts/remote-run.sh 'python3 scripts/checkout-restart-drill.py'
+```
+
+Salida real:
+
+```text
+self-test OK; no se ha invocado Docker
+compose=5.8.1
+project=acdc-s22-restart
+gateway=127.0.0.1:32770
+fixtures=ok product_price=100 stock_initial=10
+payments_paused=true
+sagaId=4f327f66-c228-42c5-a007-afaa708f5644 http=202 status=PENDING etag="1"
+sagaId=4f327f66-c228-42c5-a007-afaa708f5644 before=CAPTURING_PAYMENT/PENDING capture_commands=1
+ordering_stopped=true payment_reply_published=true captures=1 refunds=0
+after=COMPLETED/PAID capture_commands=1 captures=1 refunds=0
+net_matches_total=true stock_unchanged_after_restart=true
+stock_initial=10 quantity=2 stock_final=8 fixed_total=200.00 COP
+RESULTADO: simulacro de reinicio superado
+down=ok (volúmenes del drill conservados)
+```
+
+Lectura: con Pedidos muerto por `SIGKILL` en CAPTURING_PAYMENT, Pagos cobró una vez y publicó su
+respuesta; al arrancar Pedidos, el orquestador la consumió desde Kafka y la compra terminó
+COMPLETED/PAID con un único comando de captura, un único movimiento CAPTURE, ninguna devolución,
+neto igual al importe y el stock descontado una sola vez.
+
+Incidencia del primer intento (saga `bf054448-…`): Pedidos no volvió a arrancar porque el script
+usaba `docker compose start`, que espera a que todas las dependencias estén sanas y fallaba justo
+después de reanudar Pagos. Arrancado a mano, esa compra también terminó. El script pasó a arrancar
+el contenedor con `docker start` (etiqueta comprobada) y a esperar su healthcheck; los errores
+operativos muestran ahora el verbo y las últimas líneas de error de Docker, sin la configuración.
 
 ### Verificación automática del change 6a
 
