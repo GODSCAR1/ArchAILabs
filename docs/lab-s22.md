@@ -168,8 +168,9 @@ Después se ejecutaron todos los IT de ordering e identity (675, 0 fallos) y, en
 reutilizados (13, 0 fallos): `PaymentCheckoutSilentIT` y `PaymentCheckoutCompensationIT`, sin
 código ni spec nuevos.
 
-Queda fuera de este change el IT de recuperación tras reinicio del orquestador (change 6), la
-entrada administrativa para relanzar COMPENSATION_STUCK y las vistas de soporte e historial.
+La recuperación tras interrupción del consumo se cubre ahora en el change 6a (sección
+«Reinicio del orquestador»). La entrada administrativa para relanzar COMPENSATION_STUCK y las
+vistas de soporte e historial siguen fuera del change 5 y pertenecen al change 6b.
 
 `verify-quality.sh --fast` en verde (specs 44/44 y trazabilidad completa, capa 1, unitarios y
 `SchemaIT`). El `--full` lo ejecuta PERSONA antes del PR.
@@ -217,9 +218,242 @@ la ruta y del 201; los avisos de `REJECTED` no son errores.
 
 ### Límites conocidos
 
-Este paso del change 5 no implementa ni declara recuperación automática tras reinicio del
-orquestador; sigue siendo una limitación conocida del change 6. Los timeouts de la SAGA ya se
-disparan (sección «Timeouts de la SAGA»). El inventario de producción de ordering, inventory y
-gateway no contiene callers de las clases retiradas, y `docs/architecture/workspace.dsl` no nombra
+El change 6a añade la aceptación automática de recuperación al reiniciar los listeners; el
+reinicio real del contenedor sigue pendiente de evidencia manual de PERSONA (sección siguiente).
+Los timeouts de la SAGA ya se disparan (sección «Timeouts de la SAGA»). El inventario de producción
+de ordering, inventory y gateway no contiene callers de las clases retiradas, y
+`docs/architecture/workspace.dsl` no nombra
 componentes retirados. La ventana de zona protegida está cerrada; no se añadieron supresiones ni se
 editaron reglas, umbrales o baselines.
+
+## Reinicio del orquestador (change 6a)
+
+Change: `verify-checkout-orchestrator-restart`, ADR 0021, paso 7 del enunciado.
+
+`CheckoutOrchestratorRestartIT` hereda el único contexto común por `CheckoutHttpSupport` y
+`CheckoutSupport`; reutiliza `CheckoutKafka`. Su escenario es
+**«Reinicio de listeners completa la compra con una única solicitud de captura»**:
+
+1. `POST /api/orders` devuelve 202, PENDING, Location y ETag `"1"`.
+2. Inventario reserva dos unidades de diez y la SAGA llega a CAPTURING_PAYMENT; la captura
+   durable está publicada con eventId, sagaId e importe 200.00 COP.
+3. `KafkaListenerEndpointRegistry.stop()` detiene los consumidores de la raíz. Se publica
+   `PaymentCaptured` contractual con ACK; mientras están detenidos, el pedido sigue PENDING.
+4. Un `finally` los arranca incluso si falla el cuerpo de la interrupción; se espera también
+   recuperar sus asignaciones, no solo `isRunning`.
+5. Tras consumir, quedan COMPLETED/PAID, una única captura durable con la identidad original,
+   una sola confirmación y stock 8. No hay compensación ni segunda reserva.
+
+El otro método del IT provoca un `AssertionError` esperado dentro de la interrupción y comprueba
+la recuperación de listeners/asignaciones. Nunca se espera el lag con los consumidores parados.
+
+**Límite de la prueba:** reinicia consumidores, no la JVM; Pagos se simula solo en la frontera
+Kafka y no hay movimiento monetario en este IT. Una captura durable no equivale a entrega
+exactly-once: el relay puede reenviar el mismo mensaje.
+
+La garantía de cobro único se compone con `payments-checkout`:
+`PaymentCheckoutCaptureIT` («Captura duplicada conserva un solo cobro») verifica deduplicación
+por sagaId; `PaymentCheckoutRestartIT` («Reinicio conserva la idempotencia y la compensación»)
+reinicia un proceso de Pagos y conserva un CAPTURE y un REFUND, con neto cero. Este último no
+prueba una compra COMPLETED. La pasarela de payments-service sigue siendo simulada, no bancaria.
+La prueba manual siguiente aporta evidencia integrada de reinicio de Pedidos; no es un escenario
+OpenSpec adicional ni modifica `spec-trace`.
+
+### Drill manual aislado — solo PERSONA en el homelab
+
+**Pendiente de ejecución por PERSONA.** Antes, PERSONA debe crear
+`scripts/verify-checkout-restart.py` desde el bloque exacto de la tarea 2.1 y ejecutar su
+`--self-test` (tarea 2.2). El agente no crea ni ejecuta ese script.
+
+El script deriva `compose.yaml` con `docker compose config --format json`; registra la versión de
+Compose y aborta si esa operación no está soportada. No usa el compose base para las mutaciones:
+quita `container_name`, puertos y nombres globales de volúmenes/redes, rechaza recursos externos
+y binds escribibles y comprueba etiquetas antes de mutar. El proyecto es exclusivamente
+`acdc-s22-restart`; gateway publica un puerto dinámico en `127.0.0.1`.
+No usar `compose.local.yaml`, `prune`, `down -v` ni comandos contra los contenedores previos
+`acdc-*` o `pihole`. Si el aislamiento no funciona, detenerse y consultar; no reutilizar el stack.
+
+PERSONA ya corrigió `compose.yaml`: Pagos tiene bootstrap Kafka y dependencia saludable. El
+derivado los hereda, sin inyectarlos. Solo el derivado de ordering usa
+`shop.checkout.payment-timeout=PT5M`, conservando el job de timeouts activo. El drill debe acabar
+antes del plazo; no prueba la ventana productiva de 30 s ni cambia deadlines de compras existentes.
+
+#### Preparación
+
+Construir los JAR en la misma copia remota que se usará para el drill (los Dockerfiles no compilan).
+Desde el PC, estos comandos delegan al homelab; ejecutarlos uno tras otro:
+
+```bash
+bash scripts/remote-run.sh './mvnw -B package'
+bash scripts/remote-run.sh './mvnw -f catalog-service/pom.xml -B package'
+bash scripts/remote-run.sh './mvnw -f payments-service/pom.xml -B package'
+bash scripts/remote-run.sh './mvnw -f gateway/pom.xml -B package'
+```
+
+El resto se ejecuta **manualmente en el homelab**, desde esa copia del repo. Proporcionar por
+entorno `POSTGRES_PASSWORD`, `ORDERING_DB_PASSWORD`, `PAYMENTS_DB_PASSWORD`,
+`SHOP_JWT_PRIVATE_KEY` (ruta absoluta a PEM RSA de pruebas fuera del repo), `SHOP_OPS_USER` y
+`SHOP_OPS_PASSWORD_HASH`. No leer `.env`, guardar valores en el repo ni usar trazas `set -x`.
+La configuración interpolada pasa por stdin y no se imprime ni guarda.
+
+```bash
+python3 scripts/verify-checkout-restart.py --self-test
+python3 scripts/verify-checkout-restart.py up
+```
+
+Anotar la versión Compose, el proyecto y el puerto loopback que muestra `up`. Para crear fixtures
+sin imprimir contraseña, token ni cuerpos HTTP, abrir una sesión Python en **otra terminal**:
+
+```bash
+python3 -i scripts/verify-checkout-restart.py --self-test
+```
+
+Introducir estos bloques en la sesión Python (una línea vacía cierra la definición de función).
+`Drill` selecciona solo el derivado; sus consultas usan el propietario del esquema en el Postgres
+del drill. No introducir datos personales reales ni copiar JWT de otro stack.
+
+```python
+import secrets
+from urllib.request import Request, urlopen
+
+d = Drill()
+binding = d.compose("port", "gateway", "8080")
+base_url = "http://127.0.0.1:" + binding.rsplit(":", 1)[1]
+
+def post(path, payload, expected, credential=None):
+    headers = {"Content-Type": "application/json"}
+    if credential is not None:
+        headers["Authorization"] = "Bearer " + credential
+    request = Request(base_url + path, json.dumps(payload).encode(), headers, method="POST")
+    with urlopen(request, timeout=10) as response:
+        assert response.status == expected
+        return json.load(response), response.headers
+
+email = "restart-" + secrets.token_hex(12) + "@example.invalid"
+password = secrets.token_urlsafe(32) + "aA1!"
+registered, _ = post("/api/auth/register",
+                     {"email": email, "password": password, "name": "Cliente drill"}, 201)
+account = str(UUID(registered["id"]))
+changed = d.sql("""
+UPDATE user_account SET roles = ARRAY['CUSTOMER', 'CATALOG_MANAGER']
+WHERE id = :'saga'::uuid RETURNING id;
+""", account)
+assert changed.splitlines()[0] == account
+login, _ = post("/api/auth/login", {"email": email, "password": password}, 200)
+bearer = login["accessToken"]
+created, _ = post("/api/products",
+                  {"name": "Producto drill", "sku": "RESTART-" + secrets.token_hex(6),
+                   "price": 100}, 201, bearer)
+product = str(UUID(created["id"]))
+inserted = d.sql("""
+INSERT INTO stock (product_id, available, stock_version)
+VALUES (:'saga'::uuid, 10, 1) RETURNING available;
+""", product)
+assert inserted.splitlines()[0] == "10"
+```
+
+La promoción de rol es **solo fixture operativa de PERSONA** sobre la cuenta recién registrada en
+el drill, antes de su primer login. No añade un endpoint, no cambia `Role` ni relaja autorización.
+El producto se crea por su API real; la fila de stock de prueba pertenece exclusivamente al
+Postgres del proyecto aislado. Precio 100 × dos unidades = 200 COP, fuera de los modos iniciales
+de rechazo/silencio por importes 20, 30 y 40.
+
+#### Interrupción y recuperación
+
+En la primera terminal, pausar Pagos **antes del POST** para que no gane la carrera:
+
+```bash
+python3 scripts/verify-checkout-restart.py arm
+```
+
+Volver a la sesión Python y crear la compra. No imprimir `login`, `bearer`, `password` ni cuerpos:
+
+```python
+order, headers = post("/api/orders",
+                      {"lines": [{"productId": product, "quantity": 2}]}, 202, bearer)
+saga = str(UUID(order["id"]))
+assert order["status"] == "PENDING"
+assert headers["Location"] == "/api/orders/" + saga
+assert headers["ETag"] == '"1"'
+print("sagaId=" + saga)
+```
+
+Inmediatamente, ejecutar en la primera terminal, sustituyendo solo el UUID:
+
+```bash
+python3 scripts/verify-checkout-restart.py run <sagaId>
+```
+
+`run` espera CAPTURING_PAYMENT **y captura publicada**, mata solo `ordering-service` con SIGKILL,
+reanuda Pagos y espera un CAPTURE y respuesta publicada mientras Pedidos sigue detenido. Después
+arranca Pedidos, espera COMPLETED/PAID, comprueba un único comando de captura y un CAPTURE, cero
+REFUND, neto igual al importe y stock sin otro descuento. Su `finally` restaura los servicios.
+Un timeout, compensación o recuento distinto es un fallo del drill, no evidencia de éxito.
+
+En la sesión Python, confirmar el saldo y el importe de esta compra, sin incluir credenciales:
+
+```python
+assert d.sql(STOCK, saga).split("|")[-1] == "8"
+assert d.sql("SELECT total, currency FROM checkout_saga WHERE id = :'saga'::uuid;", saga) == "200.00|COP"
+print("stock_initial=10 quantity=2 stock_final=8 fixed_total=200.00 currency=COP")
+del bearer, login, password
+```
+
+Si se interrumpe entre `arm` y `run`, o si hace falta recuperar el drill:
+
+```bash
+python3 scripts/verify-checkout-restart.py restore
+```
+
+Conservar evidencia antes de retirar **solo los contenedores/red del drill**, sin borrar volúmenes:
+
+```bash
+python3 scripts/verify-checkout-restart.py down
+```
+
+#### Evidencia manual
+
+**Pendiente de ejecución por PERSONA (tareas 2.1, 2.2 y 3.2).** Pegar aquí fecha, revisión Git,
+versión Compose, proyecto, sagaId y la salida saneada real de `run`, más saldo inicial/final e
+importe. No hay salida de ejemplo presentada como resultado. No se ha ejecutado el drill.
+
+### Verificación automática del change 6a
+
+IT focalizados (2026-12-07, homelab): `CheckoutOrchestratorRestartIT`, `CheckoutCompletedIT`,
+`CheckoutRepliesIT` y `CheckoutHttpPaymentContractIT`: **9 pruebas, 0 fallos, 0 errores y 0
+omisiones**. Incluyen los dos métodos nuevos y las regresiones del contexto compartido.
+
+```bash
+bash scripts/remote-run.sh './mvnw -B verify -Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=CheckoutOrchestratorRestartIT,CheckoutCompletedIT,CheckoutRepliesIT,CheckoutHttpPaymentContractIT -Dspotbugs.skip -Dpmd.skip'
+```
+
+Regresión completa de ordering/identity (2026-12-07, homelab): **677 IT, 0 fallos, 0 errores,
+0 omisiones, cobertura cumplida**, incluido `OrderApiCharacterizationIT` y el IT nuevo. La primera
+ejecución quedó incompleta por el límite de diez minutos del comando; se repitió sin límite y
+terminó correctamente en 16 min 27 s.
+
+```bash
+bash scripts/remote-run.sh './mvnw -B verify -Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false -Dit.test="com.codeja.master_acdc.ordering.**.*IT,com.codeja.master_acdc.identity.**.*IT" -Dspotbugs.skip -Dpmd.skip'
+```
+
+Regresión de Pagos ejecutada después (2026-12-07, homelab): `PaymentCheckoutCaptureIT` (6) y
+`PaymentCheckoutRestartIT` (1): **7 IT, 0 fallos, 0 errores y 0 omisiones**, sin modificar ese
+servicio. La captura duplicada conserva un solo movimiento y el reinicio de Pagos conserva la
+compensación con neto cero; no se atribuye COMPLETED al IT de Pagos. La ejecución focalizada
+informa avisos de cobertura de otros paquetes de Pagos; no equivale a su gate completo de PR.
+
+```bash
+bash scripts/remote-run.sh './mvnw -f payments-service/pom.xml -B verify -Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=PaymentCheckoutCaptureIT,PaymentCheckoutRestartIT -Dspotbugs.skip -Dpmd.skip'
+```
+
+Validación estricta del change y `spotless:check checkstyle:check`: correctos, cero violaciones.
+`graphify update .` actualizó el grafo de código; avisó de extracción SQL incompleta por falta de
+`tree_sitter_sql` y de archivos sin nodos, sin instalar dependencias ni hacer extracción semántica.
+
+`verify-quality.sh --fast` ejecutado por el harness en verde: estado `passed`, exit code 0,
+finalizado `2026-12-07T12:58:43.134Z` según `target/acdc/verify-status.json`; salida completa en
+`target/acdc/verify.log`. Specs 33/33, archivados 45/45, trazabilidad, capas 1 y 2 y unitarios de
+raíz/servicios correctos. No sustituye los IT anteriores ni el gate `--full`.
+
+`--full`, creación del script, comprobación de Compose y drill siguen pendientes de PERSONA.
+No se archiva ni sincroniza este change desde el agente.

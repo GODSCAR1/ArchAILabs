@@ -126,8 +126,12 @@ services:
       SPRING_DATASOURCE_USERNAME: payments
       SPRING_DATASOURCE_PASSWORD: ${PAYMENTS_DB_PASSWORD:?PAYMENTS_DB_PASSWORD requerido}
       SHOP_SERVICES_ORDERING: http://ordering-service:8080
+      # Lab S22 (ADR 0021): participante de la SAGA; consume payments.checkout-commands y responde por Kafka
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
     depends_on:
       postgres:
+        condition: service_healthy
+      kafka:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://localhost:8080/actuator/health"]
