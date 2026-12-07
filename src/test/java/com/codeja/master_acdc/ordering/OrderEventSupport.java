@@ -9,7 +9,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.codeja.master_acdc.IntegrationTest;
 import com.codeja.master_acdc.OrderBearer;
 import com.codeja.master_acdc.identity.domain.port.AccessTokenIssuer;
 import java.util.List;
@@ -17,18 +16,16 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import tools.jackson.databind.json.JsonMapper;
 
-abstract class OrderEventSupport extends IntegrationTest {
+abstract class OrderEventSupport extends CheckoutSupport {
   static final JsonMapper JSON = JsonMapper.builder().build();
   final UUID customer = UUID.randomUUID();
   final UUID product = UUID.randomUUID();
   @Autowired MockMvc mvc;
-  @Autowired JdbcTemplate jdbc;
   @Autowired AccessTokenIssuer issuer;
   String owner;
   String support;
@@ -65,7 +62,17 @@ abstract class OrderEventSupport extends IntegrationTest {
   }
 
   UUID create() throws Exception {
-    return id(createRequest().andExpect(status().isCreated()).andReturn());
+    return id(createRequest().andExpect(status().isAccepted()).andReturn());
+  }
+
+  /** Reserva y confirma por mensajes; deja el pedido en PAID. */
+  UUID paid(UUID id) {
+    settleCheckout();
+    assertThat(sagaState(id)).isEqualTo("CAPTURING_PAYMENT");
+    sendReply(CheckoutKafka.paymentCaptured(id), id);
+    settleCheckout();
+    assertThat(orderStatus(id)).isEqualTo("PAID");
+    return id;
   }
 
   UUID id(MvcResult result) throws Exception {

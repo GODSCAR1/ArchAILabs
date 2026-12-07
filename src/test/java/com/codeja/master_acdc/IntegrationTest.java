@@ -16,7 +16,6 @@ import com.codeja.master_acdc.ordering.application.port.ProjectOrderSummary;
 import com.codeja.master_acdc.ordering.domain.port.CheckoutSagaStore;
 import com.codeja.master_acdc.ordering.domain.port.EnqueueCheckoutCommands;
 import com.codeja.master_acdc.ordering.domain.port.OrderRepository;
-import com.codeja.master_acdc.ordering.domain.port.PaymentGateway;
 import com.codeja.master_acdc.ordering.domain.port.PublishOrderEvents;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.projection.LegacyOrderProjectionPass;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.CheckoutCommandKafkaRelay;
@@ -106,7 +105,6 @@ public abstract class IntegrationTest {
   // Lab S17: un solo puerto de eventos sustituye a OrderCancelledPublisher y
   // OrderConfirmationOutbox.
   @MockitoSpyBean protected PublishOrderEvents spiedOrderEvents;
-  @MockitoSpyBean protected PaymentGateway spiedPaymentGateway;
   @MockitoSpyBean protected InventoryFacade spiedInventory;
   // Lab S22: puertos reales del orquestador para la barrera de concurrencia y los fallos.
   @MockitoSpyBean protected CheckoutSagaStore spiedCheckoutSagas;

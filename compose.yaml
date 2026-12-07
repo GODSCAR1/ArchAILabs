@@ -146,7 +146,6 @@ services:
       SPRING_MONGODB_URI: mongodb://mongo:27017/ordering?replicaSet=rs0&serverSelectionTimeoutMS=2000&connectTimeoutMS=2000&socketTimeoutMS=2000
       SPRING_DATA_REDIS_HOST: redis-ordering
       SHOP_SERVICES_CATALOG: http://catalog-service:8080
-      SHOP_SERVICES_PAYMENTS: http://payments-service:8080
       # Lab S24 (docs/events.md): listener interno; el IDE usa localhost:9092 por compose.local.yaml
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
       # Lab S24 paso 9: las proyecciones consumen ordering.order-events (pausa = parar el servicio; reconstrucción =

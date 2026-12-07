@@ -59,17 +59,17 @@ class OrderCancellationIT extends IntegrationTest {
   }
 
   @Test
-  @DisplayName("Frontera: pedido PAID cancelable")
-  void should_cancel_order_when_status_is_paid() throws Exception {
+  @DisplayName("Frontera: pedido PAID no cancelable")
+  void should_reject_cancellation_when_status_is_paid() throws Exception {
     stock(A, 9);
     order(PAID_ORDER, CUSTOMER, "PAID");
     line(PAID_ORDER, A, 1);
     cancel(PAID_ORDER, CUSTOMER)
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.status").value("CANCELLED"));
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.type").value(TYPE_BASE + "order-not-cancellable"));
 
-    assertThat(statusOf(PAID_ORDER)).isEqualTo("CANCELLED");
-    assertThat(availableOf(A)).isEqualTo(10);
+    assertThat(statusOf(PAID_ORDER)).isEqualTo("PAID");
+    assertThat(availableOf(A)).isEqualTo(9);
   }
 
   @Test

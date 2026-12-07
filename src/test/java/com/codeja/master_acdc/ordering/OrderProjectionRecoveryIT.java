@@ -1,5 +1,8 @@
 package com.codeja.master_acdc.ordering;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -23,6 +26,12 @@ class OrderProjectionRecoveryIT extends OrderProjectionTestSupport {
   @DisplayName("Cinco comandos durante una parada se recuperan")
   void should_recover_all_commands_when_projection_is_reenabled() throws Exception {
     jdbc.update("insert into stock(product_id,available) values (?, 20)", product);
+    wiremock()
+        .register(
+            get(urlPathEqualTo("/internal/catalog/prices"))
+                .atPriority(1)
+                .willReturn(
+                    okJson("[{\"id\":\"" + product + "\",\"sku\":\"SKU\",\"amount\":100}]")));
     String bearer = OrderBearer.issue(jdbc, issuer, customer, "CUSTOMER");
     stopListener(SUMMARY_PROJECTOR);
     stopListener(DETAIL_PROJECTOR);
@@ -37,7 +46,7 @@ class OrderProjectionRecoveryIT extends OrderProjectionTestSupport {
                             Map.of(
                                 "lines",
                                 java.util.List.of(Map.of("productId", product, "quantity", 1))))))
-            .andExpect(status().isCreated());
+            .andExpect(status().isAccepted());
       }
       publishPendingEvents();
       assertThat(mongo.getCollection("order_summaries").countDocuments()).isZero();
@@ -51,6 +60,6 @@ class OrderProjectionRecoveryIT extends OrderProjectionTestSupport {
     assertThat(mongo.getCollection("order_summaries").countDocuments()).isEqualTo(5);
     assertThat(mongo.getCollection("order_details").countDocuments()).isEqualTo(5);
     assertThat(jdbc.queryForList("select * from orders order by id")).isEqualTo(orders);
-    assertThat(jdbc.queryForObject("select available from stock", Integer.class)).isEqualTo(15);
+    assertThat(jdbc.queryForObject("select available from stock", Integer.class)).isEqualTo(20);
   }
 }

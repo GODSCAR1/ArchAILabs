@@ -382,6 +382,10 @@ espera la confirmación del broker y marca la fila en la misma transacción. Los
 se aplican al pedido y se publican como eventos en la misma transacción que guarda la SAGA y encola
 los comandos remotos.
 
+La entrada HTTP `POST /api/orders` confirma en una transacción el pedido PENDING, `order.placed.v1`,
+la SAGA y el primer comando de reserva; responde 202 y no reserva ni cobra en la petición. `sagaId`
+es el id del pedido y el importe fijado vive en `checkout_saga.total` con su moneda.
+
 La política de fallos es la común de este documento, reutilizada dentro de ordering
 (`KafkaConsumerFailurePolicy` y `KafkaConsumerFailureHandling`) con el inventario completo y el ciclo
 de vida del presupuesto: se libera al completar, recuperar, perder la asignación o cerrar. Un

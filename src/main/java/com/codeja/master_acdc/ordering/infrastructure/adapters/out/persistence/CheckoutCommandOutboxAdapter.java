@@ -5,6 +5,7 @@ import com.codeja.master_acdc.ordering.domain.port.EnqueueCheckoutCommands;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -32,7 +33,7 @@ public final class CheckoutCommandOutboxAdapter implements EnqueueCheckoutComman
 
   private void enqueueOne(CheckoutCommand command) {
     UUID eventId = UUID.randomUUID();
-    Instant occurredAt = clock.instant();
+    Instant occurredAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
     CheckoutCommandMessage message =
         CheckoutCommandMessageMapper.toMessage(eventId, occurredAt, command);
     jdbc.update(

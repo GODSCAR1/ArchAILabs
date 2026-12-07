@@ -156,12 +156,21 @@ class ApiSecurityIT extends AuthHttpSupport {
     UUID customer =
         jdbc.queryForObject(
             "select customer_id from user_account where id=?", UUID.class, browser.user());
+    wiremock()
+        .register(
+            com.github.tomakehurst.wiremock.client.WireMock.get(
+                    com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo(
+                        "/internal/catalog/prices"))
+                .willReturn(
+                    com.github.tomakehurst.wiremock.client.WireMock.okJson(
+                        "[{\"id\":\"" + product + "\",\"sku\":\"SKU\",\"amount\":100}]")));
     mvc.perform(
             authorizedPost("/api/orders")
                 .header("Authorization", "Bearer " + browser.access())
                 .header("X-Customer-Id", customer)
                 .content("{\"lines\":[{\"productId\":\"" + product + "\",\"quantity\":1}]}"))
-        .andExpect(status().isCreated())
+        .andExpect(status().isAccepted())
+        .andExpect(header().string("Location", org.hamcrest.Matchers.startsWith("/api/orders/")))
         .andExpect(jsonPath("$.customerId").doesNotExist());
   }
 

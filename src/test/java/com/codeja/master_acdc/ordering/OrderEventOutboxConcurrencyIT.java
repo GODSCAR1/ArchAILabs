@@ -8,7 +8,6 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.codeja.master_acdc.ordering.domain.model.OrderReadScope;
 import java.util.List;
@@ -30,10 +29,7 @@ class OrderEventOutboxConcurrencyIT extends OrderEventSupport {
   @DisplayName("Concurrencia confirma una sola transición")
   void should_append_only_winning_transition_when_commands_compete(boolean refund)
       throws Exception {
-    UUID id = create();
-    if (refund) {
-      command(id, "confirmation").andExpect(status().isOk());
-    }
+    UUID id = refund ? paidOrder() : legacyPendingOrder();
     var previous = history(id);
     doAnswer(this::synchronizeRead).when(spiedOrders).findByIdAndCustomerId(id, customer);
     if (refund) {
@@ -46,23 +42,30 @@ class OrderEventOutboxConcurrencyIT extends OrderEventSupport {
     assertThat(results)
         .extracting(result -> result.getResponse().getStatus())
         .containsExactlyInAnyOrder(200, 409);
-    boolean cancelled = results.getFirst().getResponse().getStatus() == 200 || !refund;
-    assertWinner(id, previous, cancelled);
-    for (var result : results) {
-      if (result.getResponse().getStatus() == 409) {
-        String conflict = refund && cancelled ? "order-not-refundable" : "order-not-cancellable";
-        assertThat(JSON.readTree(result.getResponse().getContentAsString()).path("type").asText())
-            .isEqualTo("https://api.master-acdc.dev/problems/" + conflict);
-      }
+    if (refund) {
+      assertThat(results.get(1).getResponse().getStatus()).as("el reembolso gana").isEqualTo(200);
+      assertWinner(id, previous, false);
+      assertConflict(results.getFirst(), "order-not-cancellable");
+    } else {
+      assertWinner(id, previous, true);
+      MvcResult conflict =
+          results.stream()
+              .filter(result -> result.getResponse().getStatus() == 409)
+              .findFirst()
+              .orElseThrow();
+      assertConflict(conflict, "order-not-cancellable");
     }
   }
 
   private void assertWinner(UUID id, List<EventRow> previous, boolean cancelled) {
     var current = history(id);
-    assertThat(current).hasSize(previous.size() + 1).startsWith(previous.toArray(EventRow[]::new));
-    assertThat(current.getLast().version()).isEqualTo(previous.size() + 1);
+    assertThat(current).hasSize(previous.size() + 1);
+    if (!previous.isEmpty()) {
+      assertThat(current).startsWith(previous.toArray(EventRow[]::new));
+    }
     assertThat(current.getLast().type())
         .isEqualTo(cancelled ? "order.cancelled.v1" : "order.refunded.v1");
+    assertThat(current.getLast().version()).isEqualTo(versionOf(id));
     assertThat(stock()).isEqualTo(cancelled ? 10 : 8);
     verify(spiedOrderEvents, times(1)).publish(any());
     if (cancelled) {
@@ -70,6 +73,33 @@ class OrderEventOutboxConcurrencyIT extends OrderEventSupport {
     } else {
       verify(spiedInventory, never()).release(any());
     }
+  }
+
+  private void assertConflict(MvcResult result, String conflict) throws Exception {
+    assertThat(JSON.readTree(result.getResponse().getContentAsString()).path("type").asText())
+        .isEqualTo("https://api.master-acdc.dev/problems/" + conflict);
+  }
+
+  private int versionOf(UUID id) {
+    return jdbc.queryForObject("select version from orders where id = ?", Integer.class, id);
+  }
+
+  private UUID legacyPendingOrder() {
+    UUID id = UUID.randomUUID();
+    jdbc.update("insert into orders(id,customer_id,status) values (?,?,'PENDING')", id, customer);
+    jdbc.update(
+        "insert into order_lines(order_id,product_id,quantity) values (?,?,2)", id, product);
+    jdbc.update("update stock set available = 8 where product_id = ?", product);
+    return id;
+  }
+
+  private UUID paidOrder() {
+    UUID id = UUID.randomUUID();
+    jdbc.update("insert into orders(id,customer_id,status) values (?,?,'PAID')", id, customer);
+    jdbc.update(
+        "insert into order_lines(order_id,product_id,quantity) values (?,?,2)", id, product);
+    jdbc.update("update stock set available = 8 where product_id = ?", product);
+    return id;
   }
 
   private Object synchronizeRead(InvocationOnMock call) throws Throwable {

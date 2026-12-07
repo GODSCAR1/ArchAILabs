@@ -19,7 +19,6 @@ import com.github.tomakehurst.wiremock.http.Fault;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -35,13 +34,6 @@ class CatalogCheckoutScenariosIT extends IntegrationTest {
   private final UUID product = UUID.randomUUID();
   private String bearer;
 
-  @AfterEach
-  void cleanFixtures() {
-    jdbc.update("delete from order_lines where order_id = ?", order);
-    jdbc.update("delete from orders where id = ?", order);
-    jdbc.update("delete from stock where product_id = ?", product);
-  }
-
   @BeforeEach
   void prepareOrder() {
     UUID customer = UUID.randomUUID();
@@ -56,28 +48,34 @@ class CatalogCheckoutScenariosIT extends IntegrationTest {
   }
 
   @Test
-  @DisplayName("Precios disponibles permiten confirmar")
-  void should_confirm_when_prices_are_available() throws Exception {
+  @DisplayName("Precios disponibles permiten crear la compra")
+  void should_accept_checkout_when_prices_are_available() throws Exception {
     stub(
         aResponse()
             .withStatus(200)
             .withHeader("Content-Type", "application/json")
             .withBody("[{\"id\":\"" + product + "\",\"sku\":\"SKU\",\"amount\":100}]"));
-    wiremock()
-        .register(
-            com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo("/authorizations"))
-                .willReturn(
-                    aResponse()
-                        .withStatus(200)
-                        .withHeader("Content-Type", "application/json")
-                        .withBody("{\"status\":\"AUTHORIZED\"}")));
-    confirm().andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PAID"));
+    var response =
+        create()
+            .andExpect(status().isAccepted())
+            .andExpect(jsonPath("$.status").value("PENDING"))
+            .andReturn()
+            .getResponse();
+    UUID created =
+        UUID.fromString(
+            tools.jackson.databind.json.JsonMapper.builder()
+                .build()
+                .readTree(response.getContentAsString())
+                .path("id")
+                .asText());
+    assertThat(response.getHeader("Location")).isEqualTo("/api/orders/" + created);
+    assertThat(response.getHeader("ETag")).isEqualTo("\"1\"");
     assertThat(
             jdbc.queryForObject(
-                "select payment_amount from orders where id = ?", BigDecimal.class, order))
+                "select total from checkout_saga where order_id = ?", BigDecimal.class, created))
         .isEqualByComparingTo("200");
     assertStock();
-    wiremock().verifyThat(1, postRequestedFor(urlEqualTo("/authorizations")));
+    wiremock().verifyThat(0, postRequestedFor(urlEqualTo("/authorizations")));
   }
 
   @Test
@@ -88,7 +86,7 @@ class CatalogCheckoutScenariosIT extends IntegrationTest {
             .withStatus(404)
             .withHeader("Content-Type", "application/problem+json")
             .withBody("{\"type\":\"https://api.master-acdc.dev/problems/product-not-found\"}"));
-    confirm()
+    create()
         .andExpect(status().isUnprocessableEntity())
         .andExpect(
             jsonPath("$.type")
@@ -98,8 +96,8 @@ class CatalogCheckoutScenariosIT extends IntegrationTest {
   }
 
   @Test
-  @DisplayName("Error de servidor del catálogo conserva reserva")
-  void should_keep_reservation_when_catalog_returns_server_error() throws Exception {
+  @DisplayName("Error de servidor de Catálogo no crea pedido ni SAGA")
+  void should_preserve_existing_orders_when_catalog_returns_server_error() throws Exception {
     for (int code : new int[] {500, 503}) {
       stub(aResponse().withStatus(code));
       assertUnavailable();
@@ -116,8 +114,8 @@ class CatalogCheckoutScenariosIT extends IntegrationTest {
   }
 
   @Test
-  @DisplayName("Conexión reiniciada de catálogo conserva reserva")
-  void should_keep_reservation_when_catalog_resets_connection() throws Exception {
+  @DisplayName("Conexión reiniciada de Catálogo no crea pedido ni SAGA")
+  void should_preserve_existing_orders_when_catalog_resets_connection() throws Exception {
     stub(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER));
     assertUnavailable();
   }
@@ -128,13 +126,20 @@ class CatalogCheckoutScenariosIT extends IntegrationTest {
             get(urlPathEqualTo("/internal/catalog/prices")).atPriority(1).willReturn(response));
   }
 
-  private org.springframework.test.web.servlet.ResultActions confirm() throws Exception {
+  private org.springframework.test.web.servlet.ResultActions create() throws Exception {
     return mvc.perform(
-        post("/api/orders/{id}/confirmation", order).header("Authorization", "Bearer " + bearer));
+        post("/api/orders")
+            .header("Authorization", "Bearer " + bearer)
+            .contentType("application/json")
+            .content(
+                """
+                {"lines":[{"productId":"%s","quantity":2}]}
+                """
+                    .formatted(product)));
   }
 
   private void assertUnavailable() throws Exception {
-    confirm()
+    create()
         .andExpect(status().isServiceUnavailable())
         .andExpect(
             jsonPath("$.type").value("https://api.master-acdc.dev/problems/catalog-unavailable"))
@@ -143,6 +148,10 @@ class CatalogCheckoutScenariosIT extends IntegrationTest {
   }
 
   private void assertUnchanged() {
+    assertThat(jdbc.queryForObject("select count(*) from orders", Integer.class)).isEqualTo(1);
+    assertThat(jdbc.queryForObject("select count(*) from checkout_saga", Integer.class)).isZero();
+    assertThat(jdbc.queryForObject("select count(*) from checkout_command_outbox", Integer.class))
+        .isZero();
     assertThat(jdbc.queryForObject("select status from orders where id = ?", String.class, order))
         .isEqualTo("PENDING");
     assertThat(
@@ -155,6 +164,48 @@ class CatalogCheckoutScenariosIT extends IntegrationTest {
         .isNull();
     assertStock();
     wiremock().verifyThat(0, postRequestedFor(urlEqualTo("/authorizations")));
+  }
+
+  @Test
+  @DisplayName("Producto omitido conserva el rechazo de precio existente")
+  void should_reject_creation_when_price_response_omits_product() throws Exception {
+    stub(aResponse().withStatus(200).withHeader("Content-Type", "application/json").withBody("[]"));
+    create()
+        .andExpect(status().isUnprocessableEntity())
+        .andExpect(
+            jsonPath("$.type")
+                .value("https://api.master-acdc.dev/problems/payment-price-unavailable"));
+    assertUnchanged();
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.CsvSource({
+    "400, unknown",
+    "403, unknown",
+    "404, unknown",
+    "404, missing",
+    "404, invalid"
+  })
+  @DisplayName("Error de cliente inesperado no es indisponibilidad")
+  void should_preserve_internal_error_when_catalog_rejects_unexpectedly(int code, String type)
+      throws Exception {
+    String body =
+        switch (type) {
+          case "missing" -> "{}";
+          case "invalid" -> "not-json";
+          default -> "{\"type\":\"" + type + "\"}";
+        };
+    stub(
+        aResponse()
+            .withStatus(code)
+            .withHeader("Content-Type", "application/problem+json")
+            .withBody(body));
+    create()
+        .andExpect(status().isInternalServerError())
+        .andExpect(
+            jsonPath("$.type").value("https://api.master-acdc.dev/problems/catalog-call-failed"))
+        .andExpect(header().doesNotExist("Retry-After"));
+    assertUnchanged();
   }
 
   private void assertStock() {

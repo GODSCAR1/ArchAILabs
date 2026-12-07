@@ -69,10 +69,13 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         tienda.gateway -> tienda.pagos "Reenvía peticiones de pago" "HTTP/JSON"
         // gateway/src/main/resources/application.yaml
         tienda.gateway -> tienda.api.identidad "Obtiene claves públicas JWKS" "HTTP/JSON"
+        // gateway/src/main/java/com/codeja/master_acdc/gateway/GatewayRoutes.java
+        // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/in/web/OrderCommandController.java
+        tienda.gateway -> tienda.api.pedidos "Reenvía la creación, consulta y cancelación de pedidos" "HTTP/JSON"
         // catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/in/web/ProductController.java
         cliente -> tienda.catalogo "Busca productos y consulta fichas" "HTTP/JSON"
         cliente -> tienda.api.identidad "Se registra, inicia sesión y renueva su sesión" "HTTP/JSON"
-        cliente -> tienda.api.pedidos "Crea, consulta, confirma y cancela sus pedidos" "HTTP/JSON"
+        cliente -> tienda.api.pedidos "Crea, consulta y cancela sus pedidos" "HTTP/JSON"
         // catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/in/web/ProductController.java
         gestor -> tienda.catalogo "Gestiona productos y precios" "HTTP/JSON"
         gestor -> tienda.api.inventario "Reserva stock" "HTTP/JSON"
@@ -81,9 +84,8 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         administrador -> tienda.api.exportaciones "Descarga exportaciones" "HTTP"
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/catalog/CatalogClient.java
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/catalog/CatalogProductsClient.java
-        consultaPrecios = tienda.api.pedidos -> tienda.catalogo "Consulta precios al confirmar y captura nombres al crear, con JWT del usuario" "HTTP/JSON"
-        tienda.api.pedidos -> tienda.api.inventario "Reserva stock" "InventoryFacade.reserve (puerto publicado)"
-        tienda.api.pedidos -> tienda.api.inventario "Libera stock desde OrderCancelledListener" "InventoryFacade.release (puerto publicado; evento Spring interno)" "Deuda"
+        consultaPrecios = tienda.api.pedidos -> tienda.catalogo "Fija precios al crear (antes de la transacción) y captura nombres, con JWT del usuario" "HTTP/JSON"
+        tienda.api.pedidos -> tienda.api.inventario "Libera stock legado sin compra desde OrderCancelledListener" "InventoryFacade.release (puerto publicado; evento Spring interno)" "Deuda"
         tienda.api.pedidos -> tienda.api.precios "Calcula el subtotal" "Shared kernel OrderPricing, PricingOrder y PricingLine"
         tienda.api.identidad -> tienda.api.pedidos "Implementa el actor actual" "CurrentOrderActor (puerto publicado)"
         tienda.api.identidad -> tienda.api.pedidos "Registra clientes" "CustomerRegistrationFacade.register (puerto publicado)" "Deuda"
@@ -106,8 +108,6 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         tienda.api.identidad -> tienda.postgres "Lee y escribe cuentas y tokens" "JPA / JDBC"
         tienda.api.identidad -> tienda.redisSesiones "Lee y publica versiones de sesión" "RESP"
         tienda.api.exportaciones -> tienda.archivos "Lee archivos de exportación" "Sistema de archivos"
-        // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/payment/PaymentsClient.java
-        tienda.api.pedidos -> tienda.pagos "Solicita autorización de pago con JWT del usuario" "HTTP/JSON"
         // payments-service/src/main/java/com/codeja/master_acdc/payments/infrastructure/adapters/out/persistence/AuthorizationPersistenceAdapter.java
         tienda.pagos -> tienda.postgres "Registra autorizaciones, pagos del checkout y su outbox en su esquema" "JPA / JDBC"
         // payments-service/src/main/java/com/codeja/master_acdc/payments/infrastructure/config/PaymentsSecurityConfiguration.java
@@ -150,28 +150,44 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
             include *
             autoLayout lr
         }
-        dynamic tienda.api "CheckoutConfirmado" "Confirmación de compra: pago autorizado" {
-            cliente -> tienda.api.pedidos "Solicita confirmar la compra"
-            tienda.api.pedidos -> tienda.postgres "Lee el pedido y busca un importe fijado"
-            consultaPrecios "Si no hay importe fijado, consulta precios"
+        dynamic tienda.api "CheckoutConfirmado" "Compra aceptada y cobro autorizado" {
+            cliente -> tienda.gateway "Crea la compra"
+            tienda.gateway -> tienda.api.pedidos "Reenvía POST /api/orders"
+            consultaPrecios "Fija precios y captura nombres antes de la transacción"
             tienda.api.pedidos -> tienda.api.precios "Calcula el subtotal"
-            tienda.api.pedidos -> tienda.postgres "Fija importe e inicia intento; guarda versión y OrderPaymentStarted en una transacción corta"
-            tienda.api.pedidos -> tienda.pagos "Solicita autorización; la pasarela responde autorizado"
-            tienda.api.pedidos -> tienda.postgres "Registra PAID, versión y OrderConfirmed; no modifica stock ni escribe el outbox de confirmaciones"
-            tienda.api.inventario -> tienda.postgres "La reserva previa capturó saldo, versión y su evento en inventory_stock_outbox en la misma transacción"
-            tienda.api.inventario -> tienda.kafka "El relay de stock publica los saldos pendientes con clave productId"
-            tienda.catalogo -> tienda.kafka "Consume inventory.stock-levels con el grupo catalog-service-stock"
-            tienda.catalogo -> tienda.mongo "Actualiza disponibilidad y stockVersion solo si la versión es mayor; no invalida si el saldo no cambió"
+            tienda.api.pedidos -> tienda.postgres "Confirma pedido, evento, SAGA y comando de reserva en la misma transacción"
+            tienda.api.pedidos -> tienda.kafka "Publica el comando de reserva con clave sagaId"
+            tienda.kafka -> tienda.api.inventario "Consume inventory.checkout-commands"
+            tienda.api.inventario -> tienda.postgres "Reserva saldo, versión y evento de stock en una transacción"
+            tienda.api.inventario -> tienda.kafka "Publica StockReserved"
+            tienda.kafka -> tienda.api.pedidos "Consume ordering.checkout-replies"
+            tienda.api.pedidos -> tienda.postgres "Avanza la SAGA a cobro y encola la captura"
+            tienda.api.pedidos -> tienda.kafka "Publica el comando de captura con clave sagaId"
+            tienda.pagos -> tienda.kafka "Consume payments.checkout-commands"
+            tienda.pagos -> tienda.postgres "Registra el cobro en su esquema"
+            tienda.pagos -> tienda.kafka "Publica PaymentCaptured"
+            tienda.kafka -> tienda.api.pedidos "Consume ordering.checkout-replies"
+            tienda.api.pedidos -> tienda.postgres "Confirma PAID, versión y evento; no modifica stock"
             autoLayout lr
         }
-        dynamic tienda.api "CheckoutRechazado" "Confirmación de compra: pago rechazado" {
-            cliente -> tienda.api.pedidos "Solicita confirmar la compra"
-            tienda.api.pedidos -> tienda.postgres "Lee el pedido y busca un importe fijado"
-            consultaPrecios "Si no hay importe fijado, consulta precios"
-            tienda.api.pedidos -> tienda.api.precios "Calcula el subtotal"
-            tienda.api.pedidos -> tienda.postgres "Fija importe e inicia intento; guarda versión y OrderPaymentStarted en una transacción corta"
-            tienda.api.pedidos -> tienda.pagos "Solicita autorización; la pasarela responde rechazado"
-            tienda.api.pedidos -> tienda.postgres "Vuelve a PENDING, conserva importe y guarda versión y OrderPaymentAbandoned en una transacción corta"
+        dynamic tienda.api "CheckoutRechazado" "Compra rechazada con compensación" {
+            cliente -> tienda.gateway "Crea la compra"
+            tienda.gateway -> tienda.api.pedidos "Reenvía POST /api/orders"
+            consultaPrecios "Fija precios y captura nombres antes de la transacción"
+            tienda.api.pedidos -> tienda.postgres "Confirma pedido, evento, SAGA y comando de reserva"
+            tienda.api.pedidos -> tienda.kafka "Publica el comando de reserva"
+            tienda.kafka -> tienda.api.inventario "Consume inventory.checkout-commands"
+            tienda.api.inventario -> tienda.kafka "Publica StockReserved"
+            tienda.kafka -> tienda.api.pedidos "Consume ordering.checkout-replies"
+            tienda.api.pedidos -> tienda.kafka "Publica el comando de captura"
+            tienda.pagos -> tienda.kafka "Consume payments.checkout-commands"
+            tienda.pagos -> tienda.kafka "Publica PaymentDeclined"
+            tienda.kafka -> tienda.api.pedidos "Consume ordering.checkout-replies"
+            tienda.api.pedidos -> tienda.kafka "Publica la liberación de la reserva"
+            tienda.kafka -> tienda.api.inventario "Consume inventory.checkout-commands"
+            tienda.api.inventario -> tienda.kafka "Publica StockReleased"
+            tienda.kafka -> tienda.api.pedidos "Consume ordering.checkout-replies"
+            tienda.api.pedidos -> tienda.postgres "Marca la compra FAILED y el pedido REJECTED"
             autoLayout lr
         }
         styles {

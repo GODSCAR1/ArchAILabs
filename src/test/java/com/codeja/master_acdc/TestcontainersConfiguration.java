@@ -227,12 +227,4 @@ public class TestcontainersConfiguration {
             "shop.services.catalog",
             () -> "http://" + wiremock.getHost() + ":" + wiremock.getMappedPort(8080));
   }
-
-  @Bean
-  DynamicPropertyRegistrar paymentUrl(@Qualifier("wiremock") GenericContainer<?> wiremock) {
-    return registry ->
-        registry.add(
-            "shop.payments.base-url",
-            () -> "http://" + wiremock.getHost() + ":" + wiremock.getMappedPort(8080));
-  }
 }

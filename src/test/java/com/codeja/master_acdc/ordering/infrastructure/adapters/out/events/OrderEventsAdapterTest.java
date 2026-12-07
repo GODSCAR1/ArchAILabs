@@ -15,6 +15,8 @@ import com.codeja.master_acdc.ordering.domain.checkout.CheckoutFailureReason;
 import com.codeja.master_acdc.ordering.domain.checkout.OrderRejection;
 import com.codeja.master_acdc.ordering.domain.event.OrderCancelled;
 import com.codeja.master_acdc.ordering.domain.event.OrderConfirmed;
+import com.codeja.master_acdc.ordering.domain.event.OrderPaymentAbandoned;
+import com.codeja.master_acdc.ordering.domain.event.OrderPaymentStarted;
 import com.codeja.master_acdc.ordering.domain.event.OrderRefunded;
 import com.codeja.master_acdc.ordering.domain.event.OrderRejected;
 import com.codeja.master_acdc.ordering.domain.model.Order;
@@ -156,12 +158,18 @@ class OrderEventsAdapterTest {
   void should_append_every_event_when_all_payment_transitions_are_published() {
     var order =
         Order.place(UUID.randomUUID(), List.of(new OrderLine(UUID.randomUUID(), 1)), CREATION);
-    order.confirm(NOW);
-    order.abandonPayment(NOW);
-    order.confirm(NOW);
-    order.registerPayment(NOW, new BigDecimal("25.30"));
-    order.refund(NOW);
-    adapter.publish(order.pullEvents());
+    UUID id = order.id();
+    List<OrderLine> lines = order.lines();
+    var amount = new BigDecimal("25.30");
+    adapter.publish(
+        List.of(
+            order.pullEvents().getFirst(),
+            new OrderPaymentStarted(id, 2, NOW),
+            new OrderPaymentAbandoned(id, 3, NOW),
+            new OrderPaymentStarted(id, 4, NOW),
+            new OrderConfirmed(
+                id, lines, 5, NOW, new OrderConfirmation(amount, OrderStatus.PAYING)),
+            new OrderRefunded(id, lines, 6, NOW, OrderStatus.PAID)));
     verify(jdbc, times(6)).update(contains("insert into outbox_event"), any(Object[].class));
     verifyNoInteractions(publisher);
   }

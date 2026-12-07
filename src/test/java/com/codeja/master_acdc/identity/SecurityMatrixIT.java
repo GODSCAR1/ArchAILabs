@@ -25,7 +25,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 // Supresión aprobada (lab S16b): la matriz de seguridad concentra a propósito todos los endpoints
 // y roles en una clase (ADR 0011); dividirla rompería la lectura de la matriz.
 @SuppressWarnings("PMD.GodClass")
-class SecurityMatrixIT extends SecurityMatrixSupport {
+class SecurityMatrixIT extends SecurityMatrixCheckoutCases {
   @ParameterizedTest(name = "minVersion {0} × {1}")
   @MethodSource("minVersionMatrix")
   void should_preserve_permissions_and_ownership_when_minimum_version_is_requested(
@@ -56,7 +56,7 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
 
   enum Endpoint {
     RESERVE("POST /api/products/{id}/reservations", 401, 403, 201, 403, 201),
-    CREATE_ORDER("POST /api/orders", 401, 201, 403, 403, 403),
+    CREATE_ORDER("POST /api/orders", 401, 202, 403, 403, 403),
     LIST("GET /api/orders?status=PAID", 401, 200, 403, 200, 200),
     OWN("GET /api/orders/{propio}", 401, 200, 403, 200, 200),
     FOREIGN("GET /api/orders/{ajeno}", 401, 404, 403, 200, 200),
@@ -194,6 +194,11 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
       return;
     }
     var body = json.readTree(result.getResponse().getContentAsString());
+    if (endpoint == Endpoint.CREATE_ORDER) {
+      assertThat(result.getResponse().getHeader("Location"))
+          .isEqualTo("/api/orders/" + body.get("id").asString());
+      assertThat(result.getResponse().getHeader("ETag")).isEqualTo("\"1\"");
+    }
     applyEffect(endpoint, role, expected, body);
     var after = snapshot();
     assertThat(after.orders()).containsExactlyInAnyOrderElementsOf(expected.orders());
@@ -203,6 +208,7 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
         .containsExactlyInAnyOrderElementsOf(expected.identity().accounts());
     assertThat(after.identity().families())
         .containsExactlyInAnyOrderElementsOf(expected.identity().families());
+    expected.checkout().assertSame(after.checkout());
   }
 
   private void managementEffect(Endpoint endpoint, Snapshot expected) {
@@ -307,7 +313,7 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
     order.put("version", 1);
     expected.orders().add(order);
     expected.lines().add(Map.of("order_id", id, "product_id", product, "quantity", 2));
-    changeStock(expected.stock(), 8);
+    assertCreatedCheckout(expected.checkout(), id, product);
     assertOrderBody(body, id, "PENDING");
   }
 
@@ -393,7 +399,7 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
     var before = snapshot();
     var created =
         mvc.perform(request(Endpoint.CREATE_ORDER).header("Authorization", token))
-            .andExpect(status().isCreated())
+            .andExpect(status().isAccepted())
             .andReturn();
     assertSuccess(Endpoint.CREATE_ORDER, "CUSTOMER", before, created);
     var afterOrder = snapshot();
@@ -402,11 +408,16 @@ class SecurityMatrixIT extends SecurityMatrixSupport {
             .andExpect(status().isCreated())
             .andReturn();
     var expected = new ArrayList<>(afterOrder.stock());
-    changeStock(expected, 6);
-    new Snapshot(afterOrder.orders(), afterOrder.lines(), expected, afterOrder.identity())
+    changeStock(expected, 8);
+    new Snapshot(
+            afterOrder.orders(),
+            afterOrder.lines(),
+            expected,
+            afterOrder.identity(),
+            afterOrder.checkout())
         .assertSame(snapshot());
     assertThat(json.readTree(reserved.getResponse().getContentAsString()).get("available").asInt())
-        .isEqualTo(6);
+        .isEqualTo(8);
   }
 
   @Test

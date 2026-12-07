@@ -10,6 +10,7 @@ import com.codeja.master_acdc.ordering.application.port.PlacePreparedOrderUseCas
 import com.codeja.master_acdc.ordering.domain.model.RequestedOrderLine;
 import com.codeja.master_acdc.ordering.domain.port.FindCustomerName;
 import com.codeja.master_acdc.ordering.domain.port.FindProductNames;
+import com.codeja.master_acdc.ordering.domain.port.OrderAmountCalculator;
 import java.time.Clock;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -27,6 +28,7 @@ class OrderCreationBoundaryIT extends OrderEventSupport {
   @Autowired private FindProductNames products;
   @Autowired private FindCustomerName customers;
   @Autowired private Clock clock;
+  @Autowired private OrderAmountCalculator amounts;
   @Autowired private JwtDecoder decoder;
 
   @AfterEach
@@ -35,7 +37,8 @@ class OrderCreationBoundaryIT extends OrderEventSupport {
   }
 
   @Test
-  @DisplayName("La creación consulta nombres sin transacción y reserva dentro de ella")
+  @DisplayName(
+      "La creación consulta precios y nombres sin transacción e inicia la SAGA dentro de ella")
   void should_separate_remote_lookup_from_transaction_when_creating() {
     SecurityContextHolder.getContext()
         .setAuthentication(
@@ -52,14 +55,21 @@ class OrderCreationBoundaryIT extends OrderEventSupport {
               assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
               return call.callRealMethod();
             })
-        .when(spiedInventory)
-        .reserve(any());
-    var service = new PrepareOrderService(placement, checkedProducts, customers, clock);
+        .when(spiedCheckoutCommands)
+        .enqueue(any());
+    OrderAmountCalculator checkedAmounts =
+        lines -> {
+          assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+          return amounts.calculate(lines);
+        };
+    var service =
+        new PrepareOrderService(placement, checkedProducts, customers, clock, checkedAmounts);
     var result =
         service.create(
             new PlaceOrderCommand(customer, List.of(new RequestedOrderLine(product, 2))));
     assertThat(checked).isTrue();
-    assertThat(stock()).isEqualTo(8);
+    assertThat(stock()).isEqualTo(10);
+    assertThat(spiedCheckoutSagas.loadByOrderId(result.id())).isPresent();
     assertHistory(result.id(), "placed");
   }
 }

@@ -6,7 +6,6 @@ import com.codeja.master_acdc.ordering.domain.exception.CatalogCallFailedExcepti
 import com.codeja.master_acdc.ordering.domain.exception.CatalogUnavailableException;
 import com.codeja.master_acdc.ordering.domain.exception.DuplicateProductException;
 import com.codeja.master_acdc.ordering.domain.exception.EmptyOrderException;
-import com.codeja.master_acdc.ordering.domain.exception.InsufficientStockException;
 import com.codeja.master_acdc.ordering.domain.exception.InvalidLineException;
 import com.codeja.master_acdc.ordering.domain.exception.InvalidOrderSortException;
 import com.codeja.master_acdc.ordering.domain.exception.InvalidOrderStatusException;
@@ -16,11 +15,7 @@ import com.codeja.master_acdc.ordering.domain.exception.OrderNotCancellableExcep
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotConfirmableException;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotFoundException;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotRefundableException;
-import com.codeja.master_acdc.ordering.domain.exception.PaymentDeclinedException;
 import com.codeja.master_acdc.ordering.domain.exception.PaymentPriceUnavailableException;
-import com.codeja.master_acdc.ordering.domain.exception.PaymentTimeoutException;
-import com.codeja.master_acdc.ordering.domain.exception.PaymentUnavailableException;
-import com.codeja.master_acdc.ordering.domain.exception.UnknownProductException;
 import java.net.URI;
 import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
@@ -36,7 +31,6 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
     assignableTypes = {
       OrderCommandController.class,
       OrderQueryController.class,
-      OrderConfirmationController.class,
       OrderRefundController.class
     })
 class OrderExceptionHandler {
@@ -98,25 +92,10 @@ class OrderExceptionHandler {
     return problem(HttpStatus.CONFLICT, "order-not-confirmable", exception.getMessage());
   }
 
-  @ExceptionHandler(PaymentDeclinedException.class)
-  ProblemDetail handlePaymentDeclined(PaymentDeclinedException exception) {
-    return problem(HttpStatus.PAYMENT_REQUIRED, "payment-declined", exception.getMessage());
-  }
-
   @ExceptionHandler(PaymentPriceUnavailableException.class)
   ProblemDetail handlePaymentPriceUnavailable(PaymentPriceUnavailableException exception) {
     return problem(
         HttpStatus.UNPROCESSABLE_ENTITY, "payment-price-unavailable", exception.getMessage());
-  }
-
-  @ExceptionHandler(PaymentTimeoutException.class)
-  ProblemDetail handlePaymentTimeout(PaymentTimeoutException exception) {
-    return problem(HttpStatus.GATEWAY_TIMEOUT, "payment-timeout", exception.getMessage());
-  }
-
-  @ExceptionHandler(PaymentUnavailableException.class)
-  ProblemDetail handlePaymentUnavailable(PaymentUnavailableException exception) {
-    return problem(HttpStatus.BAD_GATEWAY, "payment-unavailable", exception.getMessage());
   }
 
   @ExceptionHandler(InvalidOrderSortException.class)
@@ -152,16 +131,6 @@ class OrderExceptionHandler {
   @ExceptionHandler(DuplicateProductException.class)
   ProblemDetail handleDuplicateProduct(DuplicateProductException exception) {
     return problem(HttpStatus.UNPROCESSABLE_ENTITY, "duplicate-product", exception.getMessage());
-  }
-
-  @ExceptionHandler(UnknownProductException.class)
-  ProblemDetail handleUnknownProduct(UnknownProductException exception) {
-    return problem(HttpStatus.UNPROCESSABLE_ENTITY, "unknown-product", exception.getMessage());
-  }
-
-  @ExceptionHandler(InsufficientStockException.class)
-  ProblemDetail handleInsufficientStock(InsufficientStockException exception) {
-    return problem(HttpStatus.CONFLICT, "insufficient-stock", exception.getMessage());
   }
 
   @ExceptionHandler(OrderNotFoundException.class)

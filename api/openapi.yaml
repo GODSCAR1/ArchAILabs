@@ -119,7 +119,7 @@ paths:
       - session-controller
   /api/auth/password-reset/confirm:
     post:
-      operationId: confirm_1
+      operationId: confirm
       requestBody:
         content:
           application/json:
@@ -215,18 +215,24 @@ paths:
               $ref: "#/components/schemas/CreateOrderRequest"
         required: true
       responses:
-        "201":
+        "202":
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/OrderResponse"
-          description: Pedido creado
+          description: Compra aceptada
           headers:
             ETag:
               description: Versión final del pedido entre comillas
               schema:
                 type: string
                 example: '"1"'
+              style: simple
+            Location:
+              description: Ruta de consulta del pedido
+              schema:
+                type: string
+                example: /api/orders/00000000-0000-0000-0000-000000000001
               style: simple
       tags:
       - order-command-controller
@@ -299,31 +305,6 @@ paths:
               style: simple
       tags:
       - order-command-controller
-  /api/orders/{id}/confirmation:
-    post:
-      operationId: confirm
-      parameters:
-      - in: path
-        name: id
-        required: true
-        schema:
-          type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OrderResponse"
-          description: Pedido confirmado
-          headers:
-            ETag:
-              description: Versión final del pedido entre comillas
-              schema:
-                type: string
-                example: '"3"'
-              style: simple
-      tags:
-      - order-confirmation-controller
   /api/orders/{id}/refund:
     post:
       operationId: refund

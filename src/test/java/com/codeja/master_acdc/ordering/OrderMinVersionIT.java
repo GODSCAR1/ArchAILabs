@@ -2,7 +2,6 @@ package com.codeja.master_acdc.ordering;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -66,18 +65,8 @@ class OrderMinVersionIT extends OrderProjectionTestSupport {
   @DisplayName("Pagar y consultar inmediatamente no devuelve el estado anterior")
   void should_not_return_old_state_when_query_follows_payment_etag() throws Exception {
     awaitOrderProjections();
-    jdbc.update("update orders set payment_amount = 10 where id = ?", id);
-    wiremock()
-        .register(
-            com.github.tomakehurst.wiremock.client.WireMock.post(
-                    com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/authorizations"))
-                .willReturn(
-                    com.github.tomakehurst.wiremock.client.WireMock.okJson(
-                        "{\"status\":\"AUTHORIZED\"}")));
-    mvc.perform(
-            post("/api/orders/{id}/confirmation", id).header("Authorization", "Bearer " + bearer))
-        .andExpect(status().isOk())
-        .andExpect(header().string("ETag", "\"3\""));
+    jdbc.update("update orders set status = 'PAID', version = 3 where id = ?", id);
+    transition("order.confirmed.v1", 3, "PAYING", "PAID");
     var before = jdbc.queryForList("select * from orders");
     assertPending(request(id, "3"));
     awaitOrderProjections();

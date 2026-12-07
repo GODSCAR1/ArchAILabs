@@ -8,6 +8,7 @@ import com.codeja.master_acdc.ordering.application.port.PlaceOrderCommand;
 import io.swagger.v3.oas.annotations.headers.Header;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import java.net.URI;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -29,17 +30,26 @@ class OrderCommandController {
 
   @PostMapping(value = "/api/orders", produces = "application/json")
   @ApiResponse(
-      responseCode = "201",
-      description = "Pedido creado",
-      headers =
-          @Header(
-              name = "ETag",
-              description = "Versión final del pedido entre comillas",
-              schema = @Schema(type = "string", example = "\"1\"")))
+      responseCode = "202",
+      description = "Compra aceptada",
+      headers = {
+        @Header(
+            name = "ETag",
+            description = "Versión final del pedido entre comillas",
+            schema = @Schema(type = "string", example = "\"1\"")),
+        @Header(
+            name = "Location",
+            description = "Ruta de consulta del pedido",
+            schema =
+                @Schema(
+                    type = "string",
+                    example = "/api/orders/00000000-0000-0000-0000-000000000001"))
+      })
   public ResponseEntity<OrderResponse> create(@RequestBody CreateOrderRequest request) {
     OrderDetail order =
         createOrderUseCase.create(new PlaceOrderCommand(null, OrderWebMapper.toLines(request)));
-    return ResponseEntity.status(HttpStatus.CREATED)
+    return ResponseEntity.status(HttpStatus.ACCEPTED)
+        .location(URI.create("/api/orders/" + order.id()))
         .eTag("\"" + order.version() + "\"")
         .body(OrderWebMapper.response(order));
   }

@@ -10,6 +10,9 @@ import com.codeja.master_acdc.ordering.domain.checkout.OrderRejection;
 import com.codeja.master_acdc.ordering.domain.event.OrderCancelled;
 import com.codeja.master_acdc.ordering.domain.event.OrderConfirmed;
 import com.codeja.master_acdc.ordering.domain.event.OrderEvent;
+import com.codeja.master_acdc.ordering.domain.event.OrderPaymentAbandoned;
+import com.codeja.master_acdc.ordering.domain.event.OrderPaymentStarted;
+import com.codeja.master_acdc.ordering.domain.event.OrderRefunded;
 import com.codeja.master_acdc.ordering.domain.event.OrderRejected;
 import com.codeja.master_acdc.ordering.domain.model.Order;
 import com.codeja.master_acdc.ordering.domain.model.OrderConfirmation;
@@ -29,13 +32,12 @@ class OrderEventMapperTest {
 
   @Test
   void should_write_stable_types_and_metadata_when_mapping_every_transition() {
-    var order = Order.place(UUID.randomUUID(), List.of(new OrderLine(product, 2)), CREATION);
-    order.confirm(NOW);
-    order.abandonPayment(NOW);
-    order.confirm(NOW);
-    order.registerPayment(NOW, new java.math.BigDecimal("25.30"));
-    order.refund(NOW);
-    var rows = order.pullEvents().stream().map(OrderEventMapper::toRow).toList();
+    var placed = Order.place(UUID.randomUUID(), List.of(new OrderLine(product, 2)), CREATION);
+    UUID orderId = placed.id();
+    List<OrderLine> lines = placed.lines();
+    var amount = new java.math.BigDecimal("25.30");
+    var events = historicalEvents(placed, lines, amount);
+    var rows = events.stream().map(OrderEventMapper::toRow).toList();
     assertThat(rows)
         .extracting(OrderEventRow::type)
         .containsExactly(
@@ -49,9 +51,9 @@ class OrderEventMapperTest {
     rows.forEach(
         row -> {
           var payload = JSON.readTree(row.payload());
-          assertThat(row.aggregateId()).isEqualTo(order.id());
+          assertThat(row.aggregateId()).isEqualTo(orderId);
           assertThat(row.occurredAt()).isEqualTo(NOW);
-          assertThat(payload.path("orderId").asText()).isEqualTo(order.id().toString());
+          assertThat(payload.path("orderId").asText()).isEqualTo(orderId.toString());
           assertThat(payload.path("aggregateVersion").asInt()).isEqualTo(row.version());
           assertThat(payload.path("occurredAt").asText()).isEqualTo(NOW.toString());
           assertThat(payload.path("type").asText())
@@ -65,17 +67,32 @@ class OrderEventMapperTest {
     assertThat(confirmed.path("fixedAmount").decimalValue()).isEqualByComparingTo("25.30");
   }
 
+  private static List<OrderEvent> historicalEvents(
+      Order placed, List<OrderLine> lines, java.math.BigDecimal amount) {
+    UUID orderId = placed.id();
+    return List.of(
+        placed.pullEvents().getFirst(),
+        new OrderPaymentStarted(orderId, 2, NOW),
+        new OrderPaymentAbandoned(orderId, 3, NOW),
+        new OrderPaymentStarted(orderId, 4, NOW),
+        new OrderConfirmed(
+            orderId, lines, 5, NOW, new OrderConfirmation(amount, OrderStatus.PAYING)),
+        new OrderRefunded(orderId, lines, 6, NOW, OrderStatus.PAID));
+  }
+
   @Test
   void should_preserve_lines_and_previous_state_when_mapping_cancellation() {
     for (boolean paid : List.of(false, true)) {
       var order = Order.place(UUID.randomUUID(), List.of(new OrderLine(product, 2)), CREATION);
-      if (paid) {
-        order.confirm(NOW);
-        order.registerPayment(NOW, new java.math.BigDecimal("25.30"));
-      }
-      order.pullEvents();
-      order.cancel(NOW);
-      var row = OrderEventMapper.toRow(order.pullEvents().getFirst());
+      // El mapper sigue admitiendo cancelaciones PAID del historial anterior.
+      var event =
+          new com.codeja.master_acdc.ordering.domain.event.OrderCancelled(
+              order.id(),
+              order.lines(),
+              paid ? 4 : 2,
+              NOW,
+              paid ? OrderStatus.PAID : OrderStatus.PENDING);
+      var row = OrderEventMapper.toRow(event);
       var payload = JSON.readTree(row.payload());
       assertThat(row.type()).isEqualTo("order.cancelled.v1");
       assertThat(row.version()).isEqualTo(paid ? 4 : 2);

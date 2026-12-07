@@ -22,11 +22,14 @@ public interface OrderJpaRepository
 
   @Modifying(flushAutomatically = true)
   @Query(
-      """
-      update OrderJpaEntity o set o.status = 'CANCELLED', o.version = :version
-      where o.id = :orderId and o.customerId = :customerId
-      and o.status in ('PENDING', 'PAID') and o.version = :version - 1
-      """)
+      value =
+          """
+          update orders set status = 'CANCELLED', version = :version
+          where id = :orderId and customer_id = :customerId
+          and status = 'PENDING' and version = :version - 1
+          and not exists (select 1 from checkout_saga s where s.order_id = orders.id)
+          """,
+      nativeQuery = true)
   int cancelIfCancelable(
       @Param("orderId") UUID orderId,
       @Param("customerId") UUID customerId,

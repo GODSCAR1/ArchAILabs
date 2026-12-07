@@ -2,9 +2,7 @@ package com.codeja.master_acdc.inventory;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.codeja.master_acdc.IntegrationTest;
 import com.codeja.master_acdc.inventory.api.InventoryFacade;
-import com.codeja.master_acdc.inventory.domain.model.ReservationResult;
 import com.codeja.master_acdc.inventory.domain.model.StockLine;
 import java.util.List;
 import java.util.Map;
@@ -14,7 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-class InventorySynchronousCharacterizationIT extends IntegrationTest {
+class InventorySynchronousCharacterizationIT extends InventoryReservationTestSupport {
   private static final UUID A = UUID.fromString("11111111-1111-1111-1111-111111111111");
   private static final UUID B = UUID.fromString("22222222-2222-2222-2222-222222222222");
   private static final UUID UNKNOWN = UUID.fromString("33333333-3333-3333-3333-333333333333");
@@ -23,14 +21,14 @@ class InventorySynchronousCharacterizationIT extends IntegrationTest {
   @Autowired private JdbcTemplate jdbc;
 
   @Test
-  @DisplayName("La API síncrona conserva el resultado completo de reservar y liberar")
-  void should_keep_complete_result_when_synchronous_reservation_is_released() {
+  @DisplayName("La reserva de checkout conserva el resultado completo de reservar y liberar")
+  void should_keep_complete_result_when_checkout_reservation_is_released() {
     insert(A, 10, 4);
     insert(B, 5, 2);
 
-    ReservationResult result = inventory.reserve(List.of(new StockLine(A, 3), new StockLine(B, 2)));
+    var result = reserve(List.of(new StockLine(A, 3), new StockLine(B, 2)));
 
-    assertThat(result).isEqualTo(ReservationResult.RESERVED);
+    assertThat(reserved(result)).isTrue();
     assertThat(stockSnapshot())
         .containsExactly(
             Map.of("product_id", A, "available", 7, "stock_version", 5L),
@@ -50,13 +48,12 @@ class InventorySynchronousCharacterizationIT extends IntegrationTest {
 
   @Test
   @DisplayName("Un producto desconocido no deja efectos y conserva su resultado")
-  void should_keep_unknown_result_when_synchronous_reservation_has_unknown_product() {
+  void should_keep_unknown_result_when_checkout_reservation_has_unknown_product() {
     insert(A, 10, 1);
 
-    ReservationResult result =
-        inventory.reserve(List.of(new StockLine(A, 3), new StockLine(UNKNOWN, 1)));
+    var result = reserve(List.of(new StockLine(A, 3), new StockLine(UNKNOWN, 1)));
 
-    assertThat(result).isEqualTo(ReservationResult.UNKNOWN_PRODUCT);
+    assertThat(rejection(result)).isEqualTo("UNKNOWN_PRODUCT");
     assertThat(stockSnapshot())
         .containsExactly(Map.of("product_id", A, "available", 10, "stock_version", 1L));
     assertThat(outboxCount()).isZero();
@@ -64,13 +61,13 @@ class InventorySynchronousCharacterizationIT extends IntegrationTest {
 
   @Test
   @DisplayName("Una insuficiencia posterior revierte la línea ya descontada")
-  void should_rollback_first_line_when_synchronous_reservation_is_insufficient() {
+  void should_rollback_first_line_when_checkout_reservation_is_insufficient() {
     insert(A, 10, 1);
     insert(B, 1, 1);
 
-    ReservationResult result = inventory.reserve(List.of(new StockLine(A, 3), new StockLine(B, 2)));
+    var result = reserve(List.of(new StockLine(A, 3), new StockLine(B, 2)));
 
-    assertThat(result).isEqualTo(ReservationResult.INSUFFICIENT_STOCK);
+    assertThat(rejection(result)).isEqualTo("INSUFFICIENT_STOCK");
     assertThat(stockSnapshot())
         .containsExactly(
             Map.of("product_id", A, "available", 10, "stock_version", 1L),

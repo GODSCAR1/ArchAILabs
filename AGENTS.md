@@ -309,6 +309,22 @@ Referencia: [docs/events.md](docs/events.md).
 - Los fallos permanentes de la proyección de Catálogo (`StockLevelEventRejectedException`) van a
   `inventory.stock-levels-dlt` sin reintentos; la proyección es idempotente por `stockVersion`.
 
+## Entrada HTTP del checkout (lab S22, ADR 0021)
+
+- POST /api/orders prepara precios y nombres fuera de transacción, crea PENDING e inicia
+  StartCheckout en la misma transacción que pedido, evento y comando durable. Responde 202
+  con Location /api/orders/{id}, cuerpo actual y ETag "1"; sagaId = orderId.
+- El importe se fija al crear con CatalogOrderAmountCalculator, descuentos por volumen actuales
+  y COP. Sin cupones ni reglas nuevas; H8 sigue abierto (Lucía y Jorge).
+- No existe POST /api/orders/{id}/confirmation ni autorización HTTP de Pagos desde ordering.
+  order:confirm-own se conserva para la API propia de payments-service.
+- InventoryFacade solo libera stock legado. La reserva del checkout viaja por Kafka; la reserva
+  HTTP directa de productos no cambia.
+- Cancelar PENDING con SAGA, PAID o REJECTED responde 409 order-not-cancellable sin efectos.
+  Solo PENDING legado sin SAGA conserva cancelación y release síncrono (ADR 0016).
+- Cancelar con devolución requiere otro flujo orquestado; H7 sigue abierto (Andrés, Marta y Jorge).
+- Esta sección sustituye las instrucciones anteriores de reservar al crear y confirmar por HTTP.
+
 ## Clientes HTTP entre servicios
 
 Referencia: [ADR 0017](docs/adr/0017-separacion-en-servicios-y-llamadas-sincronas.md).
@@ -322,8 +338,7 @@ Dependencias síncronas actuales (timeouts de conexión / lectura):
 
 | Origen → destino | Operación | Timeout configurado | Fallo o degradación |
 |---|---|---|---|
-| ordering-service → catalog-service | Precios al confirmar | 500 ms / 2 s (`catalog`) | 404 `product-not-found` o precio ausente → 422 `payment-price-unavailable`; otro 4xx → 500 `catalog-call-failed`; 5xx o fallo de transporte → 503 `catalog-unavailable` con `Retry-After: 1`. |
-| ordering-service → payments-service | Autorizar cobro | 2 s / 2 s (`shop.payments.timeout`) | Rechazo 402/409 reconocido → 402 `payment-declined`; timeout → 504 `payment-timeout`; otros fallos → 502 `payment-unavailable`. |
+| ordering-service → catalog-service | Precios al crear, antes de la transacción | 500 ms / 2 s (`catalog`) | 404 `product-not-found` o precio ausente → 422 `payment-price-unavailable`; otro 4xx → 500 `catalog-call-failed`; 5xx o transporte → 503 `catalog-unavailable`, `Retry-After: 1`; sin pedido ni SAGA nuevos. |
 | catalog-service, payments-service y gateway → ordering-service (Identidad) | Obtener JWKS para validar JWT | Sin timeout JWKS explícito en sus archivos de configuración; no asumir los del proxy. | Con clave en caché se sigue validando; sin clave disponible, 401. |
 | gateway → ordering-service | Pedidos, autenticación, reservas, administración y usuarios | 1 s / 5 s (`gateway/src/main/resources/application.yaml`) | Propaga la respuesta del servicio; timeout → 504 `gateway-timeout`, fallo de conexión → 503 `service-unavailable`. |
 | gateway → catalog-service | Productos | 1 s / 5 s (gateway) | Propaga la respuesta del servicio; timeout → 504 `gateway-timeout`, fallo de conexión → 503 `service-unavailable`. |

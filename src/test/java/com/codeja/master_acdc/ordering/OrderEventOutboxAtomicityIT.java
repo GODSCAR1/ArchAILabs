@@ -3,29 +3,24 @@ package com.codeja.master_acdc.ordering;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.mockito.Mockito.doThrow;
 
-import com.codeja.master_acdc.ordering.application.port.ConfirmOrderCommand;
-import com.codeja.master_acdc.ordering.application.port.OrderPaymentPhasesUseCase;
+import com.codeja.master_acdc.ordering.domain.checkout.CheckoutReply;
 import com.codeja.master_acdc.ordering.domain.event.OrderCancelled;
-import com.codeja.master_acdc.ordering.domain.event.OrderConfirmed;
 import com.codeja.master_acdc.ordering.domain.event.OrderEvent;
-import com.codeja.master_acdc.ordering.domain.event.OrderPaymentAbandoned;
-import com.codeja.master_acdc.ordering.domain.event.OrderPaymentStarted;
 import com.codeja.master_acdc.ordering.domain.event.OrderPlaced;
-import java.math.BigDecimal;
+import com.codeja.master_acdc.ordering.domain.event.OrderRefunded;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 
 class OrderEventOutboxAtomicityIT extends OrderEventSupport {
-  @Autowired private OrderPaymentPhasesUseCase phases;
 
   @Test
   @DisplayName("Revertir una creación no deja pedido reserva ni evento")
@@ -54,101 +49,43 @@ class OrderEventOutboxAtomicityIT extends OrderEventSupport {
   @ParameterizedTest
   @ValueSource(strings = {"cancellation", "refund"})
   @DisplayName("Revertir una transición conserva estado versión e historial anterior")
-  void should_keep_previous_paid_history_when_command_rolls_back(String action) throws Exception {
-    UUID id = create();
-    command(id, "confirmation").andExpect(status().isOk());
+  void should_keep_previous_history_when_command_rolls_back(String action) throws Exception {
+    boolean refund = "refund".equals(action);
+    UUID id = refund ? paid(create()) : legacyPending();
     var previous = history(id);
-    failAfter(
-        "cancellation".equals(action)
-            ? OrderCancelled.class
-            : com.codeja.master_acdc.ordering.domain.event.OrderRefunded.class);
+    int stockBefore = stock();
+    failAfter(refund ? OrderRefunded.class : OrderCancelled.class);
     assertThatThrownBy(() -> command(id, action))
         .hasRootCauseInstanceOf(DataIntegrityViolationException.class);
-    assertState(id, "PAID", 3);
+    if (refund) {
+      assertState(id, "PAID", 2);
+    } else {
+      assertState(id, "PENDING", 1);
+    }
     assertThat(history(id)).isEqualTo(previous);
-    assertThat(stock()).isEqualTo(8);
+    assertThat(stock()).isEqualTo(stockBefore);
   }
 
   @Test
-  @DisplayName("Fallar la confirmación final conserva el pago iniciado previo")
-  void should_keep_committed_start_when_final_confirmation_fails() throws Exception {
+  @DisplayName("Fallo al confirmar por respuesta conserva PENDING y el progreso anterior")
+  void should_keep_pending_and_progress_when_confirmation_event_fails() throws Exception {
     UUID id = create();
-    failAfter(OrderConfirmed.class);
-    assertThatThrownBy(() -> command(id, "confirmation"))
-        .hasRootCauseInstanceOf(DataIntegrityViolationException.class);
-    assertState(id, "PAYING", 2);
-    assertHistory(id, "placed", "payment-started");
-    assertThat(stock()).isEqualTo(8);
-  }
+    settleCheckout();
+    assertThat(sagaState(id)).isEqualTo("CAPTURING_PAYMENT");
+    doThrow(new IllegalStateException("publish failed")).when(spiedOrderEvents).publish(anyList());
 
-  @Test
-  @DisplayName("Fallo al registrar confirmación revierte ambos cambios")
-  void should_rollback_confirmation_and_event_when_confirmation_registration_fails()
-      throws Exception {
-    UUID id = create();
-    failAfter(OrderConfirmed.class);
+    assertThatThrownBy(() -> handleReply.handle(new CheckoutReply.PaymentCaptured(id)))
+        .isInstanceOf(IllegalStateException.class);
 
-    assertThatThrownBy(() -> command(id, "confirmation"))
-        .hasRootCauseInstanceOf(DataIntegrityViolationException.class);
-
-    assertState(id, "PAYING", 2);
-    assertHistory(id, "placed", "payment-started");
-    assertThat(stock()).isEqualTo(8);
-    assertThat(
-            jdbc.queryForObject(
-                """
-                select count(*) from outbox_event
-                where aggregate_id = ? and event_type = 'order.confirmed.v1'
-                """,
-                Integer.class,
-                id))
-        .isZero();
-  }
-
-  @Test
-  void should_not_consume_version_when_start_rolls_back() throws Exception {
-    UUID id = create();
-    var previous = history(id);
-    failAfter(OrderPaymentStarted.class);
-    assertThatThrownBy(() -> phases.start(new ConfirmOrderCommand(id, customer), BigDecimal.TEN))
-        .isInstanceOf(DataIntegrityViolationException.class);
-    assertState(id, "PENDING", 1);
-    assertThat(history(id)).isEqualTo(previous);
-    assertThat(
-            jdbc.queryForObject(
-                """
-                select payment_amount from orders where id = ?
-                """,
-                BigDecimal.class,
-                id))
-        .isNull();
-    assertThat(stock()).isEqualTo(8);
-  }
-
-  @Test
-  void should_keep_start_and_attempt_when_abandonment_rolls_back() throws Exception {
-    UUID id = create();
-    phases.start(new ConfirmOrderCommand(id, customer), BigDecimal.TEN);
-    var previous = history(id);
-    failAfter(OrderPaymentAbandoned.class);
-    assertThatThrownBy(() -> phases.abandon(new ConfirmOrderCommand(id, customer), true))
-        .isInstanceOf(DataIntegrityViolationException.class);
-    assertState(id, "PAYING", 2);
-    assertThat(history(id)).isEqualTo(previous);
-    assertThat(
-            jdbc.queryForObject(
-                """
-                select payment_attempt from orders where id = ?
-                """,
-                Integer.class,
-                id))
-        .isZero();
+    assertThat(sagaState(id)).isEqualTo("CAPTURING_PAYMENT");
+    assertThat(orderStatus(id)).isEqualTo("PENDING");
+    assertHistory(id, "placed");
     assertThat(stock()).isEqualTo(8);
   }
 
   @Test
   void should_rollback_cancellation_when_history_insert_fails() throws Exception {
-    UUID id = create();
+    UUID id = legacyPending();
     doAnswer(
             call -> {
               jdbc.execute(
@@ -164,13 +101,13 @@ class OrderEventOutboxAtomicityIT extends OrderEventSupport {
         .hasCauseInstanceOf(DataIntegrityViolationException.class)
         .hasRootCauseInstanceOf(org.postgresql.util.PSQLException.class);
     assertState(id, "PENDING", 1);
-    assertHistory(id, "placed");
+    assertThat(history(id)).isEmpty();
     assertThat(stock()).isEqualTo(8);
   }
 
   @Test
   void should_rollback_state_and_history_when_stock_release_fails() throws Exception {
-    UUID id = create();
+    UUID id = legacyPending();
     doAnswer(
             call -> {
               call.callRealMethod();
@@ -181,8 +118,17 @@ class OrderEventOutboxAtomicityIT extends OrderEventSupport {
     assertThatThrownBy(() -> command(id, "cancellation"))
         .hasRootCauseInstanceOf(DataIntegrityViolationException.class);
     assertState(id, "PENDING", 1);
-    assertHistory(id, "placed");
+    assertThat(history(id)).isEmpty();
     assertThat(stock()).isEqualTo(8);
+  }
+
+  private UUID legacyPending() {
+    UUID id = UUID.randomUUID();
+    jdbc.update("insert into orders(id,customer_id,status) values (?,?,'PENDING')", id, customer);
+    jdbc.update(
+        "insert into order_lines(order_id,product_id,quantity) values (?,?,2)", id, product);
+    jdbc.update("update stock set available = 8 where product_id = ?", product);
+    return id;
   }
 
   private void failAfter(Class<? extends OrderEvent> type) {

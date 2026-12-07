@@ -6,7 +6,6 @@ import com.codeja.master_acdc.ordering.application.CancelOrderService;
 import com.codeja.master_acdc.ordering.application.CreateOrderService;
 import com.codeja.master_acdc.ordering.application.GetOrderDetailService;
 import com.codeja.master_acdc.ordering.application.ListOrdersByStatusService;
-import com.codeja.master_acdc.ordering.application.OrderPaymentPhasesService;
 import com.codeja.master_acdc.ordering.application.PrepareOrderService;
 import com.codeja.master_acdc.ordering.application.RefundOrderService;
 import com.codeja.master_acdc.ordering.application.port.CancelOrderUseCase;
@@ -14,17 +13,16 @@ import com.codeja.master_acdc.ordering.application.port.CreateOrderUseCase;
 import com.codeja.master_acdc.ordering.application.port.GetOrderDetailUseCase;
 import com.codeja.master_acdc.ordering.application.port.ListOrdersByStatusUseCase;
 import com.codeja.master_acdc.ordering.application.port.OrderDetailsQuery;
-import com.codeja.master_acdc.ordering.application.port.OrderPaymentPhasesUseCase;
 import com.codeja.master_acdc.ordering.application.port.OrderSummaryQuery;
 import com.codeja.master_acdc.ordering.application.port.PlacePreparedOrderUseCase;
 import com.codeja.master_acdc.ordering.application.port.RefundOrderUseCase;
+import com.codeja.master_acdc.ordering.application.port.StartCheckoutUseCase;
+import com.codeja.master_acdc.ordering.domain.port.CheckoutSagaStore;
 import com.codeja.master_acdc.ordering.domain.port.FindCustomerName;
 import com.codeja.master_acdc.ordering.domain.port.FindProductNames;
 import com.codeja.master_acdc.ordering.domain.port.OrderAmountCalculator;
-import com.codeja.master_acdc.ordering.domain.port.OrderPayments;
 import com.codeja.master_acdc.ordering.domain.port.OrderRepository;
 import com.codeja.master_acdc.ordering.domain.port.PublishOrderEvents;
-import com.codeja.master_acdc.ordering.domain.port.StockReserver;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.web.AuthorizedCancelOrderUseCase;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.web.AuthorizedCreateOrderUseCase;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.web.AuthorizedGetOrderDetailUseCase;
@@ -37,10 +35,8 @@ import com.codeja.master_acdc.ordering.infrastructure.adapters.out.catalog.Catal
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.catalog.CatalogProductsClient;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.events.OrderEventsAdapter;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.inventory.OrderCancelledListener;
-import com.codeja.master_acdc.ordering.infrastructure.adapters.out.inventory.StockReserverAdapter;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.CustomerNameJdbcAdapter;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.OrderJpaRepository;
-import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.OrderPaymentJdbcAdapter;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.OrderRepositoryAdapter;
 import com.codeja.master_acdc.pricing.domain.model.OrderPricing;
 import java.math.BigDecimal;
@@ -79,23 +75,6 @@ public class OrderingConfiguration {
                           request.getHeaders().setBearerAuth(jwt.getToken().getTokenValue());
                           return execution.execute(request, body);
                         }));
-  }
-
-  @Bean
-  public OrderPayments orderPayments(JdbcTemplate jdbc) {
-    return new OrderPaymentJdbcAdapter(jdbc);
-  }
-
-  @Bean
-  public OrderPaymentPhasesUseCase orderPaymentPhases(
-      OrderRepository orders,
-      OrderPayments payments,
-      PublishOrderEvents events,
-      Clock clock,
-      PlatformTransactionManager manager) {
-    return new TransactionalOrderPaymentPhases(
-        new OrderPaymentPhasesService(orders, payments, events, clock),
-        new TransactionTemplate(manager));
   }
 
   @Bean
@@ -150,11 +129,6 @@ public class OrderingConfiguration {
   }
 
   @Bean
-  public StockReserver stockReserver(InventoryFacade inventoryFacade) {
-    return new StockReserverAdapter(inventoryFacade);
-  }
-
-  @Bean
   public PublishOrderEvents orderEvents(
       ApplicationEventPublisher applicationEventPublisher, JdbcTemplate jdbc) {
     return new OrderEventsAdapter(applicationEventPublisher, jdbc);
@@ -165,43 +139,67 @@ public class OrderingConfiguration {
     return new OrderCancelledListener(inventoryFacade);
   }
 
-  /**
-   * Envuelve el caso de uso en una transacción propia: la reserva de inventario (propagación
-   * REQUIRED) se une a ella, de modo que pedido y stock se confirman o revierten juntos.
-   */
+  /** La creación y StartCheckout (REQUIRED) se confirman o revierten juntos. */
   @Bean
   public PlacePreparedOrderUseCase placePreparedOrderUseCase(
       OrderRepository orderRepository,
-      StockReserver stockReserver,
+      StartCheckoutUseCase checkout,
       PlatformTransactionManager transactionManager,
       PublishOrderEvents events) {
-    CreateOrderService delegate = new CreateOrderService(orderRepository, stockReserver, events);
+    CreateOrderService delegate = new CreateOrderService(orderRepository, checkout, events);
     TransactionTemplate transactionTemplate = new TransactionTemplate(transactionManager);
-    return command -> transactionTemplate.execute(status -> delegate.create(command));
+    return new TransactionalPlacePreparedOrder(delegate, transactionTemplate);
+  }
+
+  @Bean
+  OrderPreparation orderPreparation(
+      FindProductNames products,
+      FindCustomerName customers,
+      OrderAmountCalculator amounts,
+      Clock clock) {
+    return new OrderPreparation(products, customers, amounts, clock);
   }
 
   @Bean
   public CreateOrderUseCase createOrderUseCase(
-      PlacePreparedOrderUseCase placement,
-      FindProductNames products,
-      FindCustomerName customers,
-      Clock clock,
-      OrderActorResolver actor) {
+      PlacePreparedOrderUseCase placement, OrderPreparation preparation, OrderActorResolver actor) {
     return new AuthorizedCreateOrderUseCase(
-        new PrepareOrderService(placement, products, customers, clock), actor);
+        new PrepareOrderService(
+            placement,
+            preparation.products(),
+            preparation.customers(),
+            preparation.clock(),
+            preparation.amounts()),
+        actor);
+  }
+
+  @Bean
+  CancellationDependencies cancellationDependencies(
+      OrderRepository orders, PublishOrderEvents events, CheckoutSagaStore checkout) {
+    return new CancellationDependencies(orders, events, checkout);
   }
 
   @Bean
   public CancelOrderUseCase cancelOrderUseCase(
-      OrderRepository orderRepository,
-      PublishOrderEvents orderEvents,
+      CancellationDependencies dependencies,
       PlatformTransactionManager transactionManager,
       OrderActorResolver actor,
       Clock clock) {
-    CancelOrderService delegate = new CancelOrderService(orderRepository, orderEvents, clock);
+    CancelOrderService delegate =
+        new CancelOrderService(
+            dependencies.orders(), dependencies.events(), clock, dependencies.checkout());
     TransactionTemplate transactionTemplate = new TransactionTemplate(transactionManager);
     CancelOrderUseCase transactional =
         command -> transactionTemplate.execute(status -> delegate.cancel(command));
     return new AuthorizedCancelOrderUseCase(transactional, actor);
   }
 }
+
+record OrderPreparation(
+    FindProductNames products,
+    FindCustomerName customers,
+    OrderAmountCalculator amounts,
+    Clock clock) {}
+
+record CancellationDependencies(
+    OrderRepository orders, PublishOrderEvents events, CheckoutSagaStore checkout) {}

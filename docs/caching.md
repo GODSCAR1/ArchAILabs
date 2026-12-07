@@ -7,10 +7,10 @@ Fuente única de verdad de las caches. **Toda cache nueva añade aquí su fila a
 
 - Un cambio en la ficha (precio, nombre, stock mostrado) puede tardar **como máximo 30 s** en verse en
   todas las instancias.
-- El **checkout nunca lee de una cache**. `ordering` reserva stock contra `inventory`
-  (`StockReserver`); para confirmar el pago consultará precios actuales directamente en MongoDB por
-  `catalog.api`, sin usar la ficha cacheada. `ordering` e `inventory` no dependen de la cache ni del
-  caso de uso cacheado de la ficha.
+- El **checkout nunca lee de una cache**. `ordering` fija los precios al crear la compra
+  consultando `catalog.api` directamente, sin la ficha cacheada; la reserva de stock viaja por
+  mensajes a `inventory`. `ordering` e `inventory` no dependen de la cache ni del caso de uso
+  cacheado de la ficha.
 - El **stock no se cachea como dato de decisión**: la ficha muestra `stock` (copia de
   `availableStock`), pero nadie reserva ni valida contra ese valor (AGENTS.md, catálogo en MongoDB).
 

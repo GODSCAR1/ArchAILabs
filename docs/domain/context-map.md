@@ -13,13 +13,14 @@ las relaciones de dentro de la raíz siguen en proceso.
 
 **Datos de payments-service (lab S23, ADR 0017 §2):** es dueño de la tabla de autorizaciones de su
 esquema `payments` (usuario propio de PostgreSQL); la clave de idempotencia es única por sujeto del JWT.
-Ningún otro servicio ni módulo accede a esa tabla. El intento de pago (`OrderPayments`) sigue en `ordering`.
+Ningún otro servicio ni módulo accede a esa tabla. `OrderPayments`/`PaymentGateway` retirados de ordering;
+columnas históricas conservadas; autorización HTTP propia de payments-service no cambia.
 
 **Participante de Pagos del checkout (lab S22, ADR 0021):** payments-service es dueño de
 `payments.checkout_payment`, `payments.fake_gateway_operation` y `payments.checkout_reply_outbox`. El pago
 tiene id igual a `sagaId` y conserva su marca de anulación; los movimientos simulados y las respuestas se
 guardan en su esquema `payments`. Ningún otro servicio accede a estas tablas. Las autorizaciones HTTP de
-`payments.authorizations` y el intento `OrderPayments` de ordering no cambian.
+`payments.authorizations` no cambian; `OrderPayments`/`PaymentGateway` se retiran de ordering.
 
 **Datos de ordering para CQRS (lab S21, ADR 0018):** `ordering` es dueño de `outbox_event` (todos los eventos
 del pedido, con su versión; no se borran filas) y de las
@@ -34,14 +35,15 @@ estos datos reacciona a los eventos.
 **Participante de Inventario del checkout (lab S22, ADR 0021):** `inventory` es dueño de `stock_reservation`
 (id igual a `sagaId`, con su marca de liberación anticipada) y de `inventory_checkout_outbox` (respuestas al
 orquestador). Nadie más las lee ni las escribe. Inventario sigue en el proceso de ordering-service, pero en la
-SAGA participa como si fuera remoto: recibe comandos y responde por Kafka. La reserva síncrona
-(`InventoryFacade`, fila 2) se mantiene hasta que el orquestador la sustituya.
+SAGA participa como si fuera remoto: recibe comandos y responde por Kafka. La creación HTTP inicia la SAGA;
+la única integración síncrona de stock restante es release para cancelación legada.
 
 **Orquestador de checkout (lab S22, ADR 0021):** `ordering` es dueño de `checkout_saga` (snapshot completo,
 plazo y versión optimista, una SAGA por pedido) y de `checkout_command_outbox` (comandos remotos con clave
 `sagaId`, separado de `outbox_event`). Ningún otro contexto accede a estas tablas. Ordering consume
 `ordering.checkout-replies` con `checkout-orchestrator`; confirma y rechaza localmente en la misma transacción
-que guarda la SAGA y sus comandos. El inicio HTTP y la reserva síncrona actuales se conservan hasta el change 4b.
+que guarda la SAGA y sus comandos. La creación HTTP inicia la SAGA; la única integración síncrona de stock
+restante es release para cancelación legada.
 
 ## Contextos
 
@@ -106,13 +108,13 @@ contextos futuros.
 
 | # | Upstream → Downstream | Patrón | Se integra por | Desde (código) | Estado |
 |---|---|---|---|---|---|
-| 1 | Catálogo → Pedidos | Cliente-proveedor, Pedidos con ACL | HTTP a catalog-service: precios al confirmar (`/internal/catalog/prices`, JWT del usuario) y nombres capturados al crear (`/internal/catalog/products`); los GET usan snapshots, no consultan Catálogo (ADR 0018) | `ordering.infrastructure.adapters.out.catalog`, `config` | ✅ (ADR 0017, 0018) |
-| 2 | Inventario → Pedidos | Cliente-proveedor, Pedidos con ACL | `inventory.api.InventoryFacade` (`reserve` al crear; `release` desde `OrderCancelledListener`, ADR 0016) | `ordering.infrastructure.adapters.out.inventory`, `config` | ✅ con deuda (abajo) |
-| 2b | Pedidos ⇄ participante de Inventario | Comandos y respuestas con lenguaje publicado, SAGA orquestada | `inventory.checkout-commands` / `ordering.checkout-replies`, clave `sagaId`; comandos por `checkout_command_outbox`; ordering declara respuestas y DLT; respuestas por `inventory_checkout_outbox` | `ordering.infrastructure.adapters.out.messaging` → `inventory.infrastructure.adapters.in.messaging`; `inventory.infrastructure.adapters.out.messaging` → `ordering.infrastructure.adapters.in.messaging` | ✅ participantes y orquestador internos (ADR 0021); conexión HTTP pendiente del change 4b |
+| 1 | Catálogo → Pedidos | Cliente-proveedor, Pedidos con ACL | HTTP a catalog-service: precios fijados al crear antes de transacción (`/internal/catalog/prices`, JWT del usuario) y nombres capturados al crear (`/internal/catalog/products`); los GET usan snapshots, no consultan Catálogo (ADR 0018) | `ordering.infrastructure.adapters.out.catalog`, `config` | ✅ (ADR 0017, 0018) |
+| 2 | Inventario → Pedidos | Cliente-proveedor, Pedidos con ACL | `inventory.api.InventoryFacade.release` desde `OrderCancelledListener`, solo PENDING legado sin SAGA (ADR 0016); reserva nueva por mensajes (ADR 0021). | `ordering.infrastructure.adapters.out.inventory`, `config` | ✅ con deuda (abajo) |
+| 2b | Pedidos ⇄ participante de Inventario | Comandos y respuestas con lenguaje publicado, SAGA orquestada | `inventory.checkout-commands` / `ordering.checkout-replies`, clave `sagaId`; comandos por `checkout_command_outbox`; ordering declara respuestas y DLT; respuestas por `inventory_checkout_outbox` | `ordering.infrastructure.adapters.out.messaging` → `inventory.infrastructure.adapters.in.messaging`; `inventory.infrastructure.adapters.out.messaging` → `ordering.infrastructure.adapters.in.messaging` | ✅ participantes y orquestador conectados a POST /api/orders 202 (ADR 0021, change 4b) |
 | 3 | Precios ⇄ Pedidos | Shared kernel | `pricing.domain.model` | `ordering.infrastructure.adapters.out.catalog`, `config` | ✅ |
 | 4 | Pedidos → Identidad | Open host service (Pedidos publica `ordering.api` e Identidad lo implementa) | `CurrentOrderActor`, `CustomerRegistrationFacade` (`register` es un efecto síncrono, ADR 0016) | `identity.infrastructure.adapters.out.ordering`, `config` | ✅ |
-| 5 | Pasarela de pagos → Pagos | ACL | `PaymentGateway`, HTTP a payments-service (JWT del usuario) | `ordering.infrastructure.adapters.out.payment` | ✅ (ADR 0017) |
-| 5b | Pedidos ⇄ participante de Pagos | Comandos y respuestas con lenguaje publicado, SAGA orquestada | `payments.checkout-commands` / `ordering.checkout-replies`, clave `sagaId`; comandos por `checkout_command_outbox`; ordering declara respuestas y DLT; respuestas por `payments.checkout_reply_outbox` | `ordering.infrastructure.adapters.out.messaging` → `payments.infrastructure.adapters.in.messaging`; `payments.infrastructure.adapters.out.messaging` → `ordering.infrastructure.adapters.in.messaging` | ✅ participantes y orquestador internos (ADR 0021); conexión HTTP pendiente del change 4b |
+| 5 | Pasarela de pagos → Pagos | ACL | API de autorización propia de payments-service (JWT del usuario) | — | retirada de ordering en 4b; API de autorización propia de payments-service conservada |
+| 5b | Pedidos ⇄ participante de Pagos | Comandos y respuestas con lenguaje publicado, SAGA orquestada | `payments.checkout-commands` / `ordering.checkout-replies`, clave `sagaId`; comandos por `checkout_command_outbox`; ordering declara respuestas y DLT; respuestas por `payments.checkout_reply_outbox` | `ordering.infrastructure.adapters.out.messaging` → `payments.infrastructure.adapters.in.messaging`; `payments.infrastructure.adapters.out.messaging` → `ordering.infrastructure.adapters.in.messaging` | ✅ participantes y orquestador conectados a POST /api/orders 202 (ADR 0021, change 4b) |
 | 6 | Pedidos → Catálogo | Lenguaje publicado (evento) | `ordering.order-events` (`OrderPlaced`, `OrderConfirmed`, `OrderCancelled`) → `product_sales_view`; Catálogo ignora los datos personales (ADR 0019) | `ordering.infrastructure.adapters.out.messaging` → `catalog.infrastructure.adapters.in.messaging` | ✅ (lab S24) |
 | 6b | Inventario → Catálogo | Lenguaje publicado (evento) | `inventory.stock-levels` (`StockLevelChanged`, saldo absoluto versionado, topic compactado) → disponibilidad visible | `inventory.infrastructure.adapters.out.messaging` → `catalog.infrastructure.adapters.in.messaging` | ✅ (ADR 0020) |
 | 6c | Inventario → Identidad | Open host service (Inventario publica el puerto e Identidad lo implementa) | `inventory.api.ServiceTokens` (token de servicio para las llamadas sin usuario) | `identity.infrastructure.adapters.out.inventory`, `config` | ✅ (ADR 0017) |
@@ -143,7 +145,7 @@ contextos futuros.
 | Módulo | Publica | Qué es |
 |---|---|---|
 | `catalog` | API HTTP de catalog-service | `/internal/catalog/prices` (precios para un pedido) y `/internal/catalog/products` (identificador, SKU y nombre actual de unos productos; lab S23 paso 8). `/internal/catalog/stock` se retiró en el lab S24 (ADR 0020) |
-| `inventory` | `inventory.api` | `InventoryFacade` (reservar y liberar stock), `StockProjection` (desde el lab S24 no llama a Catálogo: el stock sale por eventos, ADR 0020) y `ServiceTokens` (lo implementa identity) |
+| `inventory` | `inventory.api` | `InventoryFacade` (solo liberar stock legado), `StockProjection` (desde el lab S24 no llama a Catálogo: el stock sale por eventos, ADR 0020) y `ServiceTokens` (lo implementa identity) |
 | `ordering` | `ordering.api` | `CustomerRegistrationFacade` (alta del cliente) y `CurrentOrderActor` (lo implementa identity) |
 | `pricing` | `pricing.domain.model` | Shared kernel sin fachada: `OrderPricing`, `PricingOrder`, `PricingLine`, `Money` |
 | `identity` | nada | Nadie depende de identity: implementa los puertos de `ordering.api` e `inventory.api` |
@@ -152,14 +154,14 @@ contextos futuros.
 ## Deuda conocida
 
 - **`inventory.api` publica tipos de su dominio** (lab S12, congelada en `src/test/resources/archunit_store/`).
-  `InventoryFacade` recibe `StockLine` y devuelve `ReservationResult`, ambos de `inventory.domain.model`,
-  así que los adaptadores de ordering dependen del dominio de inventory. Corrección: tipos propios en
+  `InventoryFacade` ya no publica `ReservationResult`, pero sigue recibiendo `StockLine` de
+  `inventory.domain.model` para release, así que los adaptadores de ordering dependen del dominio de inventory. Corrección: tipos propios en
   `inventory.api` y traducción dentro de inventory.
 - **Filas 6 y 6b resueltas en el lab S24** (ADR 0019 y 0020): Catálogo se suscribe a los eventos de pedidos y a
   los cambios de stock; ya no hay llamadas HTTP provisionales de stock ni ruta interna de escritura en catalog-service.
-- **Pagos y riesgo vive dentro de `ordering`**, y `Order.refund` mezcla *Cobro anulado* y *Reembolso*
-  (prueba del cambio del lab S19). En el lab S23 `payments-service` solo simula la pasarela (fila 5): el
-  intento de pago (`OrderPayments`) sigue en `ordering` (ADR 0017).
+- **`Order.refund` mezcla *Cobro anulado* y *Reembolso*** (prueba del cambio del lab S19).
+  `OrderPayments`/`PaymentGateway` retirados de ordering; columnas históricas conservadas;
+  autorización HTTP propia de payments-service no cambia.
 - **Liberación de stock y alta de cliente síncronas** (lab S20, ADR 0016). `ordering` llama a
   `InventoryFacade.release` e `identity` a `CustomerRegistrationFacade.register`: son órdenes a otro
   contexto, no reacciones a un evento. Pasan a evento en la Sección 39.

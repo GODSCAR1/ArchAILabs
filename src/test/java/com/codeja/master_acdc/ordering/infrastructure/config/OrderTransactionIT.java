@@ -6,18 +6,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.codeja.master_acdc.IntegrationTest;
 import com.codeja.master_acdc.ordering.application.port.CancelOrderCommand;
 import com.codeja.master_acdc.ordering.application.port.CancelOrderUseCase;
-import com.codeja.master_acdc.ordering.application.port.CreateOrderUseCase;
-import com.codeja.master_acdc.ordering.application.port.PlaceOrderCommand;
-import com.codeja.master_acdc.ordering.domain.exception.InsufficientStockException;
-import com.codeja.master_acdc.ordering.domain.model.RequestedOrderLine;
-import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.test.context.support.WithMockUser;
 
 class OrderTransactionIT extends IntegrationTest {
@@ -38,42 +31,15 @@ class OrderTransactionIT extends IntegrationTest {
 
   private static final String CUSTOMER = "550e8400-e29b-41d4-a716-446655440000";
   private static final String A_TEXT = "11111111-1111-1111-1111-111111111111";
-  private static final String B_TEXT = "22222222-2222-2222-2222-222222222222";
   private static final String ACTOR = "00000000-0000-0000-0000-000000000001";
   private static final String ORDER = "550e8400-e29b-41d4-a716-446655440001";
 
-  @Autowired CreateOrderUseCase createOrderUseCase;
   @Autowired CancelOrderUseCase cancelOrderUseCase;
   @Autowired JdbcTemplate jdbcTemplate;
 
   @org.junit.jupiter.api.AfterEach
   void clear_authentication() {
     SecurityContextHolder.clearContext();
-  }
-
-  @Test
-  void should_rollback_order_and_stock_when_reservation_fails() {
-    var jwt =
-        org.springframework.security.oauth2.jwt.Jwt.withTokenValue("fixture-jwt")
-            .header("alg", "RS256")
-            .subject(ACTOR)
-            .build();
-    SecurityContextHolder.getContext()
-        .setAuthentication(
-            new JwtAuthenticationToken(jwt, List.of(new SimpleGrantedAuthority("order:create"))));
-    stock(A_TEXT, 10);
-    stock(B_TEXT, 1);
-    assertThatThrownBy(
-            () ->
-                createOrderUseCase.create(
-                    new PlaceOrderCommand(
-                        UUID.fromString(CUSTOMER), List.of(line(A_TEXT, 3), line(B_TEXT, 2)))))
-        .isInstanceOf(InsufficientStockException.class);
-
-    assertThat(rowCount("orders")).isZero();
-    assertThat(rowCount("order_lines")).isZero();
-    assertThat(availableOf(A_TEXT)).isEqualTo(10);
-    assertThat(availableOf(B_TEXT)).isEqualTo(1);
   }
 
   @Test
@@ -96,10 +62,6 @@ class OrderTransactionIT extends IntegrationTest {
             jdbcTemplate.queryForObject(
                 "select status from orders where id = ?", String.class, UUID.fromString(ORDER)))
         .isEqualTo("PENDING");
-  }
-
-  private static RequestedOrderLine line(String productId, int quantity) {
-    return new RequestedOrderLine(UUID.fromString(productId), quantity);
   }
 
   private void stock(String productId, int available) {
@@ -133,12 +95,5 @@ class OrderTransactionIT extends IntegrationTest {
           default -> throw new IllegalArgumentException(table);
         };
     return jdbcTemplate.queryForObject(sql, Integer.class);
-  }
-
-  private int availableOf(String productId) {
-    return jdbcTemplate.queryForObject(
-        "select available from stock where product_id = ?",
-        Integer.class,
-        UUID.fromString(productId));
   }
 }
