@@ -6,21 +6,22 @@ Permite a un cliente crear pedidos con líneas de producto y cantidad, reservand
 ## Requirements
 
 ### Requirement: Creación de pedido válido
-El sistema SHALL aceptar POST `/api/orders` con `order:create`, cliente asociado a la cuenta autenticada y una o varias líneas. Si reserva todas las líneas, SHALL responder 201 con `id`, `status` PENDING y `lines`, sin customerId ni Location. SHIPPED sigue sin API de transición en este cambio.
+El sistema SHALL aceptar POST `/api/orders` con `order:create`, cliente derivado de la cuenta y líneas válidas. SHALL responder HTTP 202 con id/status PENDING/lines, sin customerId, Location `/api/orders/{id}` y ETag `"1"`, tras confirmar conjuntamente pedido, evento inicial y compra con importe fijado. SHALL no esperar reserva ni cobro.
 
 #### Scenario: Pedido creado con stock disponible
-- **GIVEN** un cliente asociado a la cuenta CUSTOMER y producto A con stock 10
-- **WHEN** envía un pedido con la línea (A, 3) y bearer válido, sin cabecera de cliente
-- **THEN** responde HTTP 201 con id, status PENDING y lines, sin customerId ni Location
-- **AND** el pedido pertenece al cliente de la cuenta y el stock queda en 7
+- **GIVEN** un CUSTOMER con cliente asociado y producto A con precio disponible y stock 10
+- **WHEN** pide (A, 3) con bearer válido
+- **THEN** recibe HTTP 202, cuerpo id/status PENDING/lines, Location del pedido y ETag `"1"`, sin customerId
+- **AND** la compra queda iniciada con una solicitud durable de reserva; crear no descuenta stock ni solicita autorización HTTP
 
 #### Scenario: Frontera: cantidad igual al stock disponible
-- **WHEN** CUSTOMER con cliente asociado pide (A, 10) existiendo stock 10
-- **THEN** responde HTTP 201, persiste PENDING y stock queda 0
+- **WHEN** CUSTOMER pide (A, 10) con precio disponible y stock 10
+- **THEN** responde HTTP 202 con PENDING y Location; tras aceptar Inventario la reserva el stock queda 0, nunca negativo
 
 #### Scenario: Frontera: cantidad una unidad por encima del stock
-- **WHEN** CUSTOMER con cliente asociado pide (A, 11) existiendo stock 10
-- **THEN** responde HTTP 409 con type `https://api.master-acdc.dev/problems/insufficient-stock`; no crea pedido y stock sigue 10
+- **WHEN** CUSTOMER pide (A, 11) con precio disponible y stock 10
+- **THEN** responde HTTP 202 con PENDING y Location
+- **AND** al rechazar Inventario la reserva queda REJECTED; conserva el stock 10 y no solicita cobro
 
 ### Requirement: Pedido con al menos una línea
 El sistema SHALL rechazar la creación de pedido con código 422 y ProblemDetail type `https://api.master-acdc.dev/problems/empty-order` cuando el pedido no lleve ninguna línea. Ante este rechazo, el pedido no se crea y ningún stock queda reservado ni modificado.
@@ -58,82 +59,68 @@ El sistema SHALL rechazar la creación de pedido con código 422 y ProblemDetail
 - **AND** no se crea ningún pedido y el stock de A sigue en 10
 
 ### Requirement: Rechazo de producto desconocido en inventario
-El sistema SHALL rechazar la creación de pedido con código 422 y ProblemDetail type `https://api.master-acdc.dev/problems/unknown-product` cuando una línea referencie un producto sin registro de stock en inventario. Ante este rechazo, el pedido no se crea y ningún stock queda reservado ni modificado.
+El sistema SHALL aceptar la creación con HTTP 202 si dispone de precios válidos aunque Inventario no conozca algún producto. El rechazo de reserva SHALL terminar la compra en FAILED y el pedido en REJECTED con motivo UNKNOWN_PRODUCT, conservando sus líneas, sin modificar stock ni solicitar cobro.
 
 #### Scenario: Pedido con producto desconocido
-- **GIVEN** el producto A con stock 10 y el producto X sin registro de stock
-- **WHEN** el cliente envía un pedido con las líneas (A, 3) y (X, 1)
-- **THEN** el sistema responde 422 con type `https://api.master-acdc.dev/problems/unknown-product`
-- **AND** no se crea ningún pedido y el stock de A sigue en 10
+- **GIVEN** precios disponibles de A y X, stock A = 10 y X sin registro de stock
+- **WHEN** CUSTOMER pide (A, 3) y (X, 1)
+- **THEN** responde HTTP 202 con PENDING y Location
+- **AND** tras el rechazo de reserva queda REJECTED por UNKNOWN_PRODUCT; A sigue en 10 y no solicita cobro
 
 ### Requirement: Rechazo por stock insuficiente (todo o nada)
-El sistema SHALL rechazar la creación completa del pedido con código 409 y ProblemDetail type `https://api.master-acdc.dev/problems/insufficient-stock` cuando alguna línea no tiene stock suficiente. Ante este rechazo, el pedido no se crea y ningún stock queda reservado ni modificado, incluido el de las líneas que sí tenían stock suficiente.
+El sistema SHALL aceptar con HTTP 202 un pedido válido con precios disponibles sin comprobar disponibilidad síncronamente. Si Inventario rechaza alguna línea por insuficiencia, SHALL quedar REJECTED con motivo INSUFFICIENT_STOCK, sin descuentos parciales ni cobro.
 
 #### Scenario: Una línea sin stock suficiente
-- **GIVEN** el producto A con stock 10 y el producto B con stock 1
-- **WHEN** el cliente envía un pedido con las líneas (A, 3) y (B, 2)
-- **THEN** el sistema responde 409 con type `https://api.master-acdc.dev/problems/insufficient-stock`
-- **AND** no se crea ningún pedido y el stock de A y B sigue en 10 y 1 respectivamente
+- **GIVEN** precios válidos, A con stock 10 y B con stock 1
+- **WHEN** CUSTOMER pide (A, 3) y (B, 2)
+- **THEN** responde HTTP 202 con PENDING y Location
+- **AND** tras el rechazo queda REJECTED; stocks 10 y 1 sin cambios, sin captura solicitada
 
 ### Requirement: Precedencia de errores de validación
-El sistema SHALL comprobar autenticación (401), permiso y cliente asociado (403), cuerpo (422), producto conocido (422) y stock (409), en ese orden para peticiones JSON legibles. Ante rechazo SHALL no crear pedido ni modificar stock.
+El sistema SHALL comprobar autenticación, permiso y cliente, cuerpo y precios antes de crear: HTTP 401/403/422 y fallos de precios según su contrato. SHALL no crear pedido ni modificar stock ante esos rechazos. Producto desconocido y stock insuficiente en Inventario SHALL resolverse asíncronamente, con precedencia de desconocido.
 
 #### Scenario: Precedencia: error de cabecera antes que cuerpo y stock
-- **GIVEN** el nombre histórico del escenario se conserva para trazabilidad; la cabecera de identidad ya no es parte del contrato y la precedencia corresponde al permiso
 - **WHEN** CATALOG_MANAGER envía POST `/api/orders` con cantidad cero y otra línea sin stock
-- **THEN** responde HTTP 403 con type `https://api.master-acdc.dev/problems/forbidden`; pedidos y stock no cambian
+- **THEN** responde HTTP 403, type `https://api.master-acdc.dev/problems/forbidden`; pedidos y stock no cambian y no consulta precios
 
 #### Scenario: Precedencia: error de cuerpo antes que stock
-- **GIVEN** CUSTOMER con cliente asociado, A con stock 10 y B con stock 1
-- **WHEN** pide (A, 0) y (B, 2)
-- **THEN** responde HTTP 422 con type `https://api.master-acdc.dev/problems/invalid-quantity`; no crea pedido y stocks siguen 10 y 1
+- **WHEN** CUSTOMER pide (A, 0) y (B, 2), con A = 10 y B = 1
+- **THEN** responde HTTP 422, type `https://api.master-acdc.dev/problems/invalid-quantity`; no crea pedido ni compra, ni cambia stocks ni consulta precios
 
 #### Scenario: Precedencia: producto desconocido antes que stock insuficiente
-- **GIVEN** CUSTOMER con cliente asociado, B con stock 1 y X desconocido
-- **WHEN** pide (B, 2) y (X, 1)
-- **THEN** responde HTTP 422 con type `https://api.master-acdc.dev/problems/unknown-product`; no crea pedido y stock de B sigue 1
+- **GIVEN** precios de B y X disponibles, B con stock 1 y X sin registro de stock
+- **WHEN** CUSTOMER pide (B, 2) y (X, 1)
+- **THEN** responde HTTP 202 con Location y después queda REJECTED por UNKNOWN_PRODUCT
+- **AND** stock B sigue en 1, sin cambios en otros pedidos ni captura solicitada
 
 ### Requirement: Concurrencia sobre la última unidad
-Cuando dos creaciones de pedido concurrentes compitan por las últimas unidades de un producto, el sistema SHALL crear y reservar exactamente un pedido; el otro SHALL ser rechazado con 409 type `https://api.master-acdc.dev/problems/insufficient-stock`, sin crear pedido y sin modificar stock.
+Dos creaciones válidas que compitan por la última unidad SHALL responder HTTP 202 e iniciar compras distintas. La reserva asíncrona SHALL conceder una sola unidad: un pedido SHALL llegar a PAID con cobro aceptado y el otro a REJECTED sin cobro. El stock SHALL no ser negativo.
 
 #### Scenario: Dos pedidos concurrentes por la última unidad
-- **GIVEN** el producto A con stock 1
-- **WHEN** dos clientes envían concurrentemente cada uno un pedido con la línea (A, 1)
-- **THEN** exactamente un pedido se crea con 201 y reserva la unidad
-- **AND** el otro recibe 409 con type `https://api.master-acdc.dev/problems/insufficient-stock`, no se crea ningún segundo pedido y el stock de A queda en 0
-
-### Requirement: Cancelación de pedido cancelable
-El sistema SHALL exigir `order:cancel-own` en POST `/api/orders/{id}/cancellation` y limitar siempre la consulta y la modificación al cliente de la cuenta, incluso si también posee `order:read-any`. PENDING y PAID SHALL pasar a CANCELLED, responder 200 con id/status/lines sin customerId y liberar todas sus líneas una sola vez.
-
-#### Scenario: Pedido PENDING cancelado libera stock de todas sus líneas
-- **GIVEN** pedido propio PENDING con (A, 3), (B, 2), stocks 7 y 8
-- **WHEN** CUSTOMER propietario solicita cancelación con bearer
-- **THEN** responde HTTP 200 sin customerId, persiste CANCELLED y ambos stocks quedan en 10
-
-#### Scenario: Frontera: pedido PAID cancelable
-- **GIVEN** pedido propio PAID con (A, 1), stock 9
-- **WHEN** CUSTOMER propietario solicita cancelación
-- **THEN** responde HTTP 200 con CANCELLED y stock 10
+- **WHEN** dos clientes piden concurrentemente (A, 1), con precios disponibles y stock 1
+- **THEN** ambos reciben HTTP 202 con Location distintos
+- **AND** una sola reserva prospera; con cobro aceptado queda un PAID y un REJECTED, stock 0 y una sola captura solicitada
 
 ### Requirement: Rechazo de pedido no cancelable
-El sistema SHALL rechazar cancelación de un pedido visible PAYING, SHIPPED, CANCELLED o REFUNDED con HTTP 409 y type `https://api.master-acdc.dev/problems/order-not-cancellable`, conservando pedido y stock.
+La cancelación de PENDING con compra asociada, PAID, REJECTED, PAYING, SHIPPED, CANCELLED o REFUNDED SHALL responder HTTP 409, type `https://api.master-acdc.dev/problems/order-not-cancellable`. SHALL conservar pedido, versión, historial, progreso de compra, stock y dinero, sin comandos ni eventos nuevos por cancelar.
 
 #### Scenario: Cancelación mientras el pago está en curso
-- **WHEN** CUSTOMER intenta cancelar su pedido PAYING mientras la autorización está en curso
-- **THEN** responde HTTP 409 con type `https://api.master-acdc.dev/problems/order-not-cancellable`; pedido y stock no cambian por la cancelación
-- **AND** si la autorización se acepta el pago termina en PAID sin liberar stock
+- **GIVEN** una compra esperando aceptación de cobro y su pedido PENDING
+- **WHEN** el propietario cancela y después llega la aceptación de cobro
+- **THEN** cancelar responde HTTP 409, type `https://api.master-acdc.dev/problems/order-not-cancellable`, sin cambiar pedido, compra ni stock
+- **AND** la respuesta posterior confirma normalmente PAID y COMPLETED, sin liberación ni captura adicional
 
 #### Scenario: Frontera: pedido SHIPPED no cancelable
-- **WHEN** CUSTOMER cancela su pedido SHIPPED con (A, 1) y stock 9
-- **THEN** responde HTTP 409 con type `https://api.master-acdc.dev/problems/order-not-cancellable`; conserva SHIPPED y stock 9
+- **WHEN** CUSTOMER cancela su pedido SHIPPED y stock 9
+- **THEN** responde HTTP 409, type `https://api.master-acdc.dev/problems/order-not-cancellable`; conserva pedido y stock 9
 
 #### Scenario: Pedido ya cancelado
-- **WHEN** CUSTOMER cancela su pedido CANCELLED con (A, 3) y stock 10
-- **THEN** responde HTTP 409 con type `https://api.master-acdc.dev/problems/order-not-cancellable`; conserva CANCELLED y stock 10
+- **WHEN** CUSTOMER cancela su pedido CANCELLED y stock 10
+- **THEN** responde HTTP 409, type `https://api.master-acdc.dev/problems/order-not-cancellable`; conserva pedido y stock 10
 
 #### Scenario: Pedido reembolsado no cancelable
 - **WHEN** CUSTOMER cancela su pedido REFUNDED
-- **THEN** responde HTTP 409 con type `https://api.master-acdc.dev/problems/order-not-cancellable`; pedido y stock no cambian
+- **THEN** responde HTTP 409, type `https://api.master-acdc.dev/problems/order-not-cancellable`; pedido y stock no cambian
 
 ### Requirement: Cancelación de pedido inexistente o ajeno
 Con permiso de cancelación, el sistema SHALL responder 404 con type `https://api.master-acdc.dev/problems/order-not-found` para id inválido, inexistente o fuera del alcance del solicitante, sin distinguir los casos. SHALL no modificar pedido ni stock.
@@ -168,12 +155,12 @@ El sistema SHALL comprobar autenticación (401), permiso (403), existencia dentr
 - **THEN** responde HTTP 404 con type `https://api.master-acdc.dev/problems/order-not-found`; pedido SHIPPED y stock no cambian
 
 ### Requirement: Concurrencia de cancelaciones del mismo pedido
-Cuando dos cancelaciones autorizadas del mismo pedido compitan, el sistema SHALL confirmar exactamente una y liberar stock una vez; la otra SHALL recibir 409 con type `https://api.master-acdc.dev/problems/order-not-cancellable` sin segunda modificación.
+Dos cancelaciones de un PENDING legado sin compra SHALL confirmar exactamente una y liberar stock una vez; la otra SHALL recibir HTTP 409 con type `https://api.master-acdc.dev/problems/order-not-cancellable`, sin segunda modificación.
 
 #### Scenario: Dos cancelaciones concurrentes del mismo pedido
-- **GIVEN** pedido propio PENDING con (A, 1) y stock 9
-- **WHEN** CUSTOMER propietario solicita dos cancelaciones concurrentes con bearer válido
-- **THEN** una responde HTTP 200, persiste CANCELLED y stock 10; la otra HTTP 409 con type `https://api.master-acdc.dev/problems/order-not-cancellable`, sin segunda liberación
+- **GIVEN** pedido propio PENDING sin compra asociada, (A, 1) y stock 9
+- **WHEN** compiten dos cancelaciones del propietario
+- **THEN** una responde HTTP 200 y otra HTTP 409 con type `https://api.master-acdc.dev/problems/order-not-cancellable`; queda CANCELLED y stock 10
 
 ### Requirement: Listado de pedidos por estado
 
@@ -239,23 +226,24 @@ El sistema SHALL conservar el pedido en el listado y representar `customerName` 
 - **AND** no se modifica ningún pedido ni ningún stock
 
 ### Requirement: Identidad de cliente derivada de la cuenta
-El cliente SHALL obtenerse de la cuenta identificada por sub en cada petición de pedidos, sin cache. La API SHALL no aceptar customerId como selector ni exponerlo en respuestas. Una cuenta sin cliente SHALL no crear pedidos; sin lectura global SHALL obtener lista vacía o 404 al consultar un objeto. Cabeceras antiguas SHALL no alterar identidad.
+El cliente SHALL obtenerse de la cuenta identificada por sub en cada petición, sin cache. La API SHALL no aceptar customerId como selector ni exponerlo. Una cuenta sin cliente SHALL no crear pedidos; sin lectura global SHALL obtener lista vacía o 404 al consultar un objeto. Cabeceras antiguas SHALL no alterar identidad.
 
 #### Scenario: Cuenta sin cliente no crea pedido
-- **WHEN** una cuenta CUSTOMER sin cliente asociado solicita POST `/api/orders` con stock suficiente
-- **THEN** responde HTTP 403 con type `https://api.master-acdc.dev/problems/forbidden`; no crea pedido ni modifica stock
+- **WHEN** CUSTOMER sin cliente asociado solicita POST `/api/orders`
+- **THEN** responde HTTP 403, type `https://api.master-acdc.dev/problems/forbidden`; no crea pedido ni compra y no modifica stock
 
 #### Scenario: Cabecera antigua no suplanta identidad
-- **WHEN** CUSTOMER con cliente propio crea un pedido válido enviando X-Customer-Id de otro cliente
-- **THEN** responde HTTP 201, pertenece al cliente del bearer y no expone customerId; únicamente reserva sus líneas
+- **WHEN** CUSTOMER crea un pedido válido enviando X-Customer-Id de otro cliente
+- **THEN** responde HTTP 202 con Location, pertenece al cliente del bearer y no expone customerId
+- **AND** crear no reserva síncronamente; la compra contiene solo las líneas solicitadas
 
 #### Scenario: Cambio de asociación se observa con el mismo token
-- **WHEN** se cambia la asociación de cliente de una cuenta entre dos GET `/api/orders?status=PAID` usando el mismo bearer válido
-- **THEN** ambas respuestas son HTTP 200 y la segunda contiene únicamente pedidos de la asociación vigente; no cambia pedido ni stock
+- **WHEN** cambia la asociación entre dos GET `/api/orders?status=PAID` con el mismo bearer
+- **THEN** ambas respuestas son HTTP 200 y la segunda contiene solo pedidos de la asociación vigente; pedido y stock no cambian
 
 #### Scenario: Cliente ausente no abre el alcance
-- **WHEN** CUSTOMER sin cliente asociado consulta GET `/api/orders?status=PAID` y después GET `/api/orders/{id}` existente
-- **THEN** recibe HTTP 200 con [] y HTTP 404 con type `https://api.master-acdc.dev/problems/order-not-found`, respectivamente; pedidos y stock no cambian
+- **WHEN** CUSTOMER sin cliente consulta GET `/api/orders?status=PAID` y GET `/api/orders/{id}` existente
+- **THEN** recibe HTTP 200 con [] y HTTP 404 con type `https://api.master-acdc.dev/problems/order-not-found`; pedido y stock no cambian
 
 ### Requirement: Detalle de pedido limitado por propiedad
 
@@ -271,28 +259,28 @@ GET `/api/orders/{id}` SHALL exigir permiso de lectura antes de consultar y devo
 - **THEN** responde HTTP 404 con type `https://api.master-acdc.dev/problems/order-not-found`; pedidos y stock no cambian
 
 ### Requirement: Reembolso de pedido pagado o enviado
-POST `/api/orders/{id}/refund` SHALL exigir `order:refund` y pasar de PAID o SHIPPED a REFUNDED de forma atómica, respondiendo HTTP 200 con id/status/lines sin customerId. SHALL no liberar ni modificar stock. Objeto inexistente SHALL responder 404; cualquier otro estado SHALL responder 409.
+POST `/api/orders/{id}/refund` SHALL conservar `order:refund`, transición atómica PAID/SHIPPED a REFUNDED y HTTP 200 con id/status/lines sin customerId, sin modificar stock. Inexistente SHALL responder 404 y otro estado 409. La cancelación concurrente de PAID SHALL rechazarse sin impedir el reembolso existente.
 
 #### Scenario: Reembolso desde PAID o SHIPPED
-- **WHEN** SUPPORT o ADMIN reembolsa un pedido PAID o SHIPPED
-- **THEN** responde HTTP 200, persiste REFUNDED y conserva stock
+- **WHEN** SUPPORT o ADMIN reembolsa PAID o SHIPPED
+- **THEN** responde HTTP 200 con REFUNDED; stock sin cambios
 
 #### Scenario: Reembolso rechazado por estado
-- **WHEN** SUPPORT o ADMIN reembolsa un pedido PENDING, CANCELLED o REFUNDED
-- **THEN** responde HTTP 409 con type `https://api.master-acdc.dev/problems/order-not-refundable`; pedido y stock no cambian
+- **WHEN** SUPPORT o ADMIN reembolsa PENDING, CANCELLED o REFUNDED
+- **THEN** responde HTTP 409, type `https://api.master-acdc.dev/problems/order-not-refundable`; pedido y stock no cambian
 
 #### Scenario: Reembolso de pedido inexistente
 - **WHEN** SUPPORT o ADMIN reembolsa un id inexistente o no UUID
-- **THEN** responde HTTP 404 con type `https://api.master-acdc.dev/problems/order-not-found`; pedidos y stock no cambian
+- **THEN** responde HTTP 404, type `https://api.master-acdc.dev/problems/order-not-found`; pedido y stock no cambian
 
 #### Scenario: Reembolsos concurrentes no repiten transición
-- **WHEN** dos reembolsos autorizados compiten por el mismo pedido PAID
-- **THEN** uno responde HTTP 200 y otro HTTP 409 con type `https://api.master-acdc.dev/problems/order-not-refundable`; queda REFUNDED y stock intacto
+- **WHEN** compiten dos reembolsos de PAID
+- **THEN** uno responde HTTP 200 y otro HTTP 409 con type `https://api.master-acdc.dev/problems/order-not-refundable`; queda REFUNDED con stock intacto
 
 #### Scenario: Cancelación y reembolso concurrentes
-- **WHEN** una cancelación del propietario y un reembolso de SUPPORT compiten por el mismo pedido PAID
-- **THEN** exactamente uno responde HTTP 200; el perdedor recibe HTTP 409 con type `https://api.master-acdc.dev/problems/order-not-cancellable` o `https://api.master-acdc.dev/problems/order-not-refundable` según operación
-- **AND** si gana cancelación queda CANCELLED y libera stock una vez; si gana reembolso queda REFUNDED sin liberar stock; el rechazo no modifica nada
+- **WHEN** compiten cancelación del propietario y reembolso autorizado sobre PAID
+- **THEN** el reembolso responde HTTP 200 y cancelar HTTP 409 con type `https://api.master-acdc.dev/problems/order-not-cancellable`
+- **AND** queda REFUNDED, stock intacto y sin evento ni liberación por cancelar
 
 ### Requirement: Ordenación restringida del listado de pedidos
 GET `/api/orders` SHALL aceptar `sort` solo como un campo de la lista `id`, `customerName`, `lineCount`, `totalUnits`, opcionalmente seguido de ASC o DESC. Sin dirección SHALL usar ASC y sin sort SHALL usar `id ASC`. SHALL añadir id como criterio final estable, sin duplicarlo si ya es el campo solicitado. SHALL mantener permisos, alcance, métricas y clientes sin nombre.
@@ -331,19 +319,6 @@ El sistema SHALL reconocer PAYING en el detalle y como valor exacto del filtro d
 - **WHEN** CUSTOMER solicita GET `/api/orders?status=PAYING` con pedidos propios y ajenos en ese estado
 - **THEN** responde HTTP 200 con solo los propios; pedidos y stock no cambian
 
-### Requirement: Creación y lectura independientes del catálogo
-El sistema SHALL permitir crear, consultar el detalle y listar pedidos por estado aunque catálogo esté caído, manteniendo permisos, propiedad y validaciones existentes. La creación SHALL reservar contra Inventario sin consultar precios; el fallo de precios SHALL producirse al confirmar, no al crear. Una pasada fallida de reconciliación SHALL no interrumpir estas operaciones.
-
-#### Scenario: Crear pedido con catálogo caído
-- **GIVEN** catálogo está parado, una cuenta CUSTOMER con cliente asociado y un producto con stock suficiente en Inventario
-- **WHEN** el cliente crea el pedido mediante POST `/api/orders` a través del gateway
-- **THEN** recibe HTTP 201 con id, status PENDING y líneas sin customerId; reserva únicamente las unidades solicitadas y no necesita precios de catálogo
-
-#### Scenario: Consultar pedidos con catálogo caído
-- **GIVEN** catálogo está parado y existen pedidos propios y ajenos
-- **WHEN** CUSTOMER consulta por el gateway GET `/api/orders/{id}` de un pedido propio y GET `/api/orders?status=PENDING`
-- **THEN** ambas respuestas son HTTP 200, contienen solo pedidos visibles y conservan su formato; ningún pedido ni stock cambia
-
 ### Requirement: Nombres capturados en el detalle del pedido
 
 GET `/api/orders/{id}` SHALL conservar `productName` por línea y `catalogAvailable`. Los nombres SHALL proceder del snapshot de creación o importación y no cambiar con Catálogo. `catalogAvailable` SHALL ser true si todas las líneas tienen nombre capturado, false si falta alguno. Un nombre ausente SHALL representarse como null, conservando los demás. Estas lecturas SHALL no modificar pedidos ni stock.
@@ -369,35 +344,98 @@ GET `/api/orders/{id}` SHALL conservar `productName` por línea y `catalogAvaila
 - **THEN** responde HTTP 200 con los mismos nombres e indicador que antes de la caída; pedido y stock no cambian
 
 ### Requirement: Versión mínima en consulta de detalle
-
-GET `/api/orders/{id}` SHALL aceptar `minVersion` opcional como entero positivo. Para un alcance autorizado SHALL devolver HTTP 200 solo con una vista completa de versión igual o superior. Si la vista aún no existe, está incompleta o es anterior, SHALL devolver HTTP 503, type `https://api.master-acdc.dev/problems/order-projection-pending` y `Retry-After: 1`, sin devolver datos antiguos. La lectura SHALL no modificar pedido ni stock.
+GET `/api/orders/{id}` SHALL aceptar minVersion positivo y devolver HTTP 200 solo con vista completa visible de versión suficiente. Ausente, incompleta o retrasada SHALL responder HTTP 503, type `https://api.master-acdc.dev/problems/order-projection-pending`, Retry-After `1`. SHALL conservar autorización, propiedad y lectura sin efectos.
 
 #### Scenario: Versión mínima alcanzada devuelve la vista
-- **GIVEN** una vista completa y visible en versión 3
-- **WHEN** su propietario consulta GET `/api/orders/{id}?minVersion=3`
-- **THEN** responde HTTP 200 con esa vista, sin añadir campos al JSON y sin modificar pedido ni stock
+- **WHEN** el propietario consulta minVersion 3 sobre una vista completa de versión 3
+- **THEN** responde HTTP 200 con la vista, sin campos nuevos ni modificaciones de pedido o stock
 
 #### Scenario: Vista ausente o retrasada solicita reintento
-- **GIVEN** un UUID válido, un alcance de lectura autorizado y una vista ausente, incompleta o de versión 2
-- **WHEN** se consulta GET `/api/orders/{id}?minVersion=3`
-- **THEN** responde HTTP 503 con type `https://api.master-acdc.dev/problems/order-projection-pending` y `Retry-After: 1`, sin datos del pedido anterior
-- **AND** pedido y stock no cambian
+- **WHEN** un alcance autorizado consulta minVersion 3 y la vista es ausente, incompleta o versión 2
+- **THEN** responde HTTP 503, type `https://api.master-acdc.dev/problems/order-projection-pending`, Retry-After `1`, sin datos antiguos ni cambios en pedido o stock
 
 #### Scenario: Pagar y consultar inmediatamente no devuelve el estado anterior
-- **WHEN** el propietario confirma un pedido y recibe HTTP 200 con ETag `"3"`, y consulta inmediatamente el detalle con `minVersion=3`
-- **THEN** recibe HTTP 200 con PAID o HTTP 503 con type `https://api.master-acdc.dev/problems/order-projection-pending` y `Retry-After: 1`, nunca PENDING ni PAYING
-- **AND** al ponerse al día la vista recibe HTTP 200 con PAID; las consultas no modifican pedido ni stock
+- **GIVEN** una compra cuyo cobro aceptado ha confirmado pedido PAID de versión 2
+- **WHEN** el propietario consulta inmediatamente GET `/api/orders/{id}?minVersion=2`
+- **THEN** recibe HTTP 200 con PAID o HTTP 503 con type `https://api.master-acdc.dev/problems/order-projection-pending` y Retry-After `1`, nunca PENDING ni PAYING
+- **AND** al alcanzar la vista recibe HTTP 200 con PAID; las consultas no cambian pedido ni stock
 
 #### Scenario: Versión mínima inválida se rechaza
-- **WHEN** un usuario autorizado consulta el detalle con minVersion cero, negativo, no entero o fuera del rango soportado
-- **THEN** responde HTTP 400 con type `https://api.master-acdc.dev/problems/invalid-order-min-version`
-- **AND** pedido y stock no cambian
+- **WHEN** un usuario autorizado consulta minVersion cero, negativo, no entero o fuera de rango
+- **THEN** responde HTTP 400, type `https://api.master-acdc.dev/problems/invalid-order-min-version`; pedido y stock no cambian
 
 #### Scenario: Versión mínima no amplía la propiedad
-- **GIVEN** una vista cuyo propietario ya es conocido y distinto del cliente autenticado
-- **WHEN** CUSTOMER consulta ese detalle con minVersion superior a su versión
-- **THEN** responde HTTP 404 con type `https://api.master-acdc.dev/problems/order-not-found`, sin revelar versión ni datos; pedido y stock no cambian
+- **WHEN** CUSTOMER consulta una vista ajena de propietario conocido con minVersion superior
+- **THEN** responde HTTP 404, type `https://api.master-acdc.dev/problems/order-not-found`; no revela datos ni modifica pedido o stock
 
 #### Scenario: Sin cliente asociado no se espera una proyección
-- **WHEN** CUSTOMER sin cliente asociado consulta el detalle con minVersion válido
-- **THEN** responde HTTP 404 con type `https://api.master-acdc.dev/problems/order-not-found`; pedido y stock no cambian
+- **WHEN** CUSTOMER sin cliente consulta minVersion válido
+- **THEN** responde HTTP 404, type `https://api.master-acdc.dev/problems/order-not-found`; pedido y stock no cambian
+
+### Requirement: Cancelación legada sin compra asociada
+El sistema SHALL exigir `order:cancel-own`, filtrar consulta y modificación por propietario y permitir cancelar únicamente PENDING sin compra asociada. SHALL responder HTTP 200 con id/status CANCELLED/lines y ETag, sin customerId, y liberar una sola vez el stock legado.
+
+#### Scenario: Pedido PENDING cancelado libera stock de todas sus líneas
+- **GIVEN** pedido propio PENDING anterior sin compra asociada, con (A, 3), (B, 2) y stocks 7 y 8
+- **WHEN** su propietario lo cancela
+- **THEN** responde HTTP 200 con CANCELLED sin customerId y stocks 10 y 10
+
+### Requirement: Creación con precios disponibles y lecturas autónomas
+Crear SHALL requerir precios actuales antes de persistir; sin ellos SHALL rechazar sin pedido ni compra nuevos ni cambios de stock. La ausencia de nombres SHALL seguir siendo tolerable si hay precios. Las lecturas SHALL seguir disponibles sin Catálogo.
+
+#### Scenario: Crear pedido con catálogo caído
+- **WHEN** CUSTOMER crea por el gateway con Catálogo caído
+- **THEN** recibe HTTP 503, type `https://api.master-acdc.dev/problems/catalog-unavailable`, Retry-After `1`; no crea pedido ni compra y no modifica stock
+
+#### Scenario: Consultar pedidos con catálogo caído
+- **WHEN** CUSTOMER consulta por el gateway detalle propio y listado PENDING con Catálogo caído y vistas completas
+- **THEN** ambas respuestas son HTTP 200 con formato y alcance existentes; pedido y stock no cambian
+
+### Requirement: Inicio HTTP sin efectos parciales
+Aceptar una compra SHALL confirmar conjuntamente pedido, evento inicial, progreso de compra y primera solicitud de reserva. Ante fallo antes del commit SHALL no quedar ninguno de esos efectos ni modificarse stock. La aceptación SHALL no depender de que Pagos o los participantes estén disponibles.
+
+#### Scenario: Fallo al iniciar SAGA revierte la creación HTTP
+- **WHEN** falla la persistencia del progreso después de guardar provisionalmente el pedido
+- **THEN** POST `/api/orders` no devuelve HTTP 202 y falla como error interno HTTP 500, sin cuerpo de negocio nuevo obligatorio; si hay ProblemDetail estándar, su type es `about:blank`
+- **AND** no queda pedido, evento inicial, compra ni solicitud de reserva y el stock no cambia
+
+#### Scenario: Fallo al encolar reserva revierte la creación HTTP
+- **WHEN** falla el registro del primer comando después de guardar provisionalmente pedido y compra
+- **THEN** POST `/api/orders` no devuelve HTTP 202 y falla como error interno HTTP 500, sin cuerpo de negocio nuevo obligatorio; si hay ProblemDetail estándar, su type es `about:blank`
+- **AND** no queda pedido, evento inicial, compra ni comando y el stock no cambia
+
+#### Scenario: Pagos indisponible no impide aceptar la compra
+- **WHEN** CUSTOMER crea con precios disponibles y el servicio de Pagos no responde
+- **THEN** responde HTTP 202 con Location y pedido PENDING; no llama a autorización HTTP ni cambia stock al crear
+- **AND** la compra conserva sus comandos durables y puede esperar su respuesta
+
+### Requirement: Bloqueo semántico de cancelación
+La existencia de una compra asociada SHALL impedir cancelar PENDING, incluidos esperas, compensaciones y atasco. La decisión SHALL basarse en datos de escritura confirmados, nunca en vistas eventualmente consistentes, y SHALL no consumir ni invalidar respuestas posteriores.
+
+#### Scenario: Pedido PAID no admite cancelación con ni sin SAGA
+- **WHEN** el propietario cancela su pedido PAID, con o sin compra asociada
+- **THEN** responde HTTP 409, type `https://api.master-acdc.dev/problems/order-not-cancellable`
+- **AND** conserva pedido, versión, historial, compra, stock y dinero, sin liberar ni devolver
+
+#### Scenario: Cancelar esperando reserva no cancela el pedido
+- **WHEN** el propietario cancela PENDING mientras espera reserva
+- **THEN** responde HTTP 409, type `https://api.master-acdc.dev/problems/order-not-cancellable`; pedido, versión, compra, eventos, comandos y stock no cambian
+- **AND** una aceptación de reserva posterior continúa la compra normalmente
+
+#### Scenario: Cancelar esperando pago permite el rechazo posterior
+- **WHEN** el propietario cancela PENDING esperando cobro y después llega un rechazo del pago
+- **THEN** cancelar responde HTTP 409, type `https://api.master-acdc.dev/problems/order-not-cancellable`, sin cambiar pedido, compra ni stock
+- **AND** el rechazo posterior libera mediante la compensación existente y termina FAILED/REJECTED con stock inicial, nunca CANCELLED
+
+#### Scenario: Cancelar durante compensación no altera la compra
+- **WHEN** el propietario cancela PENDING esperando anulación, liberación o con compensación atascada
+- **THEN** responde HTTP 409, type `https://api.master-acdc.dev/problems/order-not-cancellable`; pedido, compra, eventos, comandos, dinero y stock no cambian
+
+#### Scenario: Cancelar una compra terminada no cambia sus efectos
+- **WHEN** el propietario cancela PAID con compra COMPLETED o REJECTED con compra FAILED
+- **THEN** responde HTTP 409, type `https://api.master-acdc.dev/problems/order-not-cancellable`; estado, versiones, eventos, comandos, stock y dinero no cambian
+
+#### Scenario: Pedido PENDING anterior sin SAGA conserva cancelación
+- **GIVEN** un pedido anterior PENDING sin compra asociada y tres unidades reservadas, stock 7
+- **WHEN** su propietario solicita cancelación
+- **THEN** responde HTTP 200 con CANCELLED y ETag de la transición, devuelve stock a 10 una sola vez y no crea compra ni comandos de compensación

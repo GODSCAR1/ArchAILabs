@@ -7,7 +7,7 @@ Proporcionar un contrato de integración versionado de los eventos de Pedidos, c
 
 ### Requirement: Topic de Pedidos declarado por su productor
 
-ordering-service SHALL declarar `ordering.order-events` con seis particiones, clave contractual `orderId`, `retention.ms=-1`, sin eliminación por tamaño ni compactación. La documentación SHALL identificar productor, consumidores previstos y los cinco tipos de esta versión. El DLT SHALL quedar a cargo de catalog-service en otro change.
+ordering-service SHALL declarar `ordering.order-events` con seis particiones, clave contractual `orderId`, `retention.ms=-1`, sin eliminación por tamaño ni compactación. La documentación SHALL identificar productor, consumidores y los siete tipos, incluido OrderRejected. Los consumidores SHALL declarar sus DLT en su configuración propia, no en la declaración del topic del productor.
 
 #### Scenario: Topic disponible con historial retenido
 - **WHEN** arranca ordering-service configurado contra un broker local disponible y se describe su topic
@@ -32,15 +32,16 @@ ordering-service SHALL declarar `ordering.order-events` con seis particiones, cl
 - **THEN** se admite y conserva la ausencia explícita sin inventar nombres
 
 ### Requirement: Transiciones con estados explícitos
-Los eventos de transición SHALL llevar `aggregateVersion` entero mayor que 1 y `fromStatus` en PENDING, PAYING, PAID, SHIPPED, CANCELLED o REFUNDED, sin restringir el origen por tipo. `toStatus` SHALL ser PAYING para inicio, PENDING para abandono, PAID para confirmación, CANCELLED para cancelación y REFUNDED para reembolso. SHALL conservar `occurredAt` para el historial. El contrato valida la forma; las transiciones permitidas corresponden al dominio.
+
+Las transiciones SHALL llevar `aggregateVersion` entero mayor que 1 y `fromStatus` en PENDING, PAYING, PAID, SHIPPED, CANCELLED o REFUNDED, sin restringir origen por tipo. Los destinos SHALL ser PAYING para inicio, PENDING para abandono, PAID para confirmación, CANCELLED para cancelación, REFUNDED para reembolso y REJECTED para rechazo. SHALL conservar `occurredAt`. El contrato valida forma, no autoriza transiciones; REJECTED terminal no amplía los orígenes v1 publicados.
 
 #### Scenario: Estados de origen independientes de la transición
-- **WHEN** se valida cada tipo de transición, incluido el reembolso, con cualquiera de los seis estados de origen conocidos, su destino fijo y una versión de agregado mayor que 1
+- **WHEN** se valida cada tipo de transición, incluidos reembolso y rechazo, con cualquiera de los seis estados de origen conocidos, su destino fijo y una versión de agregado mayor que 1
 - **THEN** el contrato admite todos esos orígenes, incluido un reembolso desde PAYING
 - **AND** aceptar la forma del evento no autoriza esa operación en el dominio
 
 #### Scenario: Forma de transición incompatible se rechaza
-- **WHEN** una transición, incluido un reembolso, contiene un origen desconocido, un destino distinto al fijado por su tipo o `aggregateVersion` menor o igual que 1
+- **WHEN** una transición, incluidos reembolso y rechazo, contiene un origen desconocido, un destino distinto al fijado por su tipo o `aggregateVersion` menor o igual que 1
 - **THEN** la validación de contrato falla e identifica el campo incompatible
 
 ### Requirement: Líneas e importe autosuficientes para consumidores
@@ -90,13 +91,14 @@ Los datos de los cinco tipos SHALL permitir conservar snapshots, estados, versio
 - **AND** se documenta que los tipos importados y reembolsados y las confirmaciones históricas incompletas aún requieren resolución
 - **AND** este change no sustituye los consumidores ni promete reconstruir todo el histórico únicamente con estos cinco tipos
 
-### Requirement: Sobre versionado de los seis tipos
-Cada tipo SHALL disponer de un esquema y un ejemplo JSON en `api/events/`. El sobre SHALL requerir `eventId` y `orderId` como UUID, `type`, `version` igual a 1, `occurredAt` como fecha-hora con zona, `aggregateVersion` entero positivo y `payload`. `version` identifica el contrato; `aggregateVersion` identifica la transición del pedido y no es un offset. Esta versión SHALL declarar seis tipos, incluido `OrderRefunded`, y SHALL no declarar un tipo de importación.
+### Requirement: Sobre versionado de los eventos de Pedidos
+
+Cada tipo SHALL tener esquema y ejemplo JSON en `api/events/`. El sobre SHALL requerir `eventId` y `orderId` UUID, `type`, `version` igual a 1, `occurredAt` con zona, `aggregateVersion` entero positivo y `payload`. `version` identifica el contrato; `aggregateVersion`, la transición, no un offset. Los seis tipos publicados SHALL conservarse y SHALL añadirse OrderRejected como séptimo tipo, sin declarar un tipo de importación.
 
 #### Scenario: Los seis tipos tienen contrato y ejemplo
 - **WHEN** se inspecciona esta versión del contrato
-- **THEN** existen pares de esquema y ejemplo para `OrderPlaced`, `OrderPaymentStarted`, `OrderPaymentAbandoned`, `OrderConfirmed`, `OrderCancelled` y `OrderRefunded`
-- **AND** cada esquema fija su propio `type` y `version` y cada ejemplo declara todos los campos obligatorios
+- **THEN** existen pares de esquema y ejemplo para OrderPlaced, OrderPaymentStarted, OrderPaymentAbandoned, OrderConfirmed, OrderCancelled y OrderRefunded, intactos
+- **AND** cada esquema fija su propio tipo y versión y cada ejemplo declara todos los campos obligatorios
 - **AND** esta versión no declara un tipo de importación
 
 #### Scenario: Versión contractual distinta de la versión del pedido
@@ -118,3 +120,38 @@ Cada tipo SHALL disponer de un esquema y un ejemplo JSON en `api/events/`. El so
 #### Scenario: Reembolso sin líneas o con cantidad inválida se rechaza
 - **WHEN** un reembolso carece de líneas o contiene cantidad cero o fraccionaria
 - **THEN** la validación falla e identifica el campo incompatible
+
+### Requirement: Rechazo autosuficiente con motivo y saga
+
+OrderRejected v1 SHALL conservar el sobre de Pedidos y requerir en payload `sagaId` UUID, `reason`, `fromStatus`, `toStatus` REJECTED y líneas no vacías con `productId` UUID y `quantity` entera positiva, sin productos repetidos. `reason` SHALL ser INSUFFICIENT_STOCK, UNKNOWN_PRODUCT, PAYMENT_DECLINED, INVENTORY_TIMEOUT o PAYMENT_TIMEOUT. El ejemplo SHALL no incluir importes ni datos personales.
+
+#### Scenario: Rechazo conserva saga motivo y líneas
+- **WHEN** se valida el ejemplo OrderRejected
+- **THEN** existe el par de esquema y ejemplo de OrderRejected v1 junto a los seis anteriores
+- **AND** identifica pedido, transición y fecha en el sobre y saga, motivo original, estados y líneas en payload
+- **AND** sagaId está en payload, no sustituye orderId como clave del topic
+- **AND** no contiene importe ni datos personales
+
+#### Scenario: Rechazo incompleto o con motivo inválido no valida
+- **WHEN** faltan sagaId, motivo o líneas, un identificador es inválido, una cantidad no es positiva entera, se repite producto o el motivo no pertenece al vocabulario del rechazo
+- **THEN** falla la validación del esquema o la comprobación contractual complementaria
+- **AND** RESERVATION_CANCELLED no es un motivo válido de OrderRejected
+
+### Requirement: Nuevo destino sin reescribir contratos publicados
+
+Los seis esquemas v1 anteriores SHALL permanecer intactos. REJECTED SHALL aparecer solo como destino fijo del nuevo esquema, no en sus estados de origen ni en los de esquemas anteriores. La sección de evolución de `docs/events.md` SHALL explicar esta excepción terminal y mantener la admisión de campos adicionales.
+
+#### Scenario: Rechazo terminal no amplía los orígenes publicados
+- **WHEN** se comparan los esquemas de Pedidos con la versión anterior al cambio
+- **THEN** solo se añade el par OrderRejected y los seis esquemas anteriores siguen idénticos
+- **AND** el nuevo esquema admite los seis orígenes previos y fija REJECTED como destino
+
+### Requirement: Consumidores de rechazo preparados antes del productor
+
+La documentación SHALL registrar cómo Catálogo, resumen, detalle y ventas diarias interpretan OrderRejected y exigir su despliegue antes de habilitar el productor futuro. La verificación SHALL validar el ejemplo y su evolución aditiva, cotejar esquema con documentación y comprobar aceptación por los cuatro consumidores. Esta entrega SHALL no publicar OrderRejected desde código productivo.
+
+#### Scenario: Contrato de rechazo precede a su publicación productiva
+- **WHEN** se verifica la preparación de los consumidores con el ejemplo OrderRejected
+- **THEN** los cuatro lo interpretan según su función y los campos adicionales no rompen la aceptación
+- **AND** la documentación fija consumidores antes que productor y no afirma que ya se publique
+- **AND** ningún productor de esta entrega emite OrderRejected
