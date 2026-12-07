@@ -87,6 +87,28 @@ class StartCheckoutServiceTest {
   }
 
   @Test
+  @DisplayName("Cadencia independiente conserva la política de cada compra")
+  void should_use_new_policy_when_starting_another_saga() {
+    givenPendingOrder(ORDER);
+    givenNoSaga();
+    CheckoutPolicy renewed =
+        new CheckoutPolicy(
+            Duration.ofSeconds(11),
+            Duration.ofSeconds(31),
+            Duration.ofSeconds(31),
+            Duration.ofSeconds(11));
+    StartCheckoutService updated =
+        new StartCheckoutService(
+            store, commands, orders, renewed, com.codeja.master_acdc.ordering.OrderFixtures.CLOCK);
+
+    updated.start(command(SAGA, ORDER, new BigDecimal("25.30"), EUR));
+
+    CheckoutSaga saved = savedSaga();
+    assertThat(saved.policy()).isEqualTo(renewed);
+    assertThat(saved.deadline()).contains(NOW.plusSeconds(11));
+  }
+
+  @Test
   @DisplayName("Pedido inválido impide iniciar la compra")
   void should_reject_start_when_order_is_missing_or_not_pending() {
     when(orders.findVisibleById(OTHER_ORDER, OrderReadScope.Global.INSTANCE))

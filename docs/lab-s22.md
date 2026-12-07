@@ -73,6 +73,107 @@ precios, catálogo y contrato de pago, sin fallos ni omisiones. La suite complet
 seguridad y los contratos se ejecutan en 7.x. La retirada del endpoint de confirmación y del camino
 síncrono es 4.x; hasta entonces las pruebas que aún dependen de ese camino siguen su curso.
 
+## Timeouts de la SAGA (change 5)
+
+Los cuatro plazos ya se persisten por compra y `CheckoutSaga.on(CheckoutTimeout, Instant)` ya
+decide la compensación. Este change conecta esas decisiones a un disparador durable. La cadencia
+del disparador es independiente de los plazos:
+
+| Propiedad | Producción | Perfil test |
+|---|---|---|
+| `shop.checkout.timeout-job.initial-delay` | `PT10S` | `PT1H` |
+| `shop.checkout.timeout-job.poll-delay` | `PT1S` | `PT1H` |
+| `shop.checkout.reservation-timeout` | `PT10S` | sin cambio |
+| `shop.checkout.payment-timeout` | `PT30S` | sin cambio |
+| `shop.checkout.refund-timeout` | `PT30S` | sin cambio |
+| `shop.checkout.release-timeout` | `PT10S` | sin cambio |
+
+En los IT el job no se dispara solo: se adelanta `spiedClock` hasta el `deadline` persistido y se
+invoca `runOnce()` directamente. Ningún test cambia plazos por SQL ni los acorta.
+
+### Circuito y atomicidad
+
+Cada pasada ejecuta `findOverdue()` (hasta 50 identificadores `deadline <= now`, orden
+`deadline, id`) y llama a `handle(sagaId)` una vez por candidata. `handle` toma un único instante y
+dentro de su propia transacción (`REQUIRES_NEW`): reclama la fila con
+`SELECT … FOR UPDATE SKIP LOCKED`, restaura el agregado, aplica `on(CheckoutTimeout)`, guarda con
+CAS de versión y entrega los comandos a `CheckoutCommandProcessor`. El lock sigue vivo hasta el
+commit, que cubre a la vez progreso, efectos locales del pedido y comandos durables en
+`checkout_command_outbox`.
+
+- Una transacción por compra: el fallo de una revierte solo su versión, plazo, contador, pedido y
+  outbox; las demás candidatas de la pasada siguen.
+- Kafka nunca se envía desde esa transacción: el relay publica después, como en el resto del
+  checkout.
+- Sin efecto si la candidata ya no vence o no existe: no hay `save` ni comandos.
+- Un fallo de almacenamiento no consume reintentos de compensación: la fila conserva su plazo y
+  vuelve a ser candidata en otra pasada (`CheckoutTimeoutAtomicityIT`).
+
+### Decisiones aplicadas al vencer
+
+| Estado al vencer | Transición / motivo | Comando | Espera siguiente |
+|---|---|---|---|
+| RESERVING_STOCK | RELEASING_STOCK / INVENTORY_TIMEOUT | ReleaseStock | release-timeout, inicial PT10S |
+| CAPTURING_PAYMENT | REFUNDING_PAYMENT / PAYMENT_TIMEOUT | RefundPayment | refund-timeout, inicial PT30S |
+| REFUNDING_PAYMENT con retries < 3 | Mismo estado y motivo; retries + 1 | RefundPayment | refund-timeout desde now |
+| RELEASING_STOCK con retries < 3 | Mismo estado y motivo; retries + 1 | ReleaseStock | release-timeout desde now |
+| Cualquier compensación con retries = 3 | COMPENSATION_STUCK; conserva motivo y paso, sin deadline | AlertCompensationStuck | Sin retry automático |
+| COMPLETED, FAILED, COMPENSATION_STUCK sin deadline | Sin transición | Ninguno | Ninguna |
+
+`PaymentRefunded` inicia la liberación con presupuesto nuevo; `StockReleased` confirma FAILED y
+rechaza con el motivo conservado. El pedido sigue PENDING durante toda la compensación y el atasco;
+el stock sigue retenido hasta que la liberación se confirma. El atasco no es terminal: la respuesta
+tardía del paso atascado permite continuar, y la alerta ERROR se registra después del commit
+(`CheckoutCompensationLogAdapter`, sin datos personales). `RetryCompensation` (relanzamiento
+administrativo) no lo invoca el job.
+
+### Concurrencia, carreras y límites
+
+- Dos jobs pueden leer el mismo lote; solo uno reclama cada fila. El otro la salta
+  (`SKIP LOCKED`) y sigue con las demás.
+- Respuesta antes de reclamar: se reevalúa el plazo vigente y no hay efecto si ya no vence.
+- Timeout antes que una respuesta que cargó la versión anterior: la respuesta pierde el CAS como
+  conflicto transitorio, Kafka la reentrega y sus guards deciden sin confirmar ni duplicar efectos;
+  no va al DLT (`CheckoutTimeoutReplyRaceIT`).
+- Lote de 50: acota memoria y trabajo por tick sin retener 50 locks; el resto se atiende en ticks
+  posteriores. No se promete equidad global ni latencia acotada bajo saturación; si el lote entero
+  permanece bloqueado o fallido se requiere diagnóstico operativo, no elevar el contador de
+  negocio.
+- `PT1S` es cadencia, no fecha límite de ejecución: todo `deadline <= now` se procesa, y un retraso
+  solo pospone compensaciones.
+
+Estas garantías se comprueban en `CheckoutTimeoutJobIT` (frontera y estados sin plazo) y
+`CheckoutTimeoutConcurrencyIT` (solape y fallo aislado). El scheduler es detalle interno de Pedidos:
+no añade contenedor, componente ni relación C4.
+
+### Verificación
+
+Unitarios focalizados (48, sin Spring):
+
+```bash
+bash scripts/remote-run.sh './mvnw -B test -Dtest=HandleCheckoutTimeoutServiceTest,CheckoutTimeoutJobTest,CheckoutTimeoutConfigurationTest,StartCheckoutServiceTest -Dsurefire.failIfNoSpecifiedTests=false'
+```
+
+IT focalizados de persistencia, atomicidad, job, concurrencia, carreras y compensaciones
+(44 IT, PostgreSQL y Kafka reales):
+
+```bash
+bash scripts/remote-run.sh './mvnw -B verify -Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=CheckoutOverdueSagasIT,CheckoutTimeoutAtomicityIT,CheckoutTimeoutJobIT,CheckoutTimeoutConcurrencyIT,CheckoutTimeoutReplyRaceIT,CheckoutTimeoutIT,CheckoutTimeoutCompensationIT,CheckoutSagaStoreIT,CheckoutAtomicityIT,CheckoutReplyConcurrencyIT,CheckoutCompensationLogIT -Dspotbugs.skip -Dpmd.skip'
+```
+
+Resultado (2026-12-06, homelab): 44 IT en 11 clases, 0 fallos. La regresión de store, mapper y
+consumidores (`CheckoutSagaStoreIT`, `CheckoutAtomicityIT`, `CheckoutReplyConcurrencyIT`,
+`CheckoutCompensationLogIT`) conserva snapshot, CAS e idempotencia sin tocar contratos anteriores.
+Después se ejecutaron todos los IT de ordering e identity (675, 0 fallos) y, en Pagos, los dos IT
+reutilizados (13, 0 fallos): `PaymentCheckoutSilentIT` y `PaymentCheckoutCompensationIT`, sin
+código ni spec nuevos.
+
+Queda fuera de este change el IT de recuperación tras reinicio del orquestador (change 6), la
+entrada administrativa para relanzar COMPENSATION_STUCK y las vistas de soporte e historial.
+
+`verify-quality.sh --fast` en verde (specs 44/44 y trazabilidad completa, capa 1, unitarios y
+`SchemaIT`). El `--full` lo ejecuta PERSONA antes del PR.
+
 ## Resultados finales (2026-12-06, homelab)
 
 ### Suites y contratos
@@ -116,8 +217,9 @@ la ruta y del 201; los avisos de `REJECTED` no son errores.
 
 ### Límites conocidos
 
-Este paso no implementa ni declara recuperación automática tras reinicio ni timeouts de la SAGA;
-siguen siendo limitaciones conocidas del change 5. El inventario de producción de ordering,
-inventory y gateway no contiene callers de las clases retiradas, y `docs/architecture/workspace.dsl`
-no nombra componentes retirados. La ventana de zona protegida está cerrada; no se añadieron
-supresiones ni se editaron reglas, umbrales o baselines.
+Este paso del change 5 no implementa ni declara recuperación automática tras reinicio del
+orquestador; sigue siendo una limitación conocida del change 6. Los timeouts de la SAGA ya se
+disparan (sección «Timeouts de la SAGA»). El inventario de producción de ordering, inventory y
+gateway no contiene callers de las clases retiradas, y `docs/architecture/workspace.dsl` no nombra
+componentes retirados. La ventana de zona protegida está cerrada; no se añadieron supresiones ni se
+editaron reglas, umbrales o baselines.

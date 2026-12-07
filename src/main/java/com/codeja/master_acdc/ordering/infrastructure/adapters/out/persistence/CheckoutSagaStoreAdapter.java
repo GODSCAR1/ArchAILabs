@@ -40,6 +40,32 @@ public final class CheckoutSagaStoreAdapter implements CheckoutSagaStore {
   }
 
   @Override
+  public List<UUID> findOverdue(Instant now, int limit) {
+    return jdbc.query(
+        """
+        select id
+        from checkout_saga
+        where deadline is not null and deadline <= ?
+        order by deadline, id
+        limit ?
+        """,
+        (row, index) -> row.getObject("id", UUID.class),
+        Timestamp.from(now),
+        limit);
+  }
+
+  @Override
+  public Optional<StoredCheckoutSaga> loadOverdue(UUID sagaId, Instant now) {
+    return findDue(
+        "select "
+            + COLUMNS
+            + " from checkout_saga where id = ? and deadline is not null and deadline <= ?"
+            + " for update skip locked",
+        sagaId,
+        Timestamp.from(now));
+  }
+
+  @Override
   public int save(CheckoutSaga saga, int expectedVersion) {
     CheckoutSagaRow row = CheckoutSagaPersistenceMapper.toRow(saga);
     if (expectedVersion == 0) {
@@ -52,6 +78,12 @@ public final class CheckoutSagaStoreAdapter implements CheckoutSagaStore {
   private Optional<StoredCheckoutSaga> find(String sql, UUID identifier) {
     List<StoredCheckoutSaga> found =
         jdbc.query(sql, CheckoutSagaStoreAdapter::toStored, identifier);
+    return found.stream().findFirst();
+  }
+
+  private Optional<StoredCheckoutSaga> findDue(String sql, UUID identifier, Timestamp deadline) {
+    List<StoredCheckoutSaga> found =
+        jdbc.query(sql, CheckoutSagaStoreAdapter::toStored, identifier, deadline);
     return found.stream().findFirst();
   }
 
