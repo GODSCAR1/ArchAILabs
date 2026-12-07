@@ -7,7 +7,7 @@ Proporcionar un contrato de integración versionado de los eventos de Pedidos, c
 
 ### Requirement: Topic de Pedidos declarado por su productor
 
-ordering-service SHALL declarar `ordering.order-events` con seis particiones, clave contractual `orderId`, `retention.ms=-1`, sin eliminación por tamaño ni compactación. La documentación SHALL identificar productor, consumidores y los siete tipos, incluido OrderRejected. Los consumidores SHALL declarar sus DLT en su configuración propia, no en la declaración del topic del productor.
+ordering-service SHALL declarar `ordering.order-events` con seis particiones, clave contractual `orderId`, `retention.ms=-1`, sin eliminación por tamaño ni compactación. La documentación SHALL identificar productor, consumidores y los ocho tipos, incluido OrderCheckoutProgressed. Los consumidores SHALL declarar sus DLT en su configuración propia, no en la declaración del topic del productor.
 
 #### Scenario: Topic disponible con historial retenido
 - **WHEN** arranca ordering-service configurado contra un broker local disponible y se describe su topic
@@ -93,7 +93,7 @@ Los datos de los cinco tipos SHALL permitir conservar snapshots, estados, versio
 
 ### Requirement: Sobre versionado de los eventos de Pedidos
 
-Cada tipo SHALL tener esquema y ejemplo JSON en `api/events/`. El sobre SHALL requerir `eventId` y `orderId` UUID, `type`, `version` igual a 1, `occurredAt` con zona, `aggregateVersion` entero positivo y `payload`. `version` identifica el contrato; `aggregateVersion`, la transición, no un offset. Los seis tipos publicados SHALL conservarse y SHALL añadirse OrderRejected como séptimo tipo, sin declarar un tipo de importación.
+Cada tipo SHALL tener esquema y ejemplo JSON. El sobre SHALL requerir `eventId` y `orderId` UUID, `type`, `version` 1, `occurredAt` con zona, `aggregateVersion` entero positivo y `payload`. En los siete tipos previos, aggregateVersion identifica la transición del pedido; en OrderCheckoutProgressed conserva la versión observada del pedido, sin incrementarla. Su progreso SHALL ordenarse por sagaVersion y stepIndex. SHALL no declarar un tipo de importación.
 
 #### Scenario: Los seis tipos tienen contrato y ejemplo
 - **WHEN** se inspecciona esta versión del contrato
@@ -139,12 +139,12 @@ OrderRejected v1 SHALL conservar el sobre de Pedidos y requerir en payload `saga
 
 ### Requirement: Nuevo destino sin reescribir contratos publicados
 
-Los seis esquemas v1 anteriores SHALL permanecer intactos. REJECTED SHALL aparecer solo como destino fijo del nuevo esquema, no en sus estados de origen ni en los de esquemas anteriores. La sección de evolución de `docs/events.md` SHALL explicar esta excepción terminal y mantener la admisión de campos adicionales.
+Los siete esquemas v1 previos SHALL permanecer intactos al añadir el progreso. REJECTED SHALL seguir siendo solo destino fijo de OrderRejected, no estado de origen en contratos publicados. El nuevo evento de progreso SHALL no introducir destinos ni transiciones del pedido. La documentación SHALL mantener evolución aditiva y distinguir el vocabulario de SAGA.
 
 #### Scenario: Rechazo terminal no amplía los orígenes publicados
-- **WHEN** se comparan los esquemas de Pedidos con la versión anterior al cambio
-- **THEN** solo se añade el par OrderRejected y los seis esquemas anteriores siguen idénticos
-- **AND** el nuevo esquema admite los seis orígenes previos y fija REJECTED como destino
+- **WHEN** se comparan los contratos de ciclo de vida con la versión anterior a esta entrega
+- **THEN** los siete pares publicados permanecen idénticos y solo se añade el par de progreso
+- **AND** OrderRejected sigue admitiendo los seis orígenes previos y fijando REJECTED como destino, sin ampliar esos orígenes
 
 ### Requirement: Rechazo compatible con consumidores y productor activos
 
@@ -159,3 +159,40 @@ La documentación SHALL describir el productor activo de OrderRejected desde PEN
 - **WHEN** Catálogo, resumen, detalle y ventas diarias reciben un rechazo válido con campos adicionales en el sobre y contenido
 - **THEN** los cuatro lo aceptan conservando su interpretación vigente, sin consultas al productor ni cambios de contrato
 - **AND** el pedido y el stock no cambian por interpretar el rechazo; solo se actualizan las vistas de cada consumidor
+
+### Requirement: Contrato aditivo de progreso de compra
+
+OrderCheckoutProgressed v1 SHALL requerir sagaId, sagaVersion positiva, stepIndex no negativo, step cerrado, estado posterior y reintentos de 0 a 3 en payload. SHALL llevar motivo, compensación y plazo cuando correspondan al estado. SHALL admitir campos adicionales, sin importes, líneas ni datos personales en su producción. Los siete contratos previos SHALL permanecer intactos.
+
+#### Scenario: Progreso v1 valida sin infraestructura
+- **WHEN** se validan el esquema, ejemplo y eventos reales de cada paso
+- **THEN** conservan el sobre de Pedidos y el progreso requerido, con estado posterior, motivos y plazos coherentes
+- **AND** campos adicionales son admitidos; no se requiere broker ni almacenamiento
+
+#### Scenario: Progreso incompleto o vocabulario desconocido no valida
+- **WHEN** falta sagaId, sagaVersion, stepIndex, step, estado o reintentos, o son inválidos sus tipos, UUID, plazos, rangos o vocabulario
+- **THEN** la validación falla e identifica el campo incompatible
+- **AND** un motivo requerido ausente o null también falla y no se admite RESERVATION_CANCELLED como motivo interno
+
+#### Scenario: Nuevo contrato no reescribe los siete anteriores
+- **WHEN** se compara el conjunto contractual con el previo al despliegue
+- **THEN** solo se añade el par de OrderCheckoutProgressed y los siete pares publicados permanecen idénticos
+- **AND** la documentación distingue versión de contrato, versión observada de pedido y orden del progreso, sin prometer aumentar ETag por un paso de SAGA
+
+### Requirement: Vocabulario cerrado de pasos y recuperación
+
+step SHALL admitir CHECKOUT_STARTED, STOCK_RESERVED, STOCK_REJECTED, PAYMENT_CAPTURED, PAYMENT_DECLINED, INVENTORY_TIMEOUT, PAYMENT_TIMEOUT, REFUND_STARTED, RELEASE_STARTED, PAYMENT_REFUNDED, STOCK_RELEASED, COMPENSATION_RETRIED, COMPENSATION_STUCK y COMPENSATION_RELAUNCHED. SHALL no expresar un envío de compensación como confirmación del participante.
+
+#### Scenario: Inicio y recuperación se distinguen de su confirmación
+- **WHEN** una compra inicia una compensación, la reintenta, agota su presupuesto, se relanza y recibe su confirmación
+- **THEN** los eventos distinguen inicio, reintento automático, atasco, relanzamiento y PAYMENT_REFUNDED o STOCK_RELEASED
+- **AND** cada paso conserva su estado posterior y motivo original sin afirmar que se confirmó un efecto antes de recibir su respuesta
+
+### Requirement: Consumidores compatibles antes del productor
+
+El consumidor de detalle SHALL interpretar el progreso. Resumen, ventas diarias y ventas de Catálogo SHALL aceptar el nuevo tipo v1 sin modificar su contenido ni enviarlo al DLT. La compatibilidad SHALL demostrarse antes de activar el productor, sin introducir consultas al productor ni cambios de stock.
+
+#### Scenario: Cuatro consumidores aceptan el progreso aditivo
+- **WHEN** los cuatro consumidores reciben el ejemplo nuevo, también con campos adicionales y duplicado
+- **THEN** detalle conserva historia y progreso una sola vez; resumen, ventas diarias y ventas de Catálogo permanecen idénticos
+- **AND** ninguno envía el evento válido al DLT y pedido y stock no cambian por consumirlo
