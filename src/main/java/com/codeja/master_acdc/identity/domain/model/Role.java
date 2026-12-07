@@ -12,6 +12,7 @@ public enum Role {
           "stock:reserve",
           "order:read-any",
           "order:refund",
+          "order:retry-compensation",
           "user:read",
           "user:manage"));
 

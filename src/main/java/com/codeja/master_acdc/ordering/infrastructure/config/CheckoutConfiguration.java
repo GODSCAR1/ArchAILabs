@@ -1,19 +1,24 @@
 package com.codeja.master_acdc.ordering.infrastructure.config;
 
 import com.codeja.master_acdc.ordering.application.CheckoutCommandProcessor;
+import com.codeja.master_acdc.ordering.application.CheckoutContext;
 import com.codeja.master_acdc.ordering.application.HandleCheckoutReplyService;
+import com.codeja.master_acdc.ordering.application.RetryCheckoutCompensationService;
 import com.codeja.master_acdc.ordering.application.StartCheckoutService;
 import com.codeja.master_acdc.ordering.application.port.HandleCheckoutReplyUseCase;
+import com.codeja.master_acdc.ordering.application.port.RetryCheckoutCompensationUseCase;
 import com.codeja.master_acdc.ordering.application.port.StartCheckoutUseCase;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutPolicy;
 import com.codeja.master_acdc.ordering.domain.port.CheckoutSagaStore;
 import com.codeja.master_acdc.ordering.domain.port.EnqueueCheckoutCommands;
 import com.codeja.master_acdc.ordering.domain.port.OrderRepository;
+import com.codeja.master_acdc.ordering.domain.port.PublishCheckoutEvents;
 import com.codeja.master_acdc.ordering.domain.port.PublishOrderEvents;
 import com.codeja.master_acdc.ordering.domain.port.ReportCheckoutCompensationStuck;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging.CheckoutRepliesListener;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging.CheckoutReplyMessage;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging.KafkaConsumerFailureHandling;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.in.web.AuthorizedRetryCheckoutCompensationUseCase;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.CheckoutCommandKafkaRelay;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.OrderEventsDeadLetters;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.ScheduledCheckoutCommandRelay;
@@ -115,14 +120,25 @@ public class CheckoutConfiguration {
   }
 
   @Bean
-  StartCheckoutUseCase startCheckoutUseCase(
+  StartCheckoutDependencies startCheckoutDependencies(
       CheckoutSagaStore store,
       EnqueueCheckoutCommands commands,
       OrderRepository orders,
       CheckoutContext context,
-      PlatformTransactionManager manager) {
+      PublishCheckoutEvents checkoutEvents) {
+    return new StartCheckoutDependencies(store, commands, orders, context, checkoutEvents);
+  }
+
+  @Bean
+  StartCheckoutUseCase startCheckoutUseCase(
+      StartCheckoutDependencies dependencies, PlatformTransactionManager manager) {
     StartCheckoutService service =
-        new StartCheckoutService(store, commands, orders, context.policy(), context.clock());
+        new StartCheckoutService(
+            dependencies.store(),
+            dependencies.commands(),
+            dependencies.orders(),
+            dependencies.context(),
+            dependencies.checkoutEvents());
     return new TransactionalStartCheckout(service, new TransactionTemplate(manager));
   }
 
@@ -130,10 +146,26 @@ public class CheckoutConfiguration {
   HandleCheckoutReplyUseCase handleCheckoutReplyUseCase(
       CheckoutSagaStore store,
       CheckoutCommandProcessor processor,
+      PublishCheckoutEvents checkoutEvents,
       Clock clock,
       PlatformTransactionManager manager) {
-    HandleCheckoutReplyService service = new HandleCheckoutReplyService(store, processor, clock);
+    HandleCheckoutReplyService service =
+        new HandleCheckoutReplyService(store, processor, checkoutEvents, clock);
     return new TransactionalHandleCheckoutReply(service, new TransactionTemplate(manager));
+  }
+
+  @Bean
+  RetryCheckoutCompensationUseCase retryCheckoutCompensationUseCase(
+      CheckoutSagaStore store,
+      CheckoutCommandProcessor processor,
+      PublishCheckoutEvents checkoutEvents,
+      Clock clock,
+      PlatformTransactionManager manager) {
+    RetryCheckoutCompensationUseCase service =
+        new RetryCheckoutCompensationService(store, processor, checkoutEvents, clock);
+    RetryCheckoutCompensationUseCase transactional =
+        new TransactionalRetryCheckoutCompensation(service, new TransactionTemplate(manager));
+    return new AuthorizedRetryCheckoutCompensationUseCase(transactional);
   }
 
   @Bean
@@ -205,4 +237,9 @@ public class CheckoutConfiguration {
   }
 }
 
-record CheckoutContext(CheckoutPolicy policy, Clock clock) {}
+record StartCheckoutDependencies(
+    CheckoutSagaStore store,
+    EnqueueCheckoutCommands commands,
+    OrderRepository orders,
+    CheckoutContext context,
+    PublishCheckoutEvents checkoutEvents) {}

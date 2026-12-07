@@ -494,3 +494,33 @@ raíz/servicios correctos. No sustituye los IT anteriores ni el gate `--full`.
 
 `--full`, creación del script, comprobación de Compose y drill siguen pendientes de PERSONA.
 No se archiva ni sincroniza este change desde el agente.
+
+## Historial de compra y soporte (change 6b)
+
+El detalle del pedido proyecta el nuevo evento `OrderCheckoutProgressed` v1 junto a su historia.
+Sobre esa misma vista se exponen dos operaciones: `GET /api/orders/{id}/support` (SUPPORT y
+ADMIN) y `POST /api/orders/{id}/checkout/compensation-retry` (solo ADMIN, permiso
+`order:retry-compensation`). El cliente solo gana `rejectionReason` en el detalle de un pedido
+rechazado; no ve datos de la SAGA.
+
+### Límites conocidos
+
+- **Consistencia eventual.** El GET de soporte devuelve el último progreso proyectado, no el
+  estado vivo de la SAGA. El POST decide exclusivamente con `checkout_saga`. El `Location` del
+  202 apunta a la vista de soporte, pero no promete que esa vista ya refleje el relanzamiento.
+  Una vista incompleta responde 503 `order-projection-pending` con `Retry-After: 1`, nunca un
+  esqueleto con 200.
+- **Historia anterior incompleta.** Los pedidos previos al productor no tienen pasos de compra y
+  no se inventan: `saga: null` significa «sin información proyectada», no «no existe compra».
+  Las entradas antiguas se devuelven como `legacy: true` con su estado y fecha originales. Un
+  atasco anterior sin evento puede relanzarse por POST, y a partir de ahí se proyecta.
+- **Crecimiento de la historia.** Cada paso de la SAGA añade una entrada al documento de
+  detalle. Se mantiene el límite operativo previo (16 MB por documento en Mongo), sin recortar
+  ni paginar. Si el volumen real lo exige, cambiar el modelo necesita una decisión humana.
+- **Rollback del binario.** Los consumidores se desplegaron antes que el productor. Volver a un
+  binario anterior deja el progreso congelado en la vista, pero no borra eventos.
+- **Precisión decimal del sobre.** El consumidor genérico construía el `payload` como
+  `JsonNode` con `double`, y `99999999999999999.99` llegaba como `1.0E17`. Se corrigió con un
+  deserializador local del campo `payload` (`OrderEventPayloadDeserializer`), sin cambiar la
+  configuración del consumidor. Las versiones del sobre se leen como enteros estrictos: no se
+  truncan fracciones.

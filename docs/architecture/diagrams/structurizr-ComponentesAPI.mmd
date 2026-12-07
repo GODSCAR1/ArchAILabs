@@ -21,7 +21,7 @@ graph LR
 
         13["<div style='font-weight: bold'>Inventario</div><div style='font-size: 70%; margin-top: 0px'>[Component: Java / Spring]</div><div style='font-size: 80%; margin-top:10px'>Saldos y reservas de stock.</div>"]
         style 13 fill:#ffffff,stroke:#444444,color:#444444
-        14["<div style='font-weight: bold'>Pedidos</div><div style='font-size: 70%; margin-top: 0px'>[Component: Java / Spring]</div><div style='font-size: 80%; margin-top:10px'>Ciclo versionado del pedido;<br />incluye pagos y riesgo,<br />historial append-only y<br />outbox de confirmación con su<br />relay.</div>"]
+        14["<div style='font-weight: bold'>Pedidos</div><div style='font-size: 70%; margin-top: 0px'>[Component: Java / Spring]</div><div style='font-size: 80%; margin-top:10px'>Ciclo versionado del pedido;<br />incluye pagos y riesgo,<br />historial append-only, outbox<br />de eventos, SAGA de checkout<br />con su outbox de comandos y<br />relay.</div>"]
         style 14 fill:#ffffff,stroke:#444444,color:#444444
         15["<div style='font-weight: bold'>Precios y promociones</div><div style='font-size: 70%; margin-top: 0px'>[Component: Java]</div><div style='font-size: 80%; margin-top:10px'>Cálculo de importes y gestión<br />de promociones.</div>"]
         style 15 fill:#ffffff,stroke:#444444,color:#444444
@@ -35,7 +35,7 @@ graph LR
       style 18 fill:#ffffff,stroke:#444444,color:#444444
       19["<div style='font-weight: bold'>Servicio de catálogo</div><div style='font-size: 70%; margin-top: 0px'>[Container: Spring Boot 4.1.1, Java 25]</div><div style='font-size: 80%; margin-top:10px'>Productos, precios de venta y<br />disponibilidad visible.</div>"]
       style 19 fill:#ffffff,stroke:#444444,color:#444444
-      20["<div style='font-weight: bold'>Servicio de pagos</div><div style='font-size: 70%; margin-top: 0px'>[Container: Spring Boot 4.1.1, Java 25]</div><div style='font-size: 80%; margin-top:10px'>Simula la autorización de la<br />pasarela y conserva sus<br />resultados idempotentes.</div>"]
+      20["<div style='font-weight: bold'>Servicio de pagos</div><div style='font-size: 70%; margin-top: 0px'>[Container: Spring Boot 4.1.1, Java 25]</div><div style='font-size: 80%; margin-top:10px'>Simula la autorización y el<br />cobro de la pasarela, anula<br />el checkout y conserva sus<br />resultados idempotentes.</div>"]
       style 20 fill:#ffffff,stroke:#444444,color:#444444
       21[("<div style='font-weight: bold'>PostgreSQL</div><div style='font-size: 70%; margin-top: 0px'>[Container: PostgreSQL 17]</div><div style='font-size: 80%; margin-top:10px'>Guarda pedidos, intentos,<br />saldos, cuentas y<br />autorizaciones de la pasarela<br />en esquemas propios.</div>")]
       style 21 fill:#ffffff,stroke:#444444,color:#444444
@@ -45,28 +45,29 @@ graph LR
       style 24 fill:#ffffff,stroke:#444444,color:#444444
       25[("<div style='font-weight: bold'>Archivos locales</div><div style='font-size: 70%; margin-top: 0px'>[Container: Sistema de archivos local]</div><div style='font-size: 80%; margin-top:10px'>Contiene archivos de<br />exportación que lee exports.</div>")]
       style 25 fill:#ffffff,stroke:#444444,color:#444444
-      26["<div style='font-weight: bold'>Kafka</div><div style='font-size: 70%; margin-top: 0px'>[Container: Apache Kafka 4.2.1]</div><div style='font-size: 80%; margin-top:10px'>Conserva indefinidamente el<br />historial de pedidos<br />ordering.order-events, sin<br />compactación.</div>"]
+      26["<div style='font-weight: bold'>Kafka</div><div style='font-size: 70%; margin-top: 0px'>[Container: Apache Kafka 4.2.1]</div><div style='font-size: 80%; margin-top:10px'>Conserva el historial<br />indefinido de pedidos y los<br />canales operativos del<br />checkout con retención de<br />siete días.</div>"]
       style 26 fill:#ffffff,stroke:#444444,color:#444444
     end
 
     1-- "<div>Accede a la tienda</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->18
     2-- "<div>Gestiona el catálogo</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->18
     6-- "<div>Atiende pedidos</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->18
-    7-- "<div>Gestiona cuentas</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->18
+    7-- "<div>Gestiona cuentas y recupera<br />compras</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->18
     18-- "<div>Reenvía consultas y cambios<br />de productos</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->19
     18-- "<div>Reenvía peticiones de pago</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->20
     18-- "<div>Obtiene claves públicas JWKS</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->16
+    18-- "<div>Reenvía la creación, consulta<br />y cancelación de pedidos</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->14
     1-- "<div>Busca productos y consulta<br />fichas</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->19
     1-- "<div>Se registra, inicia sesión y<br />renueva su sesión</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->16
-    1-- "<div>Crea, consulta, confirma y<br />cancela sus pedidos</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->14
+    1-- "<div>Crea, consulta y cancela sus<br />pedidos</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->14
     2-- "<div>Gestiona productos y precios</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->19
     2-- "<div>Reserva stock</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->13
-    6-- "<div>Consulta cualquier pedido y<br />solicita reembolsos</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->14
+    6-- "<div>Consulta pedidos e historial<br />de compra y solicita<br />reembolsos</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->14
+    7-- "<div>Consulta historial y relanza<br />compensaciones atascadas</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->14
     7-- "<div>Gestiona cuentas</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->16
     7-- "<div>Descarga exportaciones</div><div style='font-size: 70%'>[HTTP]</div>" -->17
-    14-- "<div>Consulta precios al confirmar<br />y captura nombres al crear,<br />con JWT del usuario</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->19
-    14-- "<div>Reserva stock</div><div style='font-size: 70%'>[InventoryFacade.reserve (puerto publicado)]</div>" -->13
-    14-- "<div>Libera stock desde<br />OrderCancelledListener</div><div style='font-size: 70%'>[InventoryFacade.release (puerto publicado; evento Spring interno)]</div>" -->13
+    14-- "<div>Fija precios al crear (antes<br />de la transacción) y captura<br />nombres, con JWT del usuario</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->19
+    14-- "<div>Libera stock legado sin<br />compra desde<br />OrderCancelledListener</div><div style='font-size: 70%'>[InventoryFacade.release (puerto publicado; evento Spring interno)]</div>" -->13
     14-- "<div>Calcula el subtotal</div><div style='font-size: 70%'>[Shared kernel OrderPricing, PricingOrder y PricingLine]</div>" -->15
     16-- "<div>Implementa el actor actual</div><div style='font-size: 70%'>[CurrentOrderActor (puerto publicado)]</div>" -->14
     16-- "<div>Registra clientes</div><div style='font-size: 70%'>[CustomerRegistrationFacade.register (puerto publicado)]</div>" -->14
@@ -74,18 +75,20 @@ graph LR
     14-- "<div>Proyecta historial en<br />resúmenes/detalles y ventas<br />brutas diarias; sirve<br />consultas sin leer agregados</div><div style='font-size: 70%'>[Protocolo MongoDB]</div>" -->22
     19-- "<div>Obtiene claves públicas JWKS</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->16
     13-- "<div>Lee y escribe saldos,<br />versión, outbox de stock,<br />reservas de checkout y<br />respuestas durables</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->21
-    14-- "<div>Lee y escribe pedidos,<br />versiones, intentos e<br />historial; el relay publica<br />solo outbox_event</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->21
+    14-- "<div>Lee y escribe pedidos,<br />versiones, intentos,<br />historial, checkout_saga y<br />checkout_command_outbox</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->21
     16-- "<div>Lee y escribe cuentas y<br />tokens</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->21
     16-- "<div>Lee y publica versiones de<br />sesión</div><div style='font-size: 70%'>[RESP]</div>" -->24
     17-- "<div>Lee archivos de exportación</div><div style='font-size: 70%'>[Sistema de archivos]</div>" -->25
-    14-- "<div>Solicita autorización de pago<br />con JWT del usuario</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->20
-    20-- "<div>Registra autorizaciones en su<br />esquema</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->21
+    20-- "<div>Registra autorizaciones,<br />pagos del checkout y su<br />outbox en su esquema</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->21
     20-- "<div>Obtiene claves públicas JWKS</div><div style='font-size: 70%'>[HTTP/JSON]</div>" -->16
+    20-- "<div>Consume<br />payments.checkout-commands y<br />publica respuestas y DLT del<br />checkout</div><div style='font-size: 70%'>[Protocolo Kafka]</div>" -->26
     14-- "<div>Declara y administra el topic<br />ordering.order-events</div><div style='font-size: 70%'>[Protocolo Kafka]</div>" -->26
     14-- "<div>Publica los eventos<br />pendientes del historial con<br />clave orderId y entrega al<br />menos una vez</div><div style='font-size: 70%'>[Protocolo Kafka]</div>" -->26
     13-- "<div>Declara y publica<br />inventory.stock-levels con<br />saldo absoluto, versión y<br />clave productId</div><div style='font-size: 70%'>[Protocolo Kafka]</div>" -->26
     26-- "<div>Consume<br />inventory.checkout-commands<br />con el grupo<br />inventory-checkout</div><div style='font-size: 70%'>[Protocolo Kafka]</div>" -->13
     13-- "<div>Publica las respuestas<br />durables en<br />ordering.checkout-replies con<br />clave sagaId</div><div style='font-size: 70%'>[Protocolo Kafka]</div>" -->26
+    26-- "<div>Consume<br />ordering.checkout-replies con<br />el grupo<br />checkout-orchestrator</div><div style='font-size: 70%'>[Protocolo Kafka]</div>" -->14
+    14-- "<div>Declara<br />ordering.checkout-replies y<br />su DLT y publica comandos<br />desde checkout_command_outbox<br />con clave sagaId</div><div style='font-size: 70%'>[Protocolo Kafka]</div>" -->26
     19-- "<div>Consume<br />inventory.stock-levels con el<br />grupo catalog-service-stock</div><div style='font-size: 70%'>[Protocolo Kafka]</div>" -->26
 
   end

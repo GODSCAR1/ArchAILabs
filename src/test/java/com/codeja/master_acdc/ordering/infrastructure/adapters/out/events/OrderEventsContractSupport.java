@@ -177,6 +177,7 @@ abstract class OrderEventsContractSupport {
   private static Map<String, String> allContracts() {
     Map<String, String> contracts = new LinkedHashMap<>(contracts());
     contracts.put(REJECTED.getKey(), REJECTED.getValue());
+    contracts.put("OrderCheckoutProgressed", "order-checkout-progressed.v1");
     return contracts;
   }
 }

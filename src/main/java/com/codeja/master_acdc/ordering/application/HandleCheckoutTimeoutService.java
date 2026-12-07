@@ -7,6 +7,7 @@ import com.codeja.master_acdc.ordering.domain.checkout.CheckoutSnapshot;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutTimeout;
 import com.codeja.master_acdc.ordering.domain.checkout.StoredCheckoutSaga;
 import com.codeja.master_acdc.ordering.domain.port.CheckoutSagaStore;
+import com.codeja.master_acdc.ordering.domain.port.PublishCheckoutEvents;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -19,12 +20,17 @@ public final class HandleCheckoutTimeoutService implements HandleCheckoutTimeout
 
   private final CheckoutSagaStore store;
   private final CheckoutCommandProcessor processor;
+  private final PublishCheckoutEvents checkoutEvents;
   private final Clock clock;
 
   public HandleCheckoutTimeoutService(
-      CheckoutSagaStore store, CheckoutCommandProcessor processor, Clock clock) {
+      CheckoutSagaStore store,
+      CheckoutCommandProcessor processor,
+      PublishCheckoutEvents checkoutEvents,
+      Clock clock) {
     this.store = store;
     this.processor = processor;
+    this.checkoutEvents = checkoutEvents;
     this.clock = clock;
   }
 
@@ -48,7 +54,11 @@ public final class HandleCheckoutTimeoutService implements HandleCheckoutTimeout
     if (before.equals(saga.snapshot()) && commands.isEmpty()) {
       return;
     }
-    store.save(saga, stored.version());
+    int version = store.save(saga, stored.version());
     processor.apply(saga, commands, now);
+    var events = saga.pullEvents();
+    if (!events.isEmpty()) {
+      checkoutEvents.publish(events, version);
+    }
   }
 }

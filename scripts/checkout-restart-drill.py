@@ -37,7 +37,8 @@ INITIAL_STOCK = 10
 def prepare_environment():
     """Credenciales desechables del drill, generadas una vez y reutilizadas."""
     STATE.mkdir(mode=0o700, exist_ok=True)
-    os.chmod(STATE, 0o700)
+    if STATE.stat().st_mode & 0o077:
+        sys.exit(f"{STATE} es accesible por otros usuarios: ejecuta chmod 700 {STATE} y repite.")
     env_file = STATE / "env.json"
     if not env_file.exists():
         values = {

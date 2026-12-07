@@ -37,6 +37,18 @@ class OrderRejectedProjectionIT extends OrderProjectionTestSupport {
         .doesNotContainKeys("reason", "sagaId");
     assertThat(historyStatuses()).containsExactlyInAnyOrder("PENDING", "REJECTED");
     assertThat(historyEntry("REJECTED").getDate("at").toInstant()).isEqualTo(AT.plusSeconds(2));
+    assertThat(detail.get("rejection", Document.class))
+        .containsEntry("reason", "INSUFFICIENT_STOCK")
+        .containsEntry("aggregateVersion", 2);
+    var rejectionHistory =
+        detail.getList("eventHistory", Document.class).stream()
+            .filter(entry -> "OrderRejected".equals(entry.getString("type")))
+            .toList();
+    assertThat(rejectionHistory).hasSize(1);
+    var metadata = rejectionHistory.getFirst().get("rejection", Document.class);
+    assertThat(metadata.get("sagaId"))
+        .isEqualTo(detail.get("rejection", Document.class).get("sagaId"));
+    assertThat(metadata.getString("reason")).isEqualTo("INSUFFICIENT_STOCK");
     assertThat(orders()).isEqualTo(ordersBefore);
     assertThat(stock()).isEqualTo(stockBefore);
     assertThat(awaitDlt(id.toString(), Duration.ofSeconds(2))).isEmpty();

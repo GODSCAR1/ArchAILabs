@@ -7,6 +7,7 @@ import com.codeja.master_acdc.ordering.domain.checkout.CheckoutSaga;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutSnapshot;
 import com.codeja.master_acdc.ordering.domain.checkout.StoredCheckoutSaga;
 import com.codeja.master_acdc.ordering.domain.port.CheckoutSagaStore;
+import com.codeja.master_acdc.ordering.domain.port.PublishCheckoutEvents;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -15,12 +16,17 @@ import java.util.List;
 public final class HandleCheckoutReplyService implements HandleCheckoutReplyUseCase {
   private final CheckoutSagaStore store;
   private final CheckoutCommandProcessor processor;
+  private final PublishCheckoutEvents checkoutEvents;
   private final Clock clock;
 
   public HandleCheckoutReplyService(
-      CheckoutSagaStore store, CheckoutCommandProcessor processor, Clock clock) {
+      CheckoutSagaStore store,
+      CheckoutCommandProcessor processor,
+      PublishCheckoutEvents checkoutEvents,
+      Clock clock) {
     this.store = store;
     this.processor = processor;
+    this.checkoutEvents = checkoutEvents;
     this.clock = clock;
   }
 
@@ -37,8 +43,16 @@ public final class HandleCheckoutReplyService implements HandleCheckoutReplyUseC
     if (before.equals(saga.snapshot()) && commands.isEmpty()) {
       return;
     }
-    store.save(saga, stored.version());
+    int version = store.save(saga, stored.version());
+    publish(saga, version);
     processor.apply(saga, commands, clock.instant());
+  }
+
+  private void publish(CheckoutSaga saga, int version) {
+    var events = saga.pullEvents();
+    if (!events.isEmpty()) {
+      checkoutEvents.publish(events, version);
+    }
   }
 
   private static void apply(CheckoutReply reply, CheckoutSaga saga, Instant now) {

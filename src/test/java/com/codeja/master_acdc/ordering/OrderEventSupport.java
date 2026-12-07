@@ -116,10 +116,10 @@ abstract class OrderEventSupport extends CheckoutSupport {
     return jdbc.query(
         """
         select aggregate_version, event_type, payload::text from outbox_event
-        where aggregate_id = ? order by aggregate_version
+        where aggregate_id = ? and event_type not like 'order.checkout-progressed.%'
+        order by aggregate_version, id
         """,
-        (rs, index) -> new EventRow(rs.getInt(1), rs.getString(2), rs.getString(3)),
-        id);
+        (rs, index) -> new EventRow(rs.getInt(1), rs.getString(2), rs.getString(3)), id);
   }
 
   void assertHistory(UUID id, String... types) {

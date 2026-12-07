@@ -12,6 +12,8 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 class OrderProjectionEventMapperTest {
   private static final Instant AT = Instant.parse("2026-12-03T10:15:30Z");
@@ -85,6 +87,25 @@ class OrderProjectionEventMapperTest {
   }
 
   @Test
+  void should_preserve_all_decimal_digits_when_deserializing_confirmation_payload() {
+    var json = JsonMapper.builder().build();
+    String source =
+        """
+        {
+          "eventId": "3bbf34f2-a3b8-48e3-9a48-447c406e78b2",
+          "type": "OrderConfirmed",
+          "version": 1,
+          "occurredAt": "2026-12-07T10:15:30Z",
+          "orderId": "1f0a0fbb-2f6a-4b6e-9b42-6f6c2b8f5c11",
+          "aggregateVersion": 2,
+          "payload": {"fixedAmount": 99999999999999999.99}
+        }
+        """;
+    assertThat(map(json.readValue(source, OrderEventMessage.class)).fixedAmount())
+        .contains("99999999999999999.99");
+  }
+
+  @Test
   @DisplayName("El reembolso conserva el estado previo")
   void should_keep_previous_state_when_refund_arrives() {
     OrderProjectionEvent event = transition("OrderRefunded", 6);
@@ -142,8 +163,9 @@ class OrderProjectionEventMapperTest {
             AT,
             message.orderId(),
             1,
-            new OrderEventMessage.Payload(
-                CUSTOMER, "Ana", AT.plusSeconds(1), null, null, null, lines()));
+            jsonPayload(
+                new OrderEventMessage.Payload(
+                    CUSTOMER, "Ana", AT.plusSeconds(1), null, null, null, lines())));
     assertRejected("invalid-placed-snapshot", mismatched);
   }
 
@@ -206,7 +228,8 @@ class OrderProjectionEventMapperTest {
         occurredAt,
         ORDER,
         aggregateVersion,
-        new OrderEventMessage.Payload(CUSTOMER, "Ana", occurredAt, null, null, null, lines));
+        jsonPayload(
+            new OrderEventMessage.Payload(CUSTOMER, "Ana", occurredAt, null, null, null, lines)));
   }
 
   private OrderEventMessage versioned(OrderEventMessage message, int version) {
@@ -220,10 +243,15 @@ class OrderProjectionEventMapperTest {
         message.payload());
   }
 
-  private OrderEventMessage.Payload payload(
+  private JsonNode payload(
       int version, BigDecimal fixedAmount, List<OrderEventMessage.Line> lines) {
-    return new OrderEventMessage.Payload(
-        CUSTOMER, "Ana", version == 1 ? AT : null, "PAYING", "PAID", fixedAmount, lines);
+    return jsonPayload(
+        new OrderEventMessage.Payload(
+            CUSTOMER, "Ana", version == 1 ? AT : null, "PAYING", "PAID", fixedAmount, lines));
+  }
+
+  private static JsonNode jsonPayload(OrderEventMessage.Payload payload) {
+    return JsonMapper.builder().build().valueToTree(payload);
   }
 
   private List<OrderEventMessage.Line> lines() {

@@ -31,8 +31,7 @@ class GetOrderDetailServiceTest {
             id,
             OrderStatus.PAID,
             List.of(new OrderDetailWithNames.Line(UUID.randomUUID(), 2, "Capturado")),
-            3,
-            true);
+            new OrderDetailWithNames.Metadata(3, true, java.util.Optional.empty()));
     when(orders.findVisibleById(id, scope)).thenReturn(Optional.of(detail));
     assertThat(service.get(id, scope, null)).isEqualTo(detail);
     assertThat(service.get(id, scope, "3")).isEqualTo(detail);

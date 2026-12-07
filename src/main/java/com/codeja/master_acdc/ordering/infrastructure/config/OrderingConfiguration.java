@@ -5,15 +5,18 @@ import com.codeja.master_acdc.ordering.api.CurrentOrderActor;
 import com.codeja.master_acdc.ordering.application.CancelOrderService;
 import com.codeja.master_acdc.ordering.application.CreateOrderService;
 import com.codeja.master_acdc.ordering.application.GetOrderDetailService;
+import com.codeja.master_acdc.ordering.application.GetOrderSupportService;
 import com.codeja.master_acdc.ordering.application.ListOrdersByStatusService;
 import com.codeja.master_acdc.ordering.application.PrepareOrderService;
 import com.codeja.master_acdc.ordering.application.RefundOrderService;
 import com.codeja.master_acdc.ordering.application.port.CancelOrderUseCase;
 import com.codeja.master_acdc.ordering.application.port.CreateOrderUseCase;
 import com.codeja.master_acdc.ordering.application.port.GetOrderDetailUseCase;
+import com.codeja.master_acdc.ordering.application.port.GetOrderSupportUseCase;
 import com.codeja.master_acdc.ordering.application.port.ListOrdersByStatusUseCase;
 import com.codeja.master_acdc.ordering.application.port.OrderDetailsQuery;
 import com.codeja.master_acdc.ordering.application.port.OrderSummaryQuery;
+import com.codeja.master_acdc.ordering.application.port.OrderSupportQuery;
 import com.codeja.master_acdc.ordering.application.port.PlacePreparedOrderUseCase;
 import com.codeja.master_acdc.ordering.application.port.RefundOrderUseCase;
 import com.codeja.master_acdc.ordering.application.port.StartCheckoutUseCase;
@@ -22,10 +25,12 @@ import com.codeja.master_acdc.ordering.domain.port.FindCustomerName;
 import com.codeja.master_acdc.ordering.domain.port.FindProductNames;
 import com.codeja.master_acdc.ordering.domain.port.OrderAmountCalculator;
 import com.codeja.master_acdc.ordering.domain.port.OrderRepository;
+import com.codeja.master_acdc.ordering.domain.port.PublishCheckoutEvents;
 import com.codeja.master_acdc.ordering.domain.port.PublishOrderEvents;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.web.AuthorizedCancelOrderUseCase;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.web.AuthorizedCreateOrderUseCase;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.web.AuthorizedGetOrderDetailUseCase;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.in.web.AuthorizedGetOrderSupportUseCase;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.web.AuthorizedListOrdersByStatusUseCase;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.web.AuthorizedRefundOrderUseCase;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.web.OrderActorResolver;
@@ -33,6 +38,7 @@ import com.codeja.master_acdc.ordering.infrastructure.adapters.out.catalog.Catal
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.catalog.CatalogOrderAmountCalculator;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.catalog.CatalogProductNamesAdapter;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.catalog.CatalogProductsClient;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.out.events.CheckoutEventsOutboxAdapter;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.events.OrderEventsAdapter;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.inventory.OrderCancelledListener;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.CustomerNameJdbcAdapter;
@@ -132,6 +138,16 @@ public class OrderingConfiguration {
   public PublishOrderEvents orderEvents(
       ApplicationEventPublisher applicationEventPublisher, JdbcTemplate jdbc) {
     return new OrderEventsAdapter(applicationEventPublisher, jdbc);
+  }
+
+  @Bean
+  public PublishCheckoutEvents publishCheckoutEvents(JdbcTemplate jdbc) {
+    return new CheckoutEventsOutboxAdapter(jdbc);
+  }
+
+  @Bean
+  public GetOrderSupportUseCase getOrderSupportUseCase(OrderSupportQuery views) {
+    return new AuthorizedGetOrderSupportUseCase(new GetOrderSupportService(views));
   }
 
   @Bean

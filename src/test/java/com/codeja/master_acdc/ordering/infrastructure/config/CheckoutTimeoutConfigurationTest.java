@@ -26,6 +26,9 @@ class CheckoutTimeoutConfigurationTest {
   private static final UUID SAGA = UUID.fromString("11111111-1111-1111-1111-111111111111");
   private static final CheckoutSagaStore STORE = mock(CheckoutSagaStore.class);
   private static final CheckoutCommandProcessor PROCESSOR = mock(CheckoutCommandProcessor.class);
+  private static final com.codeja.master_acdc.ordering.domain.port.PublishCheckoutEvents
+      CHECKOUT_EVENTS =
+          mock(com.codeja.master_acdc.ordering.domain.port.PublishCheckoutEvents.class);
 
   @Test
   @DisplayName("Propiedades de producción configuran la cadencia")
@@ -103,7 +106,11 @@ class CheckoutTimeoutConfigurationTest {
     HandleCheckoutTimeoutUseCase useCase =
         new CheckoutTimeoutConfiguration()
             .handleCheckoutTimeoutUseCase(
-                store, PROCESSOR, Clock.systemUTC(), new RecordingTransactionManager());
+                store,
+                PROCESSOR,
+                CHECKOUT_EVENTS,
+                Clock.systemUTC(),
+                new RecordingTransactionManager());
     CheckoutTimeoutJob job = new CheckoutTimeoutConfiguration().checkoutTimeoutJob(useCase);
 
     job.runOnce();
@@ -114,7 +121,8 @@ class CheckoutTimeoutConfigurationTest {
 
   private static HandleCheckoutTimeoutUseCase useCase(PlatformTransactionManager manager) {
     return new CheckoutTimeoutConfiguration()
-        .handleCheckoutTimeoutUseCase(STORE, PROCESSOR, Clock.systemUTC(), manager);
+        .handleCheckoutTimeoutUseCase(
+            STORE, PROCESSOR, CHECKOUT_EVENTS, Clock.systemUTC(), manager);
   }
 
   private static List<String> jobProperties(Properties properties) {

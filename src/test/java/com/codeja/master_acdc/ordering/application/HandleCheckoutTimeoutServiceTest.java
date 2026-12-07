@@ -28,6 +28,7 @@ import com.codeja.master_acdc.ordering.domain.checkout.CompensationStep;
 import com.codeja.master_acdc.ordering.domain.checkout.StoredCheckoutSaga;
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
 import com.codeja.master_acdc.ordering.domain.port.CheckoutSagaStore;
+import com.codeja.master_acdc.ordering.domain.port.PublishCheckoutEvents;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
@@ -66,6 +67,7 @@ class HandleCheckoutTimeoutServiceTest {
 
   private final CheckoutSagaStore store = mock(CheckoutSagaStore.class);
   private final CheckoutCommandProcessor processor = mock(CheckoutCommandProcessor.class);
+  private final PublishCheckoutEvents checkoutEvents = mock(PublishCheckoutEvents.class);
 
   @Test
   @DisplayName("Búsqueda acotada y estable de vencidas")
@@ -219,6 +221,7 @@ class HandleCheckoutTimeoutServiceTest {
 
     verify(store).save(same(saga), eq(9));
     verifyNoInteractions(processor);
+    verifyNoInteractions(checkoutEvents);
   }
 
   @Test
@@ -236,8 +239,35 @@ class HandleCheckoutTimeoutServiceTest {
     verify(processor).apply(any(), any(), eq(at));
   }
 
+  @Test
+  @DisplayName("Vencimiento elegible publica su paso con la versión confirmada")
+  void should_publish_timeout_steps_when_deadline_expires() {
+    CheckoutSaga saga = placed(POLICY);
+    saga.pullEvents();
+    Instant at = NOW.plus(RESERVATION_TIMEOUT);
+    given(saga, 9, at);
+    when(store.save(any(), anyInt())).thenReturn(10);
+
+    serviceAt(at).handle(SAGA);
+
+    verify(checkoutEvents)
+        .publish(
+            org.mockito.ArgumentMatchers.argThat(
+                events ->
+                    events.size() == 2
+                        && events.getFirst()
+                            instanceof
+                            com.codeja.master_acdc.ordering.domain.event.OrderCheckoutProgressed
+                                first
+                        && first.step()
+                            == com.codeja.master_acdc.ordering.domain.checkout.CheckoutStep
+                                .INVENTORY_TIMEOUT),
+            eq(10));
+  }
+
   private HandleCheckoutTimeoutService serviceAt(Instant instant) {
-    return new HandleCheckoutTimeoutService(store, processor, Clock.fixed(instant, ZoneOffset.UTC));
+    return new HandleCheckoutTimeoutService(
+        store, processor, checkoutEvents, Clock.fixed(instant, ZoneOffset.UTC));
   }
 
   private void given(CheckoutSaga saga, int version, Instant at) {

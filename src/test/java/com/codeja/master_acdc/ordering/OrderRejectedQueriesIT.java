@@ -46,8 +46,8 @@ class OrderRejectedQueriesIT extends IdentityIntegrationSupport {
   }
 
   @Test
-  @DisplayName("Detalle devuelve estado rechazado sin motivo")
-  void should_return_rejected_status_without_reason_when_owner_requests_detail() throws Exception {
+  @DisplayName("Detalle de un pedido rechazado incluye su motivo")
+  void should_return_rejected_status_with_reason_when_owner_requests_detail() throws Exception {
     SqlCapture.start();
     try {
       mvc.perform(get("/api/orders/{id}", rejected).header("Authorization", "Bearer " + token))
@@ -58,6 +58,7 @@ class OrderRejectedQueriesIT extends IdentityIntegrationSupport {
           .andExpect(jsonPath("$.lines[0].quantity").value(3))
           .andExpect(jsonPath("$.lines[0].productName").value("Producto"))
           .andExpect(jsonPath("$.catalogAvailable").value(true))
+          .andExpect(jsonPath("$.rejectionReason").value("INSUFFICIENT_STOCK"))
           .andExpect(jsonPath("$.reason").doesNotExist())
           .andExpect(jsonPath("$.sagaId").doesNotExist())
           .andExpect(jsonPath("$.version").doesNotExist())

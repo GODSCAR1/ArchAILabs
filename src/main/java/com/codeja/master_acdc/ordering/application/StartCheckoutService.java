@@ -4,7 +4,6 @@ import com.codeja.master_acdc.ordering.application.port.CheckoutDetail;
 import com.codeja.master_acdc.ordering.application.port.StartCheckoutCommand;
 import com.codeja.master_acdc.ordering.application.port.StartCheckoutUseCase;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutData;
-import com.codeja.master_acdc.ordering.domain.checkout.CheckoutPolicy;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutSaga;
 import com.codeja.master_acdc.ordering.domain.checkout.StoredCheckoutSaga;
 import com.codeja.master_acdc.ordering.domain.exception.InvalidCheckoutException;
@@ -16,8 +15,8 @@ import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
 import com.codeja.master_acdc.ordering.domain.port.CheckoutSagaStore;
 import com.codeja.master_acdc.ordering.domain.port.EnqueueCheckoutCommands;
 import com.codeja.master_acdc.ordering.domain.port.OrderRepository;
+import com.codeja.master_acdc.ordering.domain.port.PublishCheckoutEvents;
 import java.math.BigDecimal;
-import java.time.Clock;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -32,20 +31,20 @@ public final class StartCheckoutService implements StartCheckoutUseCase {
   private final CheckoutSagaStore store;
   private final EnqueueCheckoutCommands commands;
   private final OrderRepository orders;
-  private final CheckoutPolicy policy;
-  private final Clock clock;
+  private final CheckoutContext context;
+  private final PublishCheckoutEvents checkoutEvents;
 
   public StartCheckoutService(
       CheckoutSagaStore store,
       EnqueueCheckoutCommands commands,
       OrderRepository orders,
-      CheckoutPolicy policy,
-      Clock clock) {
+      CheckoutContext context,
+      PublishCheckoutEvents checkoutEvents) {
     this.store = store;
     this.commands = commands;
     this.orders = orders;
-    this.policy = policy;
-    this.clock = clock;
+    this.context = context;
+    this.checkoutEvents = checkoutEvents;
   }
 
   @Override
@@ -78,10 +77,18 @@ public final class StartCheckoutService implements StartCheckoutUseCase {
     CheckoutData data =
         new CheckoutData(
             command.sagaId(), order.id(), order.lines(), command.total(), command.currency());
-    CheckoutSaga saga = CheckoutSaga.place(data, policy, clock.instant());
-    store.save(saga, 0);
+    CheckoutSaga saga = CheckoutSaga.place(data, context.policy(), context.clock().instant());
+    int version = store.save(saga, 0);
+    publishEvents(saga, version);
     commands.enqueue(saga.pullCommands());
     return detail(saga);
+  }
+
+  private void publishEvents(CheckoutSaga saga, int version) {
+    var events = saga.pullEvents();
+    if (!events.isEmpty()) {
+      checkoutEvents.publish(events, version);
+    }
   }
 
   private static boolean sameIdentity(

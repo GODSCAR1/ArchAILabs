@@ -26,6 +26,8 @@ import org.testcontainers.kafka.KafkaContainer;
 /** Base de los IT del orquestador: pedidos, SAGA, relays y respuestas contractuales. */
 public abstract class CheckoutSupport extends IntegrationTest {
   static final Currency EUR = Currency.getInstance("EUR");
+  private static final tools.jackson.databind.json.JsonMapper JSON =
+      tools.jackson.databind.json.JsonMapper.builder().build();
 
   @Autowired protected KafkaContainer kafka;
   @Autowired protected JdbcTemplate jdbc;
@@ -119,9 +121,45 @@ public abstract class CheckoutSupport extends IntegrationTest {
 
   protected List<String> events(UUID orderId) {
     return jdbc.queryForList(
-        "select event_type from outbox_event where aggregate_id = ? order by aggregate_version",
+        """
+        select event_type from outbox_event
+        where aggregate_id = ? and event_type not like 'order.checkout-progressed.%'
+        order by aggregate_version, id
+        """,
+        String.class, orderId);
+  }
+
+  /** Historia durable completa: ciclo de vida y pasos del coordinador en orden observado. */
+  protected List<String> durableHistory(UUID orderId) {
+    return jdbc.queryForList(
+        """
+        select event_type from outbox_event
+        where aggregate_id = ?
+        order by aggregate_version, id
+        """,
         String.class,
         orderId);
+  }
+
+  protected List<ProgressRow> progressRows(UUID orderId) {
+    return jdbc.query(
+        """
+        select message::text as message from outbox_event
+        where aggregate_id = ? and event_type = 'order.checkout-progressed.v1'
+        order by aggregate_version, id
+        """,
+        (row, index) -> new ProgressRow(JSON.readTree(row.getString("message"))),
+        orderId);
+  }
+
+  protected record ProgressRow(tools.jackson.databind.JsonNode message) {
+    protected String step() {
+      return message.path("payload").path("step").asText();
+    }
+
+    protected int sagaVersion() {
+      return message.path("payload").path("sagaVersion").asInt();
+    }
   }
 
   protected Duration checkoutTimeout() {

@@ -9,12 +9,15 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 
 /** Traduce el contrato de integración a la entrada de los proyectores (docs/events.md). */
 final class OrderProjectionEventMapper {
   private static final int SUPPORTED_VERSION = 1;
   private static final int CREATION_VERSION = 1;
   private static final int MIN_TRANSITION_VERSION = 2;
+  private static final JsonMapper JSON = JsonMapper.builder().build();
 
   private OrderProjectionEventMapper() {}
 
@@ -108,10 +111,14 @@ final class OrderProjectionEventMapper {
   }
 
   private static OrderEventMessage.Payload requirePayload(OrderEventMessage message) {
-    OrderEventMessage.Payload payload = message.payload();
-    if (payload == null) {
+    var payload = message.payload();
+    if (payload == null || payload.isNull()) {
       throw new OrderProjectionRejectedException("missing-event-payload");
     }
-    return payload;
+    try {
+      return JSON.treeToValue(payload, OrderEventMessage.Payload.class);
+    } catch (JacksonException invalid) {
+      throw new OrderProjectionRejectedException("invalid-event-payload", invalid);
+    }
   }
 }

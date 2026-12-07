@@ -37,6 +37,7 @@ class CheckoutAtomicityIT extends CheckoutSupport {
 
     assertThat(sagaState(saga)).isNull();
     assertThat(commands(CheckoutKafka.INVENTORY_COMMANDS, saga)).isZero();
+    assertThat(progressRows(order.id())).isEmpty();
     assertThat(orderStatus(order.id())).isEqualTo("PENDING");
     assertThat(available(PRODUCT)).isEqualTo(10);
   }
@@ -69,6 +70,9 @@ class CheckoutAtomicityIT extends CheckoutSupport {
     assertThat(sagaState(saga)).isEqualTo("CAPTURING_PAYMENT");
     assertThat(orderStatus(orderId)).isEqualTo("PENDING");
     assertThat(events(orderId)).isEmpty();
+    assertThat(progressRows(orderId))
+        .extracting(ProgressRow::step)
+        .containsExactly("CHECKOUT_STARTED", "STOCK_RESERVED");
   }
 
   @Test

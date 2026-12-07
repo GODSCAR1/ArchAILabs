@@ -4,6 +4,7 @@ import static com.codeja.master_acdc.ordering.OrderFixtures.NOW;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -19,7 +20,9 @@ import com.codeja.master_acdc.ordering.domain.checkout.CheckoutPolicy;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutReply;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutSaga;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutState;
+import com.codeja.master_acdc.ordering.domain.checkout.CheckoutStep;
 import com.codeja.master_acdc.ordering.domain.checkout.StoredCheckoutSaga;
+import com.codeja.master_acdc.ordering.domain.event.OrderCheckoutProgressed;
 import com.codeja.master_acdc.ordering.domain.exception.InvalidCheckoutException;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotConfirmableException;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotFoundException;
@@ -30,6 +33,7 @@ import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
 import com.codeja.master_acdc.ordering.domain.port.CheckoutSagaStore;
 import com.codeja.master_acdc.ordering.domain.port.EnqueueCheckoutCommands;
 import com.codeja.master_acdc.ordering.domain.port.OrderRepository;
+import com.codeja.master_acdc.ordering.domain.port.PublishCheckoutEvents;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.Currency;
@@ -63,9 +67,14 @@ class StartCheckoutServiceTest {
   private final CheckoutSagaStore store = mock(CheckoutSagaStore.class);
   private final EnqueueCheckoutCommands commands = mock(EnqueueCheckoutCommands.class);
   private final OrderRepository orders = mock(OrderRepository.class);
+  private final PublishCheckoutEvents checkoutEvents = mock(PublishCheckoutEvents.class);
   private final StartCheckoutService service =
       new StartCheckoutService(
-          store, commands, orders, POLICY, com.codeja.master_acdc.ordering.OrderFixtures.CLOCK);
+          store,
+          commands,
+          orders,
+          new CheckoutContext(POLICY, com.codeja.master_acdc.ordering.OrderFixtures.CLOCK),
+          checkoutEvents);
 
   @Test
   @DisplayName("Inicio durable solicita una reserva")
@@ -99,7 +108,11 @@ class StartCheckoutServiceTest {
             Duration.ofSeconds(11));
     StartCheckoutService updated =
         new StartCheckoutService(
-            store, commands, orders, renewed, com.codeja.master_acdc.ordering.OrderFixtures.CLOCK);
+            store,
+            commands,
+            orders,
+            new CheckoutContext(renewed, com.codeja.master_acdc.ordering.OrderFixtures.CLOCK),
+            checkoutEvents);
 
     updated.start(command(SAGA, ORDER, new BigDecimal("25.30"), EUR));
 
@@ -208,6 +221,38 @@ class StartCheckoutServiceTest {
 
     assertThatThrownBy(() -> service.start(command(SAGA, ORDER, new BigDecimal("25.30"), EUR)))
         .isInstanceOf(InvalidCheckoutException.class);
+  }
+
+  @Test
+  @DisplayName("Inicio durable registra un solo paso aceptado")
+  void should_publish_single_start_step_when_checkout_is_placed() {
+    givenPendingOrder(ORDER);
+    givenNoSaga();
+    when(store.save(any(), eq(0))).thenReturn(1);
+
+    service.start(command(SAGA, ORDER, new BigDecimal("25.30"), EUR));
+
+    verify(checkoutEvents)
+        .publish(
+            argThat(
+                events ->
+                    events.size() == 1
+                        && events.getFirst() instanceof OrderCheckoutProgressed progressed
+                        && progressed.step() == CheckoutStep.CHECKOUT_STARTED
+                        && progressed.sagaId().equals(SAGA)
+                        && progressed.orderId().equals(ORDER)),
+            eq(1));
+  }
+
+  @Test
+  @DisplayName("Inicio repetido no vuelve a registrar pasos")
+  void should_not_publish_events_when_start_is_repeated() {
+    givenPendingOrder(ORDER);
+    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(placed(), 1)));
+
+    service.start(command(SAGA, ORDER, new BigDecimal("25.30"), EUR));
+
+    verifyNoInteractions(checkoutEvents);
   }
 
   private static Stream<Arguments> existingProgress() {

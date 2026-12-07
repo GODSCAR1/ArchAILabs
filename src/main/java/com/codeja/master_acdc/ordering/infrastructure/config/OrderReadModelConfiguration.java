@@ -2,9 +2,11 @@ package com.codeja.master_acdc.ordering.infrastructure.config;
 
 import com.codeja.master_acdc.ordering.application.port.OrderDetailsQuery;
 import com.codeja.master_acdc.ordering.application.port.OrderSummaryQuery;
+import com.codeja.master_acdc.ordering.application.port.OrderSupportQuery;
 import com.codeja.master_acdc.ordering.application.port.ProjectDailySales;
 import com.codeja.master_acdc.ordering.application.port.ProjectOrderDetail;
 import com.codeja.master_acdc.ordering.application.port.ProjectOrderSummary;
+import com.codeja.master_acdc.ordering.application.port.ProjectOrderSupport;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging.DailySalesProjectionListener;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging.OrderDetailProjectionListener;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging.OrderSummaryProjectionListener;
@@ -14,9 +16,11 @@ import com.codeja.master_acdc.ordering.infrastructure.adapters.out.readmodel.Dai
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.readmodel.DailySalesProjector;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.readmodel.MongoOrderDetails;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.readmodel.MongoOrderSummaries;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.out.readmodel.MongoOrderSupport;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.readmodel.OrderDetailProjector;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.readmodel.OrderReadModelIndexInitializer;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.readmodel.OrderSummaryProjector;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.out.readmodel.OrderSupportProjector;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -38,6 +42,13 @@ public class OrderReadModelConfiguration {
       MongoTemplate mongo,
       @Value("${shop.projections.details.collection:order_details}") String collection) {
     return new MongoOrderDetails(mongo, collection);
+  }
+
+  @Bean
+  OrderSupportQuery orderSupportQuery(
+      MongoTemplate mongo,
+      @Value("${shop.projections.details.collection:order_details}") String collection) {
+    return new MongoOrderSupport(mongo, collection);
   }
 
   @Bean(initMethod = "initialize")
@@ -81,14 +92,22 @@ public class OrderReadModelConfiguration {
   }
 
   @Bean
+  ProjectOrderSupport projectOrderSupport(
+      MongoTemplate mongo,
+      @Value("${shop.projections.details.collection:order_details}") String collection) {
+    return new OrderSupportProjector(mongo, collection);
+  }
+
+  @Bean
   OrderSummaryProjectionListener orderSummaryProjectionListener(
       ProjectOrderSummary summaryProjector) {
     return new OrderSummaryProjectionListener(summaryProjector);
   }
 
   @Bean
-  OrderDetailProjectionListener orderDetailProjectionListener(ProjectOrderDetail detailProjector) {
-    return new OrderDetailProjectionListener(detailProjector);
+  OrderDetailProjectionListener orderDetailProjectionListener(
+      ProjectOrderDetail detailProjector, ProjectOrderSupport supportProjector) {
+    return new OrderDetailProjectionListener(detailProjector, supportProjector);
   }
 
   @Bean

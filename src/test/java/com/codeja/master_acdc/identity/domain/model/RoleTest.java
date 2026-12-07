@@ -47,6 +47,17 @@ class RoleTest {
     assertThat(Role.CATALOG_MANAGER.permissions()).hasSize(2);
   }
 
+  @Test
+  @DisplayName("Solo ADMIN incorpora permiso de relanzar compensación")
+  void should_grant_retry_compensation_only_when_role_is_admin() {
+    assertThat(Role.ADMIN.permissions()).contains("order:retry-compensation");
+    assertThat(Role.SUPPORT.permissions())
+        .containsExactlyInAnyOrder("order:read-any", "order:refund");
+    assertThat(Role.CUSTOMER.permissions()).doesNotContain("order:retry-compensation");
+    assertThat(Role.CATALOG_MANAGER.permissions()).doesNotContain("order:retry-compensation");
+    assertThat(Role.ADMIN.permissions()).doesNotContainAnyElementsOf(Role.CUSTOMER.permissions());
+  }
+
   private static Stream<Arguments> permissionTable() {
     return Stream.of(
         Arguments.of(
@@ -61,6 +72,7 @@ class RoleTest {
                 "stock:reserve",
                 "order:read-any",
                 "order:refund",
+                "order:retry-compensation",
                 "user:read",
                 "user:manage")));
   }

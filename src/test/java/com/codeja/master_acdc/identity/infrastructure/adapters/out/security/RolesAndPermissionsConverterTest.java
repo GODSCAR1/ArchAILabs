@@ -58,6 +58,7 @@ class RolesAndPermissionsConverterTest {
                 "stock:reserve",
                 "order:read-any",
                 "order:refund",
+                "order:retry-compensation",
                 "user:read",
                 "user:manage")));
   }
@@ -84,6 +85,7 @@ class RolesAndPermissionsConverterTest {
                 "stock:reserve",
                 "order:read-any",
                 "order:refund",
+                "order:retry-compensation",
                 "user:read",
                 "user:manage")));
   }

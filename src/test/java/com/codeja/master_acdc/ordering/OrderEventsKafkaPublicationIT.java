@@ -303,7 +303,8 @@ class OrderEventsKafkaPublicationIT extends OrderEventSupport {
                     .poll(Duration.ofMillis(500))
                     .forEach(
                         record -> {
-                          if (id.toString().equals(record.key())) {
+                          if (id.toString().equals(record.key())
+                              && !"OrderCheckoutProgressed".equals(type(record))) {
                             found.add(record);
                           }
                         });
@@ -337,9 +338,9 @@ class OrderEventsKafkaPublicationIT extends OrderEventSupport {
         """
         select count(*) from outbox_event
         where aggregate_id = ? and message is not null and published_at is null
+          and event_type not like 'order.checkout-progressed.%'
         """,
-        Integer.class,
-        id);
+        Integer.class, id);
   }
 
   private List<String> schemaErrors(String file, String json) {

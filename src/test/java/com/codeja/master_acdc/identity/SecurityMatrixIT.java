@@ -122,6 +122,22 @@ class SecurityMatrixIT extends SecurityMatrixCheckoutCases {
     exercise(endpoint, role, code);
   }
 
+  @ParameterizedTest(name = "{0} × {1} × {2}")
+  @MethodSource("checkoutOperationsMatrix")
+  @DisplayName("Matriz de soporte y relanzamiento respeta autoridades")
+  void should_enforce_checkout_operations_when_role_requests_valid_resource(
+      String operation, String target, String role, int code) throws Exception {
+    exerciseCheckoutOperation(operation, target, role, code);
+  }
+
+  @ParameterizedTest(name = "{0} × {1} × {2}")
+  @MethodSource("deniedCheckoutOperationsMatrix")
+  @DisplayName("Permisos de soporte ocultan existencia al no autorizado")
+  void should_hide_checkout_existence_when_operation_permission_is_missing(
+      String operation, String target, String role, int code) throws Exception {
+    exerciseCheckoutOperation(operation, target, role, code);
+  }
+
   private void exercise(Endpoint endpoint, String role, int code) throws Exception {
     var request =
         (S13.contains(endpoint) ? recoveryOrExportRequest(endpoint) : request(endpoint))

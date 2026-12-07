@@ -94,17 +94,18 @@ class OrderEventsContractDocumentationTest {
             "OrderRejected",
             "order-rejected.v1.schema.json",
             "order-rejected.v1.example.json",
-            "siete tipos de esta versión",
+            "ocho tipos de esta versión",
             "Rechazo en las cuatro proyecciones",
             "`sagaId` y `reason` dentro de `payload`",
             "INSUFFICIENT_STOCK",
             "INVENTORY_TIMEOUT",
             "PAYMENT_TIMEOUT",
             "REJECTED",
-            "productor de `OrderRejected` está activo",
+            "Su productor está activo",
             "rechazo local desde PENDING",
             "motivo original",
-            "no exponen ese motivo");
+            "Detalle conserva el motivo",
+            "añade rejectionReason solo en REJECTED");
     assertThat(EVENTS.resolve("order-rejected.v1.schema.json")).exists();
     assertThat(EVENTS.resolve("order-rejected.v1.example.json")).exists();
   }

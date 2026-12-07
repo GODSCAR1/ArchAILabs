@@ -60,7 +60,7 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         // gateway/src/main/resources/application.yaml
         agente -> tienda.gateway "Atiende pedidos" "HTTP/JSON"
         // gateway/src/main/resources/application.yaml
-        administrador -> tienda.gateway "Gestiona cuentas" "HTTP/JSON"
+        administrador -> tienda.gateway "Gestiona cuentas y recupera compras" "HTTP/JSON"
         // gateway/src/main/java/com/codeja/master_acdc/gateway/GatewayRoutes.java
         tienda.gateway -> tienda.api "Reenvía pedidos, autenticación, reservas y gestión de usuarios" "HTTP/JSON"
         // gateway/src/main/resources/application.yaml
@@ -79,7 +79,10 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         // catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/in/web/ProductController.java
         gestor -> tienda.catalogo "Gestiona productos y precios" "HTTP/JSON"
         gestor -> tienda.api.inventario "Reserva stock" "HTTP/JSON"
-        agente -> tienda.api.pedidos "Consulta cualquier pedido y solicita reembolsos" "HTTP/JSON"
+        // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/in/web/OrderSupportController.java
+        agente -> tienda.api.pedidos "Consulta pedidos e historial de compra y solicita reembolsos" "HTTP/JSON"
+        // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/in/web/CheckoutCompensationController.java
+        administrador -> tienda.api.pedidos "Consulta historial y relanza compensaciones atascadas" "HTTP/JSON"
         administrador -> tienda.api.identidad "Gestiona cuentas" "HTTP/JSON"
         administrador -> tienda.api.exportaciones "Descarga exportaciones" "HTTP"
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/catalog/CatalogClient.java
@@ -94,6 +97,7 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/readmodel/OrderSummaryProjector.java
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/readmodel/MongoOrderDetails.java
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/readmodel/DailySalesProjector.java
+        // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/readmodel/MongoOrderSupport.java
         tienda.api.pedidos -> tienda.mongo "Proyecta historial en resúmenes/detalles y ventas brutas diarias; sirve consultas sin leer agregados" "Protocolo MongoDB"
         // catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/RedisProductDetailCache.java
         tienda.catalogo -> tienda.redis "Usa caché de fichas y distribuye invalidaciones" "RESP"

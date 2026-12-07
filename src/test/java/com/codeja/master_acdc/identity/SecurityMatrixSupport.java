@@ -119,6 +119,28 @@ abstract class SecurityMatrixSupport extends SecurityMatrixCheckoutSupport {
         Map.of("lines", List.of(Map.of("productId", product, "quantity", 2))));
   }
 
+  static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments>
+      checkoutOperationsMatrix() {
+    return SecurityMatrixCheckoutOperations.matrix();
+  }
+
+  static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments>
+      deniedCheckoutOperationsMatrix() {
+    return SecurityMatrixCheckoutOperations.deniedMatrix();
+  }
+
+  void exerciseCheckoutOperation(String operation, String target, String role, int code)
+      throws Exception {
+    org.mockito.Mockito.doReturn(java.time.Instant.parse("2026-12-07T10:15:30Z"))
+        .when(spiedClock)
+        .instant();
+    org.mockito.Mockito.clearInvocations(spiedOrders, spiedCheckoutSagas);
+    new SecurityMatrixCheckoutOperations(this, spiedClock).exercise(operation, target, role, code);
+    if (code == 401 || code == 403 || "READ".equals(operation)) {
+      org.mockito.Mockito.verifyNoInteractions(spiedOrders, spiedCheckoutSagas);
+    }
+  }
+
   Snapshot snapshot() {
     return new Snapshot(
         jdbc.queryForList("select * from orders order by id"),

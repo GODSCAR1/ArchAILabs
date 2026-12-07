@@ -21,7 +21,7 @@ public final class GetOrderDetailService implements GetOrderDetailUseCase {
       throw new OrderNotFoundException(id);
     }
     var detail = orders.findVisibleById(id, scope);
-    if (detail.isPresent() && detail.get().version() >= minimum) {
+    if (detail.isPresent() && detail.get().metadata().version() >= minimum) {
       return detail.get();
     }
     if (minimum == 0 || isForeign(id, scope)) {

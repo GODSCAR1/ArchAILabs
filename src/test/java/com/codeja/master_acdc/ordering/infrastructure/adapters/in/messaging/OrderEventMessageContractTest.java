@@ -3,6 +3,7 @@ package com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -42,11 +43,13 @@ class OrderEventMessageContractTest {
     OrderEventMessage message = read("order-placed");
 
     assertThat(message.payload()).isNotNull();
-    assertThat(message.payload().customerId()).isNotNull();
-    assertThat(message.payload().customerName()).isEqualTo("Cliente Ejemplo");
-    assertThat(message.payload().placedAt()).isEqualTo(message.occurredAt());
-    assertThat(message.payload().lines()).hasSize(2);
-    assertThat(message.payload().lines().getFirst().productName()).isEqualTo("Teclado mecánico");
+    assertThat(message.payload().path("customerId").asText()).isNotBlank();
+    assertThat(message.payload().path("customerName").asText()).isEqualTo("Cliente Ejemplo");
+    assertThat(Instant.parse(message.payload().path("placedAt").asText()))
+        .isEqualTo(message.occurredAt());
+    assertThat(message.payload().path("lines")).hasSize(2);
+    assertThat(message.payload().path("lines").get(0).path("productName").asText())
+        .isEqualTo("Teclado mecánico");
   }
 
   @Test
@@ -55,7 +58,7 @@ class OrderEventMessageContractTest {
     OrderEventMessage message = read("order-confirmed");
 
     assertThat(message.payload()).isNotNull();
-    assertThat(message.payload().fixedAmount()).isEqualByComparingTo("25.30");
+    assertThat(message.payload().path("fixedAmount").decimalValue()).isEqualByComparingTo("25.30");
   }
 
   @Test
@@ -65,10 +68,10 @@ class OrderEventMessageContractTest {
 
     assertThat(message.type()).isEqualTo("OrderRejected");
     assertThat(message.payload()).isNotNull();
-    assertThat(message.payload().toStatus()).isEqualTo("REJECTED");
-    assertThat(message.payload().lines()).hasSize(1);
-    assertThat(message.payload().lines().getFirst().productId()).isNotNull();
-    assertThat(message.payload().lines().getFirst().quantity()).isEqualTo(2);
+    assertThat(message.payload().path("toStatus").asText()).isEqualTo("REJECTED");
+    assertThat(message.payload().path("lines")).hasSize(1);
+    assertThat(message.payload().path("lines").get(0).path("productId").asText()).isNotBlank();
+    assertThat(message.payload().path("lines").get(0).path("quantity").asInt()).isEqualTo(2);
   }
 
   private OrderEventMessage read(String example) throws Exception {

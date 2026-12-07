@@ -22,6 +22,7 @@ import com.codeja.master_acdc.ordering.domain.checkout.CheckoutTimeout;
 import com.codeja.master_acdc.ordering.domain.checkout.StoredCheckoutSaga;
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
 import com.codeja.master_acdc.ordering.domain.port.CheckoutSagaStore;
+import com.codeja.master_acdc.ordering.domain.port.PublishCheckoutEvents;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.Currency;
@@ -49,9 +50,10 @@ class HandleCheckoutReplyServiceTest {
 
   private final CheckoutSagaStore store = mock(CheckoutSagaStore.class);
   private final CheckoutCommandProcessor processor = mock(CheckoutCommandProcessor.class);
+  private final PublishCheckoutEvents checkoutEvents = mock(PublishCheckoutEvents.class);
   private final HandleCheckoutReplyService service =
       new HandleCheckoutReplyService(
-          store, processor, com.codeja.master_acdc.ordering.OrderFixtures.CLOCK);
+          store, processor, checkoutEvents, com.codeja.master_acdc.ordering.OrderFixtures.CLOCK);
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("replies")
@@ -72,6 +74,31 @@ class HandleCheckoutReplyServiceTest {
   }
 
   @Test
+  @DisplayName("Respuesta aceptada publica sus pasos con la versión confirmada")
+  void should_publish_accepted_steps_when_reply_advances_the_saga() {
+    CheckoutSaga saga = placed();
+    saga.pullEvents();
+    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(saga, 1)));
+    when(store.save(same(saga), eq(1))).thenReturn(2);
+
+    service.handle(new CheckoutReply.StockReserved(SAGA));
+
+    verify(checkoutEvents)
+        .publish(
+            org.mockito.ArgumentMatchers.argThat(
+                events ->
+                    events.size() == 1
+                        && events.getFirst()
+                            instanceof
+                            com.codeja.master_acdc.ordering.domain.event.OrderCheckoutProgressed
+                                progressed
+                        && progressed.step()
+                            == com.codeja.master_acdc.ordering.domain.checkout.CheckoutStep
+                                .STOCK_RESERVED),
+            eq(2));
+  }
+
+  @Test
   @DisplayName("Respuesta duplicada no repite efectos")
   void should_ignore_duplicate_when_no_progress_or_commands_are_new() {
     CheckoutSaga saga = reserved();
@@ -82,6 +109,7 @@ class HandleCheckoutReplyServiceTest {
     verify(store, never())
         .save(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyInt());
     verifyNoInteractions(processor);
+    verifyNoInteractions(checkoutEvents);
   }
 
   @Test

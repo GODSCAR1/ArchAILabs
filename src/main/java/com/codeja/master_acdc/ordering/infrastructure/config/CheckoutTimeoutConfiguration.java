@@ -4,6 +4,7 @@ import com.codeja.master_acdc.ordering.application.CheckoutCommandProcessor;
 import com.codeja.master_acdc.ordering.application.HandleCheckoutTimeoutService;
 import com.codeja.master_acdc.ordering.application.port.HandleCheckoutTimeoutUseCase;
 import com.codeja.master_acdc.ordering.domain.port.CheckoutSagaStore;
+import com.codeja.master_acdc.ordering.domain.port.PublishCheckoutEvents;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.scheduler.CheckoutTimeoutJob;
 import java.time.Clock;
 import org.springframework.context.annotation.Bean;
@@ -20,10 +21,11 @@ public class CheckoutTimeoutConfiguration {
   HandleCheckoutTimeoutUseCase handleCheckoutTimeoutUseCase(
       CheckoutSagaStore store,
       CheckoutCommandProcessor processor,
+      PublishCheckoutEvents checkoutEvents,
       Clock clock,
       PlatformTransactionManager manager) {
     HandleCheckoutTimeoutService service =
-        new HandleCheckoutTimeoutService(store, processor, clock);
+        new HandleCheckoutTimeoutService(store, processor, checkoutEvents, clock);
     return new TransactionalHandleCheckoutTimeout(service, transactions(manager));
   }
 

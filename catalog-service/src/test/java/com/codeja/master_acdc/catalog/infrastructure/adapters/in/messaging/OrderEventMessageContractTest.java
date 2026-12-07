@@ -123,6 +123,13 @@ class OrderEventMessageContractTest {
     }
   }
 
+  @Test
+  void should_ignore_progress_when_receiving_additive_checkout_contract() throws Exception {
+    var message = read("order-checkout-progressed");
+    assertThat(message.type()).isEqualTo("OrderCheckoutProgressed");
+    assertThat(OrderEventMessageMapper.toCommand(message)).isEmpty();
+  }
+
   private String readText(String example) throws Exception {
     try (InputStream stream =
         getClass().getResourceAsStream("/events/" + example + ".v1.example.json")) {

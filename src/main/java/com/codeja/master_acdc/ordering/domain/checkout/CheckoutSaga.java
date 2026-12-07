@@ -1,5 +1,7 @@
 package com.codeja.master_acdc.ordering.domain.checkout;
 
+import com.codeja.master_acdc.ordering.domain.event.CheckoutEvent;
+import com.codeja.master_acdc.ordering.domain.event.OrderCheckoutProgressed;
 import com.codeja.master_acdc.ordering.domain.exception.CheckoutCorrelationException;
 import com.codeja.master_acdc.ordering.domain.exception.InvalidCheckoutException;
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
@@ -25,6 +27,7 @@ public final class CheckoutSaga {
   private final CheckoutData data;
   private final CheckoutPolicy policy;
   private final List<CheckoutCommand> commands = new ArrayList<>();
+  private final List<CheckoutEvent> events = new ArrayList<>();
   private CheckoutProgress progress;
 
   private CheckoutSaga(CheckoutData data, CheckoutPolicy policy, CheckoutProgress progress) {
@@ -50,6 +53,7 @@ public final class CheckoutSaga {
                 CheckoutFailure.none(),
                 false));
     saga.emit(new CheckoutCommand.ReserveStock(data.sagaId(), data.orderId(), data.lines()));
+    saga.recordStep(CheckoutStep.CHECKOUT_STARTED, now);
     return saga;
   }
 
@@ -125,6 +129,13 @@ public final class CheckoutSaga {
     return pending;
   }
 
+  /** Entrega los hechos aceptados en orden y vacía la cola, sin afectar los comandos. */
+  public List<CheckoutEvent> pullEvents() {
+    List<CheckoutEvent> pending = List.copyOf(events);
+    events.clear();
+    return pending;
+  }
+
   /** Reserva aceptada: pasa a cobrar. */
   public void on(CheckoutReply.StockReserved reply, Instant now) {
     requireCorrelation(reply.sagaId());
@@ -139,6 +150,7 @@ public final class CheckoutSaga {
             CheckoutFailure.none(),
             true);
     emit(new CheckoutCommand.CapturePayment(sagaId(), orderId(), total(), currency()));
+    recordStep(CheckoutStep.STOCK_RESERVED, now);
   }
 
   /** Reserva rechazada: falla y rechaza el pedido sin cobrar ni liberar. */
@@ -155,6 +167,7 @@ public final class CheckoutSaga {
             CheckoutFailure.failed(reply.reason()),
             progress.paymentRequested());
     emit(new CheckoutCommand.RejectOrder(sagaId(), orderId(), reply.reason()));
+    recordStep(CheckoutStep.STOCK_REJECTED, now);
   }
 
   /** Cobro aceptado: completa y confirma; un cobro tardío solo reitera la anulación. */
@@ -165,6 +178,7 @@ public final class CheckoutSaga {
           new CheckoutProgress(
               CheckoutState.COMPLETED, Optional.empty(), 0, CheckoutFailure.none(), true);
       emit(new CheckoutCommand.ConfirmOrder(sagaId(), orderId()));
+      recordStep(CheckoutStep.PAYMENT_CAPTURED, now);
       return;
     }
     if (reiteratesRefund()) {
@@ -187,6 +201,8 @@ public final class CheckoutSaga {
                 CheckoutFailureReason.PAYMENT_DECLINED, CompensationStep.RELEASE_STOCK),
             progress.paymentRequested());
     emit(new CheckoutCommand.ReleaseStock(sagaId(), orderId()));
+    recordStep(CheckoutStep.PAYMENT_DECLINED, now);
+    recordStep(CheckoutStep.RELEASE_STARTED, now);
   }
 
   /** Anulación confirmada: libera la reserva conservando el motivo original. */
@@ -204,6 +220,8 @@ public final class CheckoutSaga {
             CheckoutFailure.compensating(reason, CompensationStep.RELEASE_STOCK),
             progress.paymentRequested());
     emit(new CheckoutCommand.ReleaseStock(sagaId(), orderId()));
+    recordStep(CheckoutStep.PAYMENT_REFUNDED, now);
+    recordStep(CheckoutStep.RELEASE_STARTED, now);
   }
 
   /** Liberación confirmada: rechaza el pedido con el motivo conservado. */
@@ -221,6 +239,7 @@ public final class CheckoutSaga {
             CheckoutFailure.failed(reason),
             progress.paymentRequested());
     emit(new CheckoutCommand.RejectOrder(sagaId(), orderId(), reason));
+    recordStep(CheckoutStep.STOCK_RELEASED, now);
   }
 
   /** Vencimiento determinista: solo actúa desde el plazo, con el instante recibido. */
@@ -256,6 +275,13 @@ public final class CheckoutSaga {
           case RELEASE_STOCK -> retryReleaseFromStuck(now);
         };
     emit(command);
+    recordStep(CheckoutStep.COMPENSATION_RELAUNCHED, now);
+    recordStep(
+        switch (step) {
+          case REFUND_PAYMENT -> CheckoutStep.REFUND_STARTED;
+          case RELEASE_STOCK -> CheckoutStep.RELEASE_STARTED;
+        },
+        now);
   }
 
   private void startReleaseForInventoryTimeout(Instant now) {
@@ -268,6 +294,8 @@ public final class CheckoutSaga {
                 CheckoutFailureReason.INVENTORY_TIMEOUT, CompensationStep.RELEASE_STOCK),
             progress.paymentRequested());
     emit(new CheckoutCommand.ReleaseStock(sagaId(), orderId()));
+    recordStep(CheckoutStep.INVENTORY_TIMEOUT, now);
+    recordStep(CheckoutStep.RELEASE_STARTED, now);
   }
 
   private void startRefundForPaymentTimeout(Instant now) {
@@ -280,6 +308,8 @@ public final class CheckoutSaga {
                 CheckoutFailureReason.PAYMENT_TIMEOUT, CompensationStep.REFUND_PAYMENT),
             true);
     emit(new CheckoutCommand.RefundPayment(sagaId(), orderId()));
+    recordStep(CheckoutStep.PAYMENT_TIMEOUT, now);
+    recordStep(CheckoutStep.REFUND_STARTED, now);
   }
 
   private void retryCompensation(CompensationStep step, Duration timeout, Instant now) {
@@ -292,6 +322,7 @@ public final class CheckoutSaga {
               progress.failure(),
               progress.paymentRequested());
       emit(compensationCommand(step));
+      recordStep(CheckoutStep.COMPENSATION_RETRIED, now);
       return;
     }
     progress =
@@ -302,6 +333,7 @@ public final class CheckoutSaga {
             progress.failure(),
             progress.paymentRequested());
     emit(new CheckoutCommand.AlertCompensationStuck(sagaId(), step));
+    recordStep(CheckoutStep.COMPENSATION_STUCK, now);
   }
 
   private CheckoutCommand retryRefundFromStuck(Instant now) {
@@ -369,6 +401,10 @@ public final class CheckoutSaga {
 
   private void emit(CheckoutCommand command) {
     commands.add(command);
+  }
+
+  private void recordStep(CheckoutStep step, Instant now) {
+    events.add(new OrderCheckoutProgressed(sagaId(), orderId(), step, progress, now));
   }
 
   private void validateCoherence() {
