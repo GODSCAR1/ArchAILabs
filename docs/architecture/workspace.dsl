@@ -30,6 +30,7 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
                 pedidos = component "Pedidos" "Ciclo versionado del pedido; incluye pagos y riesgo, historial append-only, outbox de eventos, SAGA de checkout con su outbox de comandos y relay." "Java / Spring"
                 precios = component "Precios y promociones" "Cálculo de importes y gestión de promociones." "Java"
                 identidad = component "Identidad y acceso" "Cuentas, autenticación y autorización." "Java / Spring Security"
+                facturacion = component "Facturación" "Emite y conserva una factura simulada, no fiscal, por compra; participante del checkout con contrato Kafka y outbox propios." "Java / Spring"
                 exportaciones = component "Exportaciones" "Descarga de archivos; módulo técnico, no bounded context." "Java / Spring"
             }
             gateway = container "Gateway" "Punto de entrada HTTP sin dominio." "Spring Cloud Gateway, Java 25"
@@ -104,6 +105,9 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         // catalog-service/src/main/java/com/codeja/master_acdc/catalog/infrastructure/config/CatalogSecurityConfiguration.java
         tienda.catalogo -> tienda.api.identidad "Obtiene claves públicas JWKS" "HTTP/JSON"
         tienda.api.inventario -> tienda.postgres "Lee y escribe saldos, versión, outbox de stock, reservas de checkout y respuestas durables" "JPA / JDBC"
+        // src/main/java/com/codeja/master_acdc/billing/infrastructure/adapters/out/persistence/InvoiceRepositoryAdapter.java
+        // src/main/java/com/codeja/master_acdc/billing/infrastructure/adapters/out/persistence/BillingReplyOutboxAdapter.java
+        tienda.api.facturacion -> tienda.postgres "Lee y escribe facturas simuladas y su outbox de respuestas" "JDBC"
         // src/main/java/com/codeja/master_acdc/inventory/infrastructure/adapters/out/persistence/StockReservationRepositoryAdapter.java
         // src/main/java/com/codeja/master_acdc/inventory/infrastructure/adapters/out/persistence/CheckoutReplyOutboxAdapter.java
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/events/OrderEventsAdapter.java
@@ -131,6 +135,11 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
         tienda.kafka -> tienda.api.inventario "Consume inventory.checkout-commands con el grupo inventory-checkout" "Protocolo Kafka"
         // src/main/java/com/codeja/master_acdc/inventory/infrastructure/adapters/out/messaging/InventoryCheckoutKafkaRelay.java
         tienda.api.inventario -> tienda.kafka "Publica las respuestas durables en ordering.checkout-replies con clave sagaId" "Protocolo Kafka"
+        // src/main/java/com/codeja/master_acdc/billing/infrastructure/config/BillingCheckoutConfiguration.java
+        // src/main/java/com/codeja/master_acdc/billing/infrastructure/adapters/in/messaging/BillingCommandListener.java
+        tienda.kafka -> tienda.api.facturacion "Consume billing.checkout-commands con el grupo billing-checkout" "Protocolo Kafka"
+        // src/main/java/com/codeja/master_acdc/billing/infrastructure/adapters/out/messaging/BillingCheckoutKafkaRelay.java
+        tienda.api.facturacion -> tienda.kafka "Publica las respuestas durables en ordering.checkout-replies con clave sagaId" "Protocolo Kafka"
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/config/CheckoutConfiguration.java
         // src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/in/messaging/CheckoutRepliesListener.java
         tienda.kafka -> tienda.api.pedidos "Consume ordering.checkout-replies con el grupo checkout-orchestrator" "Protocolo Kafka"

@@ -467,6 +467,46 @@ DLT. Las compensaciones atascadas no crean tabla de alertas: en `COMPENSATION_ST
 log ERROR estructurado tras el commit con `sagaId`, `orderId`, paso y reintentos; el snapshot sigue
 siendo la fuente durable.
 
+### Participante de Facturación
+
+El participante de Facturación está **preparado y desplegado**, pero el orquestador todavía no
+produce `IssueInvoice` ni interpreta `InvoiceIssued`: las compras actuales no piden ni reciben
+factura. La habilitación de ese paso pertenece a `activate-checkout-invoice-step`.
+
+| Tipo de facturación | Base | Dirección | Required del payload |
+|---|---|---|---|
+| IssueInvoice | `issue-invoice.v1` | comando a Facturación | `total`, `currency` |
+| InvoiceIssued | `invoice-issued.v1` | respuesta de Facturación | `invoiceId`, `issuedAt` |
+
+Ambos usan el sobre v1 de esta sección; solo el comando requiere `orderId`. `InvoiceIssued` no lleva
+`aggregateVersion` y conserva `invoiceId` e `issuedAt` originales al repetirse. La factura es
+**simulada, no fiscal**: no hay PDF, impuestos, numeración fiscal ni datos personales.
+
+Facturación declara `billing.checkout-commands` y `billing.checkout-commands-dlt` en
+`billing.infrastructure.config`, con seis particiones, sin compactación, `retention.ms=604800000` y
+`retention.bytes=-1` para los comandos. Consume con el grupo `billing-checkout`, clave textual
+`sagaId`, arranca en `earliest`, sin auto-commit ni autocreación, y valida el sobre completo, el
+tipo, la versión 1, los UUID, la fecha con zona, la clave igual a `sagaId`, el importe entre cero y
+99999999999999999.99 con hasta dos decimales y la moneda `^[A-Z]{3}$`. Un mensaje inválido o una
+identidad de compra reutilizada con otro pedido, importe o moneda se conserva como veneno en
+`billing.checkout-commands-dlt`, sin reintentos, sin factura y sin respuesta de negocio.
+
+Las respuestas durables viven en `billing_checkout_outbox`, propiedad de Facturación, y se publican
+en `ordering.checkout-replies`, declarado por Pedidos. Cada recepción válida —también un duplicado—
+registra una respuesta nueva con `eventId` propio y `occurredAt` del sobre; el `issuedAt` del payload
+es siempre el de la primera emisión. Factura y respuesta se confirman o revierten juntas. El relay
+`BillingCheckoutKafkaRelay` reclama pendientes con `FOR UPDATE SKIP LOCKED`, no adelanta una respuesta
+anterior pendiente de la misma saga, espera la confirmación del broker y marca la fila en la misma
+transacción. La simulación usa `invoiceId = sagaId` como derivación determinista, no como numeración
+fiscal.
+
+La política de fallos es la común de este documento, implementada localmente en Facturación sin
+importar clases de Pedidos: veneno sin reintentos, infraestructura sin agotamiento con espera acotada
+a 30 s, inesperadas con tres reintentos 100/200/400 ms y entrega confirmada al DLT antes de avanzar el
+offset. Una respuesta de prueba que llegue al coordinador antiguo puede clasificarse como tipo no
+soportado y conservarse en su DLT; no se relaja esa política ni se anuncia una compra facturada
+extremo a extremo hasta el segundo change.
+
 # Política de fallos de los consumidores
 
 Contrato común de los consumidores de Catálogo y de las proyecciones de Pedidos, implementado

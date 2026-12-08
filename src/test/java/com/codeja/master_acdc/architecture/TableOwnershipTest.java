@@ -40,6 +40,9 @@ class TableOwnershipTest {
           // Orquestador de checkout (lab S22, ADR 0021)
           Map.entry("checkout_saga", "ordering"),
           Map.entry("checkout_command_outbox", "ordering"),
+          // Participante de Facturación del checkout (lab S22, ADR 0022)
+          Map.entry("billing_invoice", "billing"),
+          Map.entry("billing_checkout_outbox", "billing"),
           Map.entry("orders", "ordering"),
           Map.entry("order_lines", "ordering"),
           Map.entry("customers", "ordering"),

@@ -1,0 +1,58 @@
+package com.codeja.master_acdc.billing.infrastructure.adapters.out.messaging;
+
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.apache.kafka.common.serialization.Serializer;
+import org.apache.kafka.common.serialization.StringSerializer;
+import org.springframework.kafka.core.DefaultKafkaProducerFactory;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
+import org.springframework.kafka.support.serializer.DelegatingByTypeSerializer;
+import org.springframework.kafka.support.serializer.JacksonJsonSerializer;
+
+/**
+ * Conserva en {@code billing.checkout-commands-dlt} los comandos que la política manda al DLT, en
+ * la misma partición y con las cabeceras de origen. Si el DLT no confirma, el registro se
+ * reprocesa: el offset no avanza.
+ */
+public final class BillingCheckoutDeadLetters {
+  private static final Duration SEND_TIMEOUT = Duration.ofSeconds(10);
+
+  private BillingCheckoutDeadLetters() {}
+
+  public static DeadLetterPublishingRecoverer recoverer(List<String> bootstrapServers) {
+    DeadLetterPublishingRecoverer recoverer =
+        new DeadLetterPublishingRecoverer(
+            template(bootstrapServers),
+            (record, failure) -> new TopicPartition(record.topic() + "-dlt", record.partition()));
+    recoverer.setWaitForSendResultTimeout(SEND_TIMEOUT);
+    recoverer.setFailIfSendResultIsError(true);
+    return recoverer;
+  }
+
+  private static KafkaTemplate<Object, Object> template(List<String> bootstrapServers) {
+    Map<Class<?>, Serializer<?>> keySerializers = new HashMap<>();
+    keySerializers.put(String.class, new StringSerializer());
+    Map<Class<?>, Serializer<?>> valueSerializers = new LinkedHashMap<>();
+    valueSerializers.put(byte[].class, new ByteArraySerializer());
+    valueSerializers.put(Object.class, new JacksonJsonSerializer<>());
+    Map<String, Object> properties = new HashMap<>();
+    properties.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, String.join(",", bootstrapServers));
+    properties.put(ProducerConfig.ACKS_CONFIG, "all");
+    properties.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, 5000);
+    properties.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, 2000);
+    properties.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, 5000);
+    DefaultKafkaProducerFactory<Object, Object> factory =
+        new DefaultKafkaProducerFactory<>(
+            properties,
+            new DelegatingByTypeSerializer(keySerializers),
+            new DelegatingByTypeSerializer(valueSerializers, true));
+    return new KafkaTemplate<>(factory);
+  }
+}

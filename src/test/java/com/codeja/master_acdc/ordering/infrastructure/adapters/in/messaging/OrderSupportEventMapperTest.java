@@ -134,6 +134,126 @@ class OrderSupportEventMapperTest {
     assertThat(map(tree)).isEmpty();
   }
 
+  @Test
+  void should_keep_invoice_wait_when_reading_progress_v2_example() {
+    var example = exampleV2();
+    var event = map(example).orElseThrow();
+    var progress = event.checkout().orElseThrow();
+    assertThat(progress.step()).isEqualTo("INVOICE_RETRY_WARNING");
+    assertThat(progress.snapshot().state()).isEqualTo("ISSUING_INVOICE");
+    assertThat(progress.snapshot().retries()).isEqualTo(3);
+    assertThat(progress.snapshot().deadline()).isPresent();
+    assertThat(progress.snapshot().reason()).isEmpty();
+    assertThat(progress.snapshot().compensationStep()).isEmpty();
+    assertThat(OrderProjectionEventMapper.toEvent(message(example))).isEmpty();
+  }
+
+  @Test
+  void should_accept_observed_invoice_counter_when_progress_v2_is_issued() {
+    var issued = issuedV2(5);
+    var snapshot = map(issued).orElseThrow().checkout().orElseThrow().snapshot();
+    assertThat(snapshot.state()).isEqualTo("COMPLETED");
+    assertThat(snapshot.retries()).isEqualTo(5);
+    assertThat(snapshot.deadline()).isEmpty();
+    assertThat(
+            map(issuedV2(Integer.MAX_VALUE))
+                .orElseThrow()
+                .checkout()
+                .orElseThrow()
+                .snapshot()
+                .retries())
+        .isEqualTo(Integer.MAX_VALUE);
+    assertThat(
+            map(invoiceRequestedV2()).orElseThrow().checkout().orElseThrow().snapshot().retries())
+        .isZero();
+  }
+
+  @Test
+  void should_reject_invoice_vocabulary_when_progress_is_v1() {
+    var tree = example();
+    payload(tree).put("step", "INVOICE_REQUESTED").put("state", "ISSUING_INVOICE");
+    assertThatThrownBy(() -> map(tree)).isInstanceOf(OrderProjectionRejectedException.class);
+  }
+
+  @ParameterizedTest
+  @MethodSource("invalidV2")
+  void should_reject_before_writing_when_progress_v2_is_incoherent(Consumer<ObjectNode> mutation) {
+    var tree = exampleV2();
+    mutation.accept(tree);
+    assertThatThrownBy(() -> map(tree)).isInstanceOf(OrderProjectionRejectedException.class);
+  }
+
+  static Stream<Consumer<ObjectNode>> invalidV2() {
+    return Stream.of(
+        tree -> payload(tree).remove("deadline"),
+        tree -> payload(tree).put("retries", 2),
+        tree -> payload(tree).put("retries", -1),
+        tree -> payload(tree).put("retries", 1.5),
+        tree -> payload(tree).put("state", "PAID"),
+        tree -> payload(tree).put("step", "INVOICE_UNKNOWN"),
+        tree -> payload(tree).put("step", "STOCK_RESERVED"),
+        tree -> payload(tree).put("reason", "PAYMENT_TIMEOUT"),
+        tree -> payload(tree).put("compensationStep", "REFUND_PAYMENT"),
+        tree -> tree.put("version", 99),
+        tree -> issuedWithDeadline(tree),
+        tree -> issuedWithReason(tree),
+        tree -> compensation(tree, 4));
+  }
+
+  private static void issuedWithDeadline(ObjectNode tree) {
+    issued(tree, 5);
+    payload(tree).put("deadline", "2026-12-08T10:02:00Z");
+  }
+
+  private static void issuedWithReason(ObjectNode tree) {
+    issued(tree, 5);
+    payload(tree).put("reason", "PAYMENT_TIMEOUT");
+  }
+
+  @Test
+  void should_keep_compensation_limit_when_progress_v2_compensates() {
+    assertThat(map(compensationV2(3)).orElseThrow().checkout().orElseThrow().snapshot().retries())
+        .isEqualTo(3);
+    assertThatThrownBy(() -> map(compensationV2(4)))
+        .isInstanceOf(OrderProjectionRejectedException.class);
+  }
+
+  private static void compensation(ObjectNode tree, int retries) {
+    payload(tree)
+        .put("step", "REFUND_STARTED")
+        .put("state", "REFUNDING_PAYMENT")
+        .put("retries", retries)
+        .put("reason", "PAYMENT_TIMEOUT")
+        .put("compensationStep", "REFUND_PAYMENT")
+        .put("deadline", "2026-12-08T10:02:00Z");
+  }
+
+  private static ObjectNode compensationV2(int retries) {
+    var tree = exampleV2();
+    compensation(tree, retries);
+    return tree;
+  }
+
+  private static void issued(ObjectNode tree, int retries) {
+    payload(tree)
+        .put("step", "INVOICE_ISSUED")
+        .put("state", "COMPLETED")
+        .put("retries", retries)
+        .remove(List.of("reason", "compensationStep", "deadline"));
+  }
+
+  private static ObjectNode issuedV2(int retries) {
+    var tree = exampleV2();
+    issued(tree, retries);
+    return tree;
+  }
+
+  private static ObjectNode invoiceRequestedV2() {
+    var tree = exampleV2();
+    payload(tree).put("step", "INVOICE_REQUESTED").put("retries", 0);
+    return tree;
+  }
+
   static Stream<Consumer<ObjectNode>> invalidProgress() {
     Stream<Consumer<ObjectNode>> missing =
         Stream.of(
@@ -214,6 +334,11 @@ class OrderSupportEventMapperTest {
   private static ObjectNode example() {
     return (ObjectNode)
         JSON.readTree(Path.of("api/events/order-checkout-progressed.v1.example.json").toFile());
+  }
+
+  private static ObjectNode exampleV2() {
+    return (ObjectNode)
+        JSON.readTree(Path.of("api/events/order-checkout-progressed.v2.example.json").toFile());
   }
 
   private static ObjectNode payload(ObjectNode tree) {

@@ -50,7 +50,7 @@ public record OrderSupportProjectionEvent(
       Objects.requireNonNull(reason, "Reason presence must be explicit");
       Objects.requireNonNull(compensationStep, "Compensation presence must be explicit");
       Objects.requireNonNull(deadline, "Deadline presence must be explicit");
-      if (retries < 0 || retries > 3) {
+      if (retries < 0) {
         throw new IllegalArgumentException("invalid-checkout-retries");
       }
     }

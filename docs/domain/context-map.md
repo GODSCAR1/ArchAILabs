@@ -45,6 +45,15 @@ plazo y versión optimista, una SAGA por pedido) y de `checkout_command_outbox` 
 que guarda la SAGA y sus comandos. La creación HTTP inicia la SAGA; la única integración síncrona de stock
 restante es release para cancelación legada.
 
+**Participante de Facturación del checkout (lab S22, ADR 0022):** `billing` vive dentro de
+ordering-service y es dueño exclusivo de `billing_invoice` y `billing_checkout_outbox`. Guarda
+facturas simuladas, no fiscales (invoiceId, orderId, sagaId, total, currency, issuedAt) y sus
+respuestas durables. La emisión es idempotente por sagaId; factura y respuesta comparten la
+transacción de Billing. Ningún otro contexto lee ni escribe sus tablas, y Billing no consulta la
+persistencia de Pedidos, Inventario, Pagos ni Identidad: no hay FK a pedidos ni llamadas en memoria
+al coordinador. Hasta `activate-checkout-invoice-step`, el checkout no produce `IssueInvoice` ni
+interpreta `InvoiceIssued`, y el progreso sigue saliendo en v1 aunque los lectores aceptan v1 y v2.
+
 ## Contextos
 
 | Contexto | Módulo | Responsabilidad | Agregados | Subdominio |
@@ -57,7 +66,7 @@ restante es release para cancelación legada.
 | Pagos y riesgo | dentro de `ordering` (`PaymentGateway`, `OrderPayments`) | Intento de pago, cobro, anulación, reembolso, contracargos y retención por fraude | Intento de pago | generic (pasarela) + supporting (riesgo) |
 | Envíos | sin módulo | Preparación, apartado físico, expedición, seguimiento y entrega fallida | Envío | supporting |
 | Devoluciones | sin módulo | Solicitud, recepción, revisión y resultado | Devolución | supporting |
-| Facturación | sin módulo | Factura y factura rectificativa | Factura | generic |
+| Facturación | `billing`, en ordering-service | Emisión simulada y durable de la factura de una compra; la factura rectificativa sigue siendo futura | `Invoice` (simulada, no fiscal) | generic |
 | Atención al cliente | sin módulo | Incidencias y avisos al cliente | Incidencia | supporting |
 
 **No son contextos:** `exports` no tiene eventos en el tablero (es un detalle técnico de descarga de
@@ -78,7 +87,7 @@ flowchart LR
   PAG[Pagos y riesgo<br/>en ordering]
   ENV[Envíos<br/>futuro]
   DEV[Devoluciones<br/>futuro]
-  FAC[Facturación<br/>futuro]
+  FAC[Facturación<br/>billing · generic]
   ATE[Atención al cliente<br/>futuro]
   PSP{{Pasarela de pagos}}
   TRA{{Transportista}}
@@ -97,6 +106,7 @@ flowchart LR
   DEV -. "10 · evento Devolución aprobada" .-> PAG
   DEV -. "11 · evento Producto reincorporado" .-> INV
   PAG -. "12 · conformista" .-> FAC
+  PED <-. "5c · comandos/respuestas Kafka; activación pendiente" .-> FAC
   PED -. "13 · conformista (read models)" .-> ATE
 ```
 
@@ -115,6 +125,7 @@ contextos futuros.
 | 4 | Pedidos → Identidad | Open host service (Pedidos publica `ordering.api` e Identidad lo implementa) | `CurrentOrderActor`, `CustomerRegistrationFacade` (`register` es un efecto síncrono, ADR 0016) | `identity.infrastructure.adapters.out.ordering`, `config` | ✅ |
 | 5 | Pasarela de pagos → Pagos | ACL | API de autorización propia de payments-service (JWT del usuario) | — | retirada de ordering en 4b; API de autorización propia de payments-service conservada |
 | 5b | Pedidos ⇄ participante de Pagos | Comandos y respuestas con lenguaje publicado, SAGA orquestada | `payments.checkout-commands` / `ordering.checkout-replies`, clave `sagaId`; comandos por `checkout_command_outbox`; ordering declara respuestas y DLT; respuestas por `payments.checkout_reply_outbox` | `ordering.infrastructure.adapters.out.messaging` → `payments.infrastructure.adapters.in.messaging`; `payments.infrastructure.adapters.out.messaging` → `ordering.infrastructure.adapters.in.messaging` | ✅ participantes y orquestador conectados a POST /api/orders 202 (ADR 0021, change 4b) |
+| 5c | Pedidos ⇄ participante de Facturación | Comandos y respuestas con lenguaje publicado, SAGA orquestada | `billing.checkout-commands` / `ordering.checkout-replies`, clave `sagaId`; respuestas por `billing_checkout_outbox` | `ordering.infrastructure.adapters.out.messaging` → `billing.infrastructure.adapters.in.messaging`; `billing.infrastructure.adapters.out.messaging` → `ordering.infrastructure.adapters.in.messaging` | participante preparado; el productor de `IssueInvoice` y el consumo de `InvoiceIssued` llegan con `activate-checkout-invoice-step` (ADR 0022) |
 | 6 | Pedidos → Catálogo | Lenguaje publicado (evento) | `ordering.order-events` (`OrderPlaced`, `OrderConfirmed`, `OrderCancelled`) → `product_sales_view`; Catálogo ignora los datos personales (ADR 0019) | `ordering.infrastructure.adapters.out.messaging` → `catalog.infrastructure.adapters.in.messaging` | ✅ (lab S24) |
 | 6b | Inventario → Catálogo | Lenguaje publicado (evento) | `inventory.stock-levels` (`StockLevelChanged`, saldo absoluto versionado, topic compactado) → disponibilidad visible | `inventory.infrastructure.adapters.out.messaging` → `catalog.infrastructure.adapters.in.messaging` | ✅ (ADR 0020) |
 | 6c | Inventario → Identidad | Open host service (Inventario publica el puerto e Identidad lo implementa) | `inventory.api.ServiceTokens` (token de servicio para las llamadas sin usuario) | `identity.infrastructure.adapters.out.inventory`, `config` | ✅ (ADR 0017) |
@@ -123,7 +134,7 @@ contextos futuros.
 | 9 | Envíos → Devoluciones | Cliente-proveedor por evento | `Envío entregado` | — | futuro |
 | 10 | Devoluciones → Pagos | Cliente-proveedor por evento | `Devolución aprobada en la revisión` → reembolso | — | futuro |
 | 11 | Devoluciones → Inventario | Cliente-proveedor por evento | `Producto reincorporado al stock` | — | futuro |
-| 12 | Pedidos, Pagos → Facturación | Conformista | `Pedido confirmado`, `Cobro anulado`, `Reembolso emitido` | — | futuro |
+| 12 | Pedidos, Pagos → Facturación | Conformista | `Pedido confirmado`, `Cobro anulado`, `Reembolso emitido` | — | futuro (la emisión del checkout va por 5c; las rectificativas por anulación o reembolso siguen pendientes) |
 | 13 | Pedidos, Envíos, Devoluciones → Atención | Conformista (read models) | Estado del pedido y del envío | — | futuro |
 
 ## Dependencias prohibidas (las vigila ArchUnit)
@@ -150,6 +161,7 @@ contextos futuros.
 | `pricing` | `pricing.domain.model` | Shared kernel sin fachada: `OrderPricing`, `PricingOrder`, `PricingLine`, `Money` |
 | `identity` | nada | Nadie depende de identity: implementa los puertos de `ordering.api` e `inventory.api` |
 | `exports` | nada | Módulo aislado |
+| `billing` | nada | Solo contratos Kafka (`IssueInvoice`/`InvoiceIssued`, ADR 0022); sin fachada Java |
 
 ## Deuda conocida
 

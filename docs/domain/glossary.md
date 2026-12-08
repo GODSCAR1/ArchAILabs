@@ -73,7 +73,7 @@ nombre, ese desajuste ya está apuntado en la columna *En el código*: no invent
 
 | Término | Definición | En el código | Contexto |
 |---|---|---|---|
-| Factura | Documento fiscal de una venta confirmada | — | Facturación |
+| Factura | Documento fiscal de una venta confirmada. En esta entrega es una **simulación no fiscal** emitida por el participante de Facturación | `Invoice` (simulada) | Facturación |
 | Factura rectificativa | Factura que corrige o anula otra tras un cobro anulado o un reembolso. Antes, "abono" | — | Facturación |
 | Envío | Paquete físico de un pedido, desde la preparación hasta la entrega o la vuelta | `OrderStatus.SHIPPED` (solo el estado) | Envíos |
 | Apartado | Unidades separadas **físicamente** en el almacén al preparar. Distinto de *reserva* | — | Envíos |

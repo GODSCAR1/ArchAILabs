@@ -22,9 +22,7 @@ final class OrderProjectionEventMapper {
   private OrderProjectionEventMapper() {}
 
   static Optional<OrderProjectionEvent> toEvent(OrderEventMessage message) {
-    if (message.version() != SUPPORTED_VERSION) {
-      throw new OrderProjectionRejectedException("unsupported-contract-version");
-    }
+    requireSupportedVersion(message);
     return switch (message.type()) {
       case "OrderPlaced" -> Optional.of(placed(message));
       case "OrderPaymentStarted" ->
@@ -40,6 +38,14 @@ final class OrderProjectionEventMapper {
           Optional.of(transition(message, "order.rejected.v1", OrderStatus.REJECTED));
       default -> Optional.empty();
     };
+  }
+
+  private static void requireSupportedVersion(OrderEventMessage message) {
+    boolean supportedProgress =
+        "OrderCheckoutProgressed".equals(message.type()) && message.version() == 2;
+    if (message.version() != SUPPORTED_VERSION && !supportedProgress) {
+      throw new OrderProjectionRejectedException("unsupported-contract-version");
+    }
   }
 
   private static OrderProjectionEvent placed(OrderEventMessage message) {

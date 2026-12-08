@@ -20,6 +20,7 @@ class OrderProjectionEventMapperTest {
   private static final UUID ORDER = UUID.fromString("1f0a0fbb-2f6a-4b6e-9b42-6f6c2b8f5c11");
   private static final UUID CUSTOMER = UUID.fromString("3c9d8e7f-1a2b-4c3d-8e9f-0a1b2c3d4e5f");
   private static final UUID PRODUCT = UUID.fromString("a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d");
+  private static final JsonMapper JSON = JsonMapper.builder().build();
 
   @Test
   @DisplayName("La creación produce un snapshot completo")
@@ -153,6 +154,19 @@ class OrderProjectionEventMapperTest {
   }
 
   @Test
+  void should_accept_progress_when_contract_version_is_two() {
+    OrderEventMessage message = progressV2();
+
+    assertThat(OrderProjectionEventMapper.toEvent(message)).isEmpty();
+  }
+
+  @Test
+  void should_reject_lifecycle_when_contract_version_is_two() {
+    assertRejected(
+        "unsupported-contract-version", versioned(transitionMessage("OrderConfirmed", 2, null), 2));
+  }
+
+  @Test
   void should_reject_when_creation_time_differs_from_placement() {
     OrderEventMessage message = placed(1, AT.plusSeconds(1), List.of(line(PRODUCT, "Teclado")));
     var mismatched =
@@ -200,6 +214,18 @@ class OrderProjectionEventMapperTest {
         .isInstanceOfSatisfying(
             OrderProjectionRejectedException.class,
             rejected -> assertThat(rejected.code()).isEqualTo(code));
+  }
+
+  private OrderEventMessage progressV2() {
+    try {
+      return JSON.treeToValue(
+          JSON.readTree(
+              java.nio.file.Path.of("api/events/order-checkout-progressed.v2.example.json")
+                  .toFile()),
+          OrderEventMessage.class);
+    } catch (tools.jackson.core.JacksonException failure) {
+      throw new IllegalStateException("could not read the v2 progress example", failure);
+    }
   }
 
   private OrderProjectionEvent transition(String type, int version) {

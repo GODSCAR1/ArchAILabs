@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shop.example/events/issue-invoice.v1.schema.json",
+  "title": "IssueInvoice v1",
+  "description": "Solicita una factura simulada no fiscal con el importe ya fijado. Idempotencia por sagaId.",
+  "type": "object",
+  "required": ["eventId", "type", "version", "occurredAt", "sagaId", "orderId", "payload"],
+  "properties": {
+    "eventId": {"type": "string", "format": "uuid"},
+    "type": {"const": "IssueInvoice"},
+    "version": {"const": 1},
+    "occurredAt": {"type": "string", "format": "date-time"},
+    "sagaId": {"type": "string", "format": "uuid"},
+    "orderId": {"type": "string", "format": "uuid"},
+    "payload": {
+      "type": "object",
+      "required": ["total", "currency"],
+      "properties": {
+        "total": {"type": "number", "minimum": 0, "maximum": 99999999999999999.99, "multipleOf": 0.01},
+        "currency": {"type": "string", "pattern": "^[A-Z]{3}$"}
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

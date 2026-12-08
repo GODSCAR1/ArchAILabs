@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shop.example/events/order-checkout-progressed.v2.schema.json",
+  "title": "OrderCheckoutProgressed v2",
+  "description": "Progreso publicado de la compra, no estado vivo. Añade emisión de factura sin cambiar el pedido ni el contrato v1.",
+  "type": "object",
+  "required": ["eventId", "type", "version", "occurredAt", "orderId", "aggregateVersion", "payload"],
+  "properties": {
+    "eventId": {"type": "string", "format": "uuid"},
+    "type": {"const": "OrderCheckoutProgressed"},
+    "version": {"const": 2},
+    "occurredAt": {"type": "string", "format": "date-time"},
+    "orderId": {"type": "string", "format": "uuid"},
+    "aggregateVersion": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+    "payload": {
+      "type": "object",
+      "required": ["sagaId", "sagaVersion", "stepIndex", "step", "state", "retries"],
+      "properties": {
+        "sagaId": {"type": "string", "format": "uuid"},
+        "sagaVersion": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "stepIndex": {"type": "integer", "minimum": 0, "maximum": 1},
+        "step": {
+          "type": "string",
+          "enum": [
+            "CHECKOUT_STARTED", "STOCK_RESERVED", "STOCK_REJECTED", "PAYMENT_CAPTURED",
+            "PAYMENT_DECLINED", "INVENTORY_TIMEOUT", "PAYMENT_TIMEOUT", "REFUND_STARTED",
+            "RELEASE_STARTED", "PAYMENT_REFUNDED", "STOCK_RELEASED", "COMPENSATION_RETRIED",
+            "COMPENSATION_STUCK", "COMPENSATION_RELAUNCHED", "INVOICE_REQUESTED",
+            "INVOICE_RETRY_WARNING", "INVOICE_ISSUED"
+          ]
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "RESERVING_STOCK", "CAPTURING_PAYMENT", "COMPLETED", "REFUNDING_PAYMENT",
+            "RELEASING_STOCK", "COMPENSATION_STUCK", "FAILED", "ISSUING_INVOICE"
+          ]
+        },
+        "retries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "description": "Contador publicado, no presupuesto. El máximo representa al menos ese número; no debe detener el reintento."
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["INSUFFICIENT_STOCK", "UNKNOWN_PRODUCT", "PAYMENT_DECLINED", "INVENTORY_TIMEOUT", "PAYMENT_TIMEOUT"]
+        },
+        "compensationStep": {"type": "string", "enum": ["REFUND_PAYMENT", "RELEASE_STOCK"]},
+        "deadline": {"type": "string", "format": "date-time"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"state": {"enum": ["REFUNDING_PAYMENT", "RELEASING_STOCK", "COMPENSATION_STUCK", "FAILED"]}}},
+          "then": {"required": ["reason"]},
+          "else": {"not": {"required": ["reason"]}}
+        },
+        {
+          "if": {"properties": {"state": {"enum": ["REFUNDING_PAYMENT", "RELEASING_STOCK", "COMPENSATION_STUCK"]}}},
+          "then": {"required": ["compensationStep"], "properties": {"retries": {"maximum": 3}}},
+          "else": {"not": {"required": ["compensationStep"]}}
+        },
+        {
+          "if": {"properties": {"state": {"enum": ["RESERVING_STOCK", "CAPTURING_PAYMENT", "REFUNDING_PAYMENT", "RELEASING_STOCK", "ISSUING_INVOICE"]}}},
+          "then": {"required": ["deadline"]},
+          "else": {"not": {"required": ["deadline"]}}
+        },
+        {
+          "if": {"properties": {"state": {"const": "REFUNDING_PAYMENT"}}},
+          "then": {"properties": {"compensationStep": {"const": "REFUND_PAYMENT"}, "reason": {"const": "PAYMENT_TIMEOUT"}}}
+        },
+        {
+          "if": {"properties": {"state": {"const": "RELEASING_STOCK"}}},
+          "then": {"properties": {"compensationStep": {"const": "RELEASE_STOCK"}}}
+        },
+        {
+          "if": {"properties": {"state": {"const": "COMPENSATION_STUCK"}}},
+          "then": {"properties": {"retries": {"const": 3}}}
+        },
+        {
+          "if": {"properties": {"state": {"enum": ["RESERVING_STOCK", "CAPTURING_PAYMENT", "FAILED"]}}},
+          "then": {"properties": {"retries": {"const": 0}}}
+        },
+        {
+          "if": {"properties": {"state": {"const": "COMPLETED"}, "step": {"not": {"const": "INVOICE_ISSUED"}}}},
+          "then": {"properties": {"retries": {"const": 0}}}
+        },
+        {
+          "if": {"properties": {"state": {"const": "ISSUING_INVOICE"}}},
+          "then": {"properties": {"step": {"enum": ["PAYMENT_CAPTURED", "INVOICE_REQUESTED", "INVOICE_RETRY_WARNING"]}}}
+        },
+        {
+          "if": {"properties": {"step": {"enum": ["PAYMENT_CAPTURED", "INVOICE_REQUESTED", "INVOICE_RETRY_WARNING"]}}},
+          "then": {"properties": {"state": {"const": "ISSUING_INVOICE"}}}
+        },
+        {
+          "if": {"properties": {"step": {"enum": ["PAYMENT_CAPTURED", "INVOICE_REQUESTED"]}}},
+          "then": {"properties": {"retries": {"const": 0}}}
+        },
+        {
+          "if": {"properties": {"step": {"const": "INVOICE_RETRY_WARNING"}}},
+          "then": {"properties": {"retries": {"const": 3}}}
+        },
+        {
+          "if": {"properties": {"step": {"const": "INVOICE_ISSUED"}}},
+          "then": {"properties": {"state": {"const": "COMPLETED"}}}
+        }
+      ],
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

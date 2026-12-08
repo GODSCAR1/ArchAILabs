@@ -628,3 +628,64 @@ una ejecución de este change ni se repitió el drill.
 **exit 0**. Incluye el empaquetado limpio de payments-service antes de los IT de raíz, todos los IT
 de raíz con `CheckoutPaymentsParticipantIT` y `CheckoutFailurePathsIT`, el gate de un contexto, las
 matrices y la cobertura, el pipeline completo de los servicios, contratos y PIT.
+
+## Participante de Facturación (paso 10, ADR 0022)
+
+Entrega **preparatoria**: el participante existe y está desplegado en el mismo proceso, pero el
+orquestador **no produce `IssueInvoice` ni interpreta `InvoiceIssued`**. Las compras actuales siguen
+terminando COMPLETED/PAID sin factura y publicando solo progreso v1.
+
+Implementado:
+
+- Contratos `issue-invoice.v1` e `invoice-issued.v1` y `order-checkout-progressed.v2` (sin tocar los
+  pares v1); ejemplos v2 copiados byte a byte a los recursos de raíz y Catálogo.
+- Módulo `billing`: agregado `Invoice` (simulación no fiscal), `IssueInvoiceService`, puertos
+  `Invoices`/`PublishInvoiceEvents`, migración aditiva V20 (`billing_invoice`,
+  `billing_checkout_outbox`), listener `billing-checkout`, política de fallos local y relay
+  `BillingCheckoutKafkaRelay` sobre `ordering.checkout-replies`.
+- Lectores de `OrderCheckoutProgressed` v1/v2 en detalle, resumen, ventas diarias y Catálogo; v2 se
+  acepta solo para progreso y se ignora en las tres vistas que no lo consumen. Las versiones no
+  soportadas conservan su rechazo.
+
+### Verificación ejecutada (homelab, 2026-12-08)
+
+| Suite | Pruebas | Resultado | Foto |
+|---|---:|---|---|
+| `SchemaIT`, `IntegrationTestInfrastructureIT` | 5 | 0 fallos | `4598e5b23ae1` |
+| `BillingPersistenceIT`, `BillingAtomicityIT`, `BillingConcurrencyIT`, `BillingIdempotencyIT`, `BillingParticipantIT`, `BillingDeadLettersIT`, `BillingRelayIT` | 22 | 0 fallos | `7bf270098caa` |
+| `CheckoutProgressConsumersIT`, `CheckoutInvoiceProgressSupportIT`, `BillingCheckoutIsolationIT`, `CheckoutCompletedIT` | 7 | 0 fallos | `6dbdc6b54764` |
+| `CheckoutProgressV2ConsumerIT`, `OrderEventsConsumerIT` (Catálogo) | 11 | 0 fallos | `f055e42eb067` |
+| Contratos y readers (`BillingMessagingContractTest`, `CheckoutProgressV2ContractTest`, `OrderSupportEventMapperTest`, `OrderProjectionEventMapperTest`) | 120 | 0 fallos | `5775c0333d16` |
+| `OrderEventMessageMapperTest`, `OrderEventMessageContractTest` (Catálogo) | 20 | 0 fallos | `d8a3b5238e9a` |
+| Unitarios Billing (`InvoiceTest`, `IssueInvoiceServiceTest`, mapper, política y topología) | 37 | 0 fallos | — |
+
+Evidencia de aislamiento: `BillingCheckoutIsolationIT` y `CheckoutCompletedIT` completan la compra
+con stock descontado, pedido PAID y CERO filas en `billing_invoice`/`billing_checkout_outbox`,
+ningún comando en `billing.checkout-commands` y únicamente `order.checkout-progressed.v1` en el
+historial. Los IT de Billing usan PostgreSQL y Kafka reales; la atomicidad se prueba fallando una
+restricción real sobre las tablas propias, sin mocks de la base.
+
+Límites de esta entrega: no hay productor de `IssueInvoice` en la SAGA, no se interpreta
+`InvoiceIssued` en el coordinador y una respuesta de prueba puede acabar en
+`ordering.checkout-replies-dlt` como tipo no soportado, según su contrato. No se anuncian facturas
+fiscales, PDF, impuestos ni compras facturadas extremo a extremo.
+
+### Regresión integrada del paso 10
+
+Empaquetado de payments-service antes de la suite (`clean package -DskipTests`, 14,4 s, foto
+`1ff07d055273`) y todos los IT de `billing`, `ordering` e `identity` en una sola ejecución remota
+(foto `aaa14f1cf389`): **817 pruebas, 0 fallos**. Incluye `CheckoutFailurePathsIT` con sus cien
+compras y la distribución esperada `{COMPLETED=20, INSUFFICIENT_STOCK=20, PAYMENT_DECLINED=20,
+INVENTORY_TIMEOUT=20, PAYMENT_TIMEOUT=20}`, CAPTURE 2800.00, REFUND 800.00, neto 2000.00 y arranque
+del participante 8.308 ms; ninguna compra de ese lote generó factura, como exige esta entrega
+preparatoria.
+
+### Cierre del paso 10
+
+`graphify update .` reconstruyó el grafo (14.246 nodos, 34.389 aristas) y
+`openspec validate add-billing-participant --strict` devolvió «Change is valid».
+El Verify rápido del proyecto en el homelab (foto `81fdd0cf8122`): **EXIT=0**, con specs,
+capa 1, capa 2, unitarios, ArchUnit, `SchemaIT`, `IntegrationTestInfrastructureIT` y los pipelines de
+los tres servicios en verde. Los únicos cambios en zona protegida son los que aplicó PERSONA:
+expectativa de versión 20 en `SchemaIT` y limpieza/drenado/lag de Billing en `IntegrationTest`; no
+hay supresiones nuevas ni umbrales rebajados. El modo completo queda para PERSONA antes del PR.

@@ -133,6 +133,29 @@ class OrderEventMessageMapperTest {
   }
 
   @Test
+  @DisplayName("Catálogo acepta e ignora el progreso v2")
+  void should_ignore_progress_when_contract_version_is_two() {
+    OrderEventMessage progress =
+        new OrderEventMessage(
+            EVENT_ID,
+            "OrderCheckoutProgressed",
+            2,
+            OCCURRED_AT,
+            UUID.randomUUID(),
+            2,
+            new Payload(null, "PAID", List.of()));
+
+    assertThat(map(progress)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("Versión de contrato distinta de 1 va al topic de fallos sin reintentos")
+  void should_reject_lifecycle_when_contract_version_is_two() {
+    assertThatThrownBy(() -> map(message("OrderConfirmed", 2, null)))
+        .isInstanceOf(OrderEventRejectedException.class);
+  }
+
+  @Test
   @DisplayName("Un evento sin payload es un fallo permanente")
   void should_reject_when_payload_is_missing() {
     OrderEventMessage message =

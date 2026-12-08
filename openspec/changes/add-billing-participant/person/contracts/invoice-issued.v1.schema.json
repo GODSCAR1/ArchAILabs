@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shop.example/events/invoice-issued.v1.schema.json",
+  "title": "InvoiceIssued v1",
+  "description": "Confirma emisión simulada no fiscal. invoiceId e issuedAt permanecen iguales en respuestas repetidas.",
+  "type": "object",
+  "required": ["eventId", "type", "version", "occurredAt", "sagaId", "payload"],
+  "properties": {
+    "eventId": {"type": "string", "format": "uuid"},
+    "type": {"const": "InvoiceIssued"},
+    "version": {"const": 1},
+    "occurredAt": {"type": "string", "format": "date-time"},
+    "sagaId": {"type": "string", "format": "uuid"},
+    "payload": {
+      "type": "object",
+      "required": ["invoiceId", "issuedAt"],
+      "properties": {
+        "invoiceId": {"type": "string", "format": "uuid"},
+        "issuedAt": {"type": "string", "format": "date-time"}
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

@@ -1,0 +1,12 @@
+{
+  "eventId": "5f8f6418-813a-4cd7-b21c-c3c2d750ba02",
+  "type": "IssueInvoice",
+  "version": 1,
+  "occurredAt": "2026-12-08T10:00:00Z",
+  "sagaId": "b637b342-3b56-4f29-a345-72fd7909d901",
+  "orderId": "f976ec18-a1b1-4a67-a17d-e7dd87deca40",
+  "payload": {
+    "total": 200.00,
+    "currency": "COP"
+  }
+}

@@ -1,5 +1,6 @@
 package com.codeja.master_acdc;
 
+import com.codeja.master_acdc.billing.infrastructure.adapters.out.messaging.BillingCheckoutKafkaRelay;
 import com.codeja.master_acdc.identity.SqlCapture;
 import com.codeja.master_acdc.identity.domain.port.UserAccounts;
 import com.codeja.master_acdc.identity.domain.port.UserSummaryQuery;
@@ -80,9 +81,12 @@ public abstract class IntegrationTest {
   // Lab S22: el orquestador consume las respuestas del checkout con su grupo.
   private static final String CHECKOUT_REPLIES_TOPIC = "ordering.checkout-replies";
   private static final List<String> CHECKOUT_REPLIES_GROUPS = List.of("checkout-orchestrator");
+  // Lab S22 paso 10 (ADR 0022): el participante de Facturación consume sus comandos con su grupo.
+  private static final String BILLING_COMMANDS_TOPIC = "billing.checkout-commands";
+  private static final List<String> BILLING_GROUPS = List.of("billing-checkout");
   static final String TRUNCATE_DOMAIN =
       """
-      TRUNCATE TABLE checkout_command_outbox, checkout_saga, customers, inventory_checkout_outbox, inventory_stock_outbox, order_lines, orders, outbox_event, password_reset_token, refresh_token, stock, stock_reservation, user_account
+      TRUNCATE TABLE billing_checkout_outbox, billing_invoice, checkout_command_outbox, checkout_saga, customers, inventory_checkout_outbox, inventory_stock_outbox, order_lines, orders, outbox_event, password_reset_token, refresh_token, stock, stock_reservation, user_account
       RESTART IDENTITY CASCADE
       """;
   private static final List<String> DOMAIN_TABLES =
@@ -121,6 +125,7 @@ public abstract class IntegrationTest {
   @Autowired private OutboxKafkaRelay orderEventsRelay;
   @Autowired private InventoryCheckoutKafkaRelay inventoryCheckoutRelay;
   @Autowired private CheckoutCommandKafkaRelay checkoutCommandRelay;
+  @Autowired private BillingCheckoutKafkaRelay billingCheckoutRelay;
   @Autowired private LegacyOrderProjectionPass legacyProjectionPass;
   @Autowired private KafkaAdmin kafkaAdmin;
 
@@ -206,10 +211,10 @@ public abstract class IntegrationTest {
   }
 
   /**
-   * Lab S22: drena los dos outboxes del checkout hasta punto fijo. Consumir una respuesta puede
-   * encolar un comando nuevo y consumir un comando puede encolar una respuesta, así que se repite
-   * hasta que no quede nada pendiente y el participante de inventario y el orquestador estén al
-   * día.
+   * Lab S22: drena los outboxes del checkout (orquestador, Inventario y Facturación) hasta punto
+   * fijo. Consumir una respuesta puede encolar un comando nuevo y consumir un comando puede encolar
+   * una respuesta, así que se repite hasta que no quede nada pendiente y los participantes y el
+   * orquestador estén al día.
    */
   private void awaitCheckoutFixedPoint() {
     try (Admin admin = Admin.create(kafkaAdmin.getConfigurationProperties())) {
@@ -220,6 +225,7 @@ public abstract class IntegrationTest {
               () -> {
                 inventoryCheckoutRelay.publishPending();
                 checkoutCommandRelay.publishPending();
+                billingCheckoutRelay.publishPending();
                 return !hasPendingCheckoutMessages() && checkoutLag(admin) == 0L;
               });
     }
@@ -231,6 +237,7 @@ public abstract class IntegrationTest {
             """
             select (select count(*) from checkout_command_outbox where published_at is null)
                  + (select count(*) from inventory_checkout_outbox where published_at is null)
+                 + (select count(*) from billing_checkout_outbox where published_at is null)
             """,
             Long.class);
     return pending != null && pending > 0L;
@@ -238,7 +245,8 @@ public abstract class IntegrationTest {
 
   private static long checkoutLag(Admin admin) throws Exception {
     return consumerLag(admin, CHECKOUT_COMMANDS_TOPIC, CHECKOUT_GROUPS)
-        + consumerLag(admin, CHECKOUT_REPLIES_TOPIC, CHECKOUT_REPLIES_GROUPS);
+        + consumerLag(admin, CHECKOUT_REPLIES_TOPIC, CHECKOUT_REPLIES_GROUPS)
+        + consumerLag(admin, BILLING_COMMANDS_TOPIC, BILLING_GROUPS);
   }
 
   /**

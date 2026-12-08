@@ -122,6 +122,8 @@ abstract class OrderEventsContractSupport {
     Set<String> names = new LinkedHashSet<>();
     ALL_CONTRACTS.values().forEach(file -> names.add(file + ".schema.json"));
     ALL_CONTRACTS.values().forEach(file -> names.add(file + ".example.json"));
+    names.add("order-checkout-progressed.v2.schema.json");
+    names.add("order-checkout-progressed.v2.example.json");
     return names;
   }
 

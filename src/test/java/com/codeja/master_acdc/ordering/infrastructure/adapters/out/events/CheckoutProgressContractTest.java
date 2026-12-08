@@ -238,7 +238,7 @@ class CheckoutProgressContractTest extends OrderEventsContractSupport {
           .as(previous.getKey())
           .isEqualTo(previous.getValue());
     }
-    assertThat(expectedFiles()).hasSize(16).containsAll(PREVIOUS.keySet());
+    assertThat(expectedFiles()).hasSize(18).containsAll(PREVIOUS.keySet());
     String docs = Files.readString(Path.of("docs/events.md"));
     assertThat(docs)
         .contains(
