@@ -524,3 +524,107 @@ rechazado; no ve datos de la SAGA.
   deserializador local del campo `payload` (`OrderEventPayloadDeserializer`), sin cambiar la
   configuración del consumidor. Las versiones del sobre se leen como enteros estrictos: no se
   truncan fracciones.
+
+## Medición de los caminos de checkout (change measure-checkout-failure-paths)
+
+Change: `measure-checkout-failure-paths`, paso 9. Tests de raíz que arrancan el JAR real de
+payments-service como proceso hijo (`CheckoutPaymentsParticipant`) con la base dedicada
+`payments_checkout_it` y el rol `payments_checkout_it_owner`, y leen su ledger
+`payments.fake_gateway_operation` con ese mismo rol. Catálogo sigue simulado en la frontera HTTP del
+contexto ya existente; la pasarela de Pagos es simulada, no bancaria.
+
+Las conexiones de PostgreSQL y Kafka salen de los beans del contexto común; el proceso hijo recibe
+solo host, puerto, credenciales de test y bootstrap por entorno. La JVM de Failsafe conserva un
+único contexto de Spring: el participante no añade `@Import`, perfiles, mocks ni contenedores. La
+base/rol y la frontera del grupo `payments-checkout` se recrean al abrir cada sesión; después del
+primer POST no se mueven offsets. El log del hijo queda en `target/payments-checkout-it-*.log`. La
+base y el rol son de test; el JAR y el observador comparten esa credencial, que no se imprime ni se
+pasa por argv.
+
+### Guarda del artefacto
+
+El repackage de Spring Boot fija el mtime del JAR ejecutable en `1980-02-01` (build reproducible):
+en el homelab, `payments-service-0.0.1-SNAPSHOT.jar` apareció con `1980-01-31 19:00 -0500` después
+de un `clean package` real, cuyo instante quedó en `payments-service-0.0.1-SNAPSHOT.jar.original`.
+Por eso la guarda exige ambos, legibles y con ruta real dentro de `payments-service/target`, y
+compara el mtime del `.original` con `src/main` y el POM; falla antes del proceso si falta
+cualquiera o si es anterior. `CheckoutPaymentsParticipantTest` cubre esos casos con archivos
+temporales.
+
+Empaquetado e IT en el mismo payload remoto:
+
+```bash
+bash scripts/remote-run.sh '(cd payments-service && bash ./mvnw -B clean package -DskipTests) && bash ./mvnw -B verify -Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=CheckoutPaymentsParticipantIT,CheckoutFailurePathsIT -Dcheckout.failure.seed=2209 -Dspotbugs.skip -Dpmd.skip'
+```
+
+El empaquetado limpio tardó 14,0 s en el homelab; no se reutiliza un JAR anterior.
+
+### Cinco caminos (observado)
+
+Ejecución del 2026-12-07 en el homelab (`lab/s22`, foto `0a9e83410119`),
+`CheckoutFailurePathsIT` método «Cinco caminos de checkout conservan los saldos medidos»:
+**1 prueba, 0 fallos**, `participant_startup_ms=8419`. Precios de una unidad sin descuento; moneda
+COP; pasarela simulada, no bancaria.
+
+| Camino | Stock inicial→final | Importe fijado | SAGA | Pedido | CAPTURE | REFUND | Neto |
+|---|---|---:|---|---|---:|---:|---:|
+| Compra completada | 10→9 | 100.00 | COMPLETED | PAID | 100.00 | 0.00 | 100.00 |
+| Stock insuficiente | 0→0 | 100.00 | FAILED | REJECTED | 0.00 | 0.00 | 0.00 |
+| Pago rechazado | 10→10 | 20.00 | FAILED | REJECTED | 0.00 | 0.00 | 0.00 |
+| Timeout de Inventario | 10→10 | 100.00 | FAILED | REJECTED | 0.00 | 0.00 | 0.00 |
+| Timeout de Pagos que sí cobró | 10→10 | 40.00 | FAILED | REJECTED | 40.00 | 40.00 | 0.00 |
+
+Sagas medidas: `67ad8951-3cc2-47f5-bbcf-ccaee0469b00` (COMPLETED),
+`752f376d-0f29-42ba-9702-e7be85d34d3e` (INSUFFICIENT_STOCK),
+`63908e7d-afba-4773-b68b-5967c0b1aa71` (PAYMENT_DECLINED),
+`2b58a5bc-5fdb-4d22-a9f2-62efe2f55b13` (INVENTORY_TIMEOUT) y
+`e97733b2-a2a7-4014-b333-e2b1ce2d7fe3` (PAYMENT_TIMEOUT). En Inventario se observó la reserva real
+y la respuesta retenida antes de vencer; en Pagos, el CAPTURE de 40.00 sin respuesta y después el
+REFUND. Los cinco terminaron tras drenar outboxes y grupos.
+
+### Cien compras (observado)
+
+Ejecución del 2026-12-07 en el homelab (foto `68bb5f10a742`), semilla por defecto **2209**
+(`-Dcheckout.failure.seed=2209`): **1 prueba, 0 fallos**. Distribución
+`{COMPLETED=20, INSUFFICIENT_STOCK=20, PAYMENT_DECLINED=20, INVENTORY_TIMEOUT=20, PAYMENT_TIMEOUT=20}`;
+cien terminales, ninguna COMPENSATION_STUCK. Observado: CAPTURE 2800.00, REFUND 800.00, neto
+2000.00 COP; stock agregado final 280 (100+100+100+0 menos las 20 unidades completadas); pasarela
+simulada, no bancaria.
+
+| Duración observada | Valor |
+|---|---:|
+| Arranque del participante | 8.176 ms |
+| Cien compras | 123.018 ms |
+| Arranque + cien compras | 131.223 ms |
+
+Repetición con `-Dcheckout.failure.seed=2210` (foto `8428d0fbe459`): misma distribución y saldos,
+arranque 8.087 ms, cien compras 121.871 ms, total 130.003 ms. La semilla se registra antes del
+primer POST y solo cambia el orden de las compras.
+
+Infraestructura: contenedores reutilizados del worktree y contexto de tests ya levantado; no es un
+arranque en frío del stack. Valores por debajo de la estimación (20–60 s de arranque y 3–8 min de
+lote); el empaquetado limpio va aparte (14,0 s medidos). Comando de repetición: el anterior,
+cambiando `-Dcheckout.failure.seed`.
+
+### Reinicio a mitad
+
+Sin medición nueva: se cita la evidencia manual del change 6a («Reinicio del orquestador»,
+2026-12-07, saga `4f327f66-c228-42c5-a007-afaa708f5644`): COMPLETED/PAID, stock 10→8, CAPTURE 200.00,
+REFUND 0, neto 200.00 COP, sobre `2486266` más los scripts del drill (foto `c7c1c5a2664e`). No es
+una ejecución de este change ni se repitió el drill.
+
+### Verificación
+
+- `CheckoutPaymentsParticipantIT`: 2 pruebas, 0 fallos (arranque y migraciones, histórico excluido,
+  CAPTURE/REFUND reales tras la frontera, cierre normal y ante fallo del cuerpo).
+- `CheckoutTimeoutJobIT` (4), `CheckoutTimeoutReplyRaceIT` (2), `CheckoutCompletedIT` (1) y
+  `CheckoutHttpPaymentContractIT` (2): 9 pruebas, 0 fallos.
+- `PaymentCheckoutSilentIT` en payments-service: 3 pruebas, 0 fallos.
+- `IntegrationTestRulesTest`: 4 pruebas, 0 fallos.
+
+### Verificación PERSONA del paso 9
+
+`./verify-quality.sh --full` en el homelab el 2026-12-07 (23:54, antes del commit del change):
+**exit 0**. Incluye el empaquetado limpio de payments-service antes de los IT de raíz, todos los IT
+de raíz con `CheckoutPaymentsParticipantIT` y `CheckoutFailurePathsIT`, el gate de un contexto, las
+matrices y la cobertura, el pipeline completo de los servicios, contratos y PIT.

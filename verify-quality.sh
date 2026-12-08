@@ -272,7 +272,14 @@ case "${1:---fast}" in
     # scripts/remote-run.sh (AGENTS.md).
     ./mvnw -q -Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=SchemaIT -Dmaven.test.redirectTestOutputToFile=true verify \
       || { echo "AC/DC: falla SchemaIT (migraciones desde cero + validación JPA; salida en target/failsafe-reports/*SchemaIT-output.txt). Corrige la migración o la entidad; no edites migraciones publicadas." >&2; exit 1; } ;;
-  --full) ./mvnw -q "${CTX_STATS[@]}" "$COVERAGE_GATE" verify || { echo "$COVERAGE_HINT" >&2; exit 1; } ;;
+  --full)
+    # Lab S22 paso 9 (measure-checkout-failure-paths): CheckoutFailurePathsIT arranca el JAR real de
+    # payments-service como proceso hijo y mide su ledger. Se empaqueta limpio en cada --full, antes
+    # de los IT de raíz, para no medir nunca un JAR de otra ejecución. Solo prepara el artefacto: el
+    # pipeline completo de Pagos (tests, IT, matriz y cobertura) sigue corriendo más abajo.
+    (cd payments-service && ./mvnw -B -q clean package -DskipTests) \
+      || { echo "AC/DC: no se pudo empaquetar payments-service antes de los IT de raíz (lo necesita CheckoutFailurePathsIT). Corrige el build de Pagos; no reutilices un JAR anterior." >&2; exit 1; }
+    ./mvnw -q "${CTX_STATS[@]}" "$COVERAGE_GATE" verify || { echo "$COVERAGE_HINT" >&2; exit 1; } ;;
 esac
 echo "▶ Contextos de Spring en los IT (lab S16)"
 if [[ "${1:---fast}" != "--full" ]]; then

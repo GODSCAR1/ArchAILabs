@@ -32,13 +32,18 @@ public final class CheckoutKafka {
   }
 
   public RecordMetadata sendReply(String json, String key) {
+    return send(REPLIES, key, json);
+  }
+
+  /** Publica un mensaje contractual en un topic de participantes. */
+  public RecordMetadata send(String topic, String key, String json) {
     try (KafkaProducer<String, String> producer = new KafkaProducer<>(producerProperties())) {
-      return producer.send(new ProducerRecord<>(REPLIES, key, json)).get();
+      return producer.send(new ProducerRecord<>(topic, key, json)).get();
     } catch (InterruptedException interrupted) {
       Thread.currentThread().interrupt();
-      throw new IllegalStateException("Interrupted while sending a checkout reply", interrupted);
+      throw new IllegalStateException("Interrupted while sending a checkout message", interrupted);
     } catch (java.util.concurrent.ExecutionException failure) {
-      throw new IllegalStateException("Could not send a checkout reply", failure);
+      throw new IllegalStateException("Could not send a checkout message", failure);
     }
   }
 
@@ -137,6 +142,22 @@ public final class CheckoutKafka {
 
   static String stockReleased(UUID sagaId) {
     return envelope(UUID.randomUUID(), "StockReleased", sagaId, "{}");
+  }
+
+  static String captureCommand(UUID sagaId, UUID orderId, String total) {
+    return """
+    {"eventId":"%s","type":"CapturePayment","version":1,"occurredAt":"%s","sagaId":"%s",
+     "orderId":"%s","payload":{"total":%s,"currency":"COP"}}
+    """
+        .formatted(UUID.randomUUID(), AT, sagaId, orderId, total);
+  }
+
+  static String refundCommand(UUID sagaId, UUID orderId) {
+    return """
+    {"eventId":"%s","type":"RefundPayment","version":1,"occurredAt":"%s","sagaId":"%s",
+     "orderId":"%s","payload":{}}
+    """
+        .formatted(UUID.randomUUID(), AT, sagaId, orderId);
   }
 
   private static String envelope(UUID eventId, String type, UUID sagaId, String payload) {
