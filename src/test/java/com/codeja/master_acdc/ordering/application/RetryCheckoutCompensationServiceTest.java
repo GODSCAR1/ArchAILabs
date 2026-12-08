@@ -150,7 +150,8 @@ class RetryCheckoutCompensationServiceTest {
                 Duration.ofSeconds(10),
                 Duration.ofSeconds(30),
                 Duration.ofSeconds(30),
-                Duration.ofSeconds(10)),
+                Duration.ofSeconds(10),
+                Duration.ofSeconds(30)),
             progress));
   }
 }

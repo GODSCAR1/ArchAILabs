@@ -97,6 +97,7 @@ final class CheckoutSagaPersistenceMapper {
     node.put("paymentTimeout", policy.paymentTimeout().toString());
     node.put("refundTimeout", policy.refundTimeout().toString());
     node.put("releaseTimeout", policy.releaseTimeout().toString());
+    node.put("invoiceTimeout", policy.invoiceTimeout().toString());
     return JSON.writeValueAsString(node);
   }
 
@@ -106,7 +107,8 @@ final class CheckoutSagaPersistenceMapper {
         Duration.parse(node.path("reservationTimeout").asText()),
         Duration.parse(node.path("paymentTimeout").asText()),
         Duration.parse(node.path("refundTimeout").asText()),
-        Duration.parse(node.path("releaseTimeout").asText()));
+        Duration.parse(node.path("releaseTimeout").asText()),
+        Duration.parse(node.path("invoiceTimeout").asText()));
   }
 
   private static Optional<CheckoutFailureReason> failureReason(@Nullable String value) {

@@ -81,6 +81,13 @@ abstract class OrderEventsContractSupport {
         .toList();
   }
 
+  static List<String> errorsV2(JsonNode event) {
+    Path schemaPath = EVENTS.resolve("order-checkout-progressed.v2.schema.json");
+    return REGISTRY.getSchema(read(schemaPath)).validate(event).stream()
+        .map(error -> error.getInstanceLocation() + " " + error.getMessage())
+        .toList();
+  }
+
   static void assertRejected(String type, Consumer<ObjectNode> mutation, String field) {
     ObjectNode event = example(type);
     mutation.accept(event);

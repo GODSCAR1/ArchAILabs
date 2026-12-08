@@ -8,13 +8,15 @@ public record CheckoutPolicy(
     Duration reservationTimeout,
     Duration paymentTimeout,
     Duration refundTimeout,
-    Duration releaseTimeout) {
+    Duration releaseTimeout,
+    Duration invoiceTimeout) {
 
   public CheckoutPolicy {
     requirePositive(reservationTimeout, "reservation timeout");
     requirePositive(paymentTimeout, "payment timeout");
     requirePositive(refundTimeout, "refund timeout");
     requirePositive(releaseTimeout, "release timeout");
+    requirePositive(invoiceTimeout, "invoice timeout");
   }
 
   private static void requirePositive(Duration duration, String name) {

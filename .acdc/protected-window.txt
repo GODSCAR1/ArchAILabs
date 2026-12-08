@@ -4,3 +4,5 @@
 # Cerrada tras el apply de add-daily-sales-read-model. Revisado por una persona: SchemaIT espera V14; el
 # mapa de contextos y el ADR 0018 registran las colecciones de daily_sales; IntegrationTest no cambió (la
 # fila daily-sales la insertan sus IT, porque IntegrationTestInfrastructureIT exige dos checkpoints).
+# Abierta 2026-12-08 05:10 para activate-checkout-invoice-step (solo SchemaIT). Cerrada 2026-12-08 15:00
+# tras revisar el diff: el único cambio es la versión esperada de Flyway, "20" → "21".

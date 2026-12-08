@@ -152,7 +152,7 @@ class OrderPreparationTransactionBoundaryIT extends IntegrationTest {
   private void assertCommittedTogether() {
     assertThat(jdbc.queryForObject("select count(*) from orders", Integer.class)).isEqualTo(1);
     assertThat(jdbc.queryForList("select event_type from outbox_event order by id", String.class))
-        .containsExactly("order.placed.v1", "order.checkout-progressed.v1");
+        .containsExactly("order.placed.v1", "order.checkout-progressed.v2");
     assertThat(jdbc.queryForObject("select count(*) from checkout_saga", Integer.class))
         .isEqualTo(1);
     assertThat(jdbc.queryForObject("select count(*) from checkout_command_outbox", Integer.class))

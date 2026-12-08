@@ -33,7 +33,8 @@ class CheckoutSagaPersistenceMapperTest {
           Duration.ofSeconds(10),
           Duration.ofSeconds(30),
           Duration.ofSeconds(30),
-          Duration.ofSeconds(10));
+          Duration.ofSeconds(10),
+          Duration.ofSeconds(30));
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("decisions")
@@ -66,7 +67,9 @@ class CheckoutSagaPersistenceMapperTest {
     return Stream.of(
         Arguments.of("reservando", fresh(new BigDecimal("25.30"))),
         Arguments.of("cobrando", reserved()),
+        Arguments.of("esperando factura", issuing(2)),
         Arguments.of("completada", completed()),
+        Arguments.of("completada tras reintentos", completedAfterRetries()),
         Arguments.of("devolviendo", refunding()),
         Arguments.of("liberando", releasing()),
         Arguments.of("fallo por stock", rejected(CheckoutFailureReason.INSUFFICIENT_STOCK)),
@@ -93,9 +96,32 @@ class CheckoutSagaPersistenceMapperTest {
     return saga;
   }
 
-  private static CheckoutSaga completed() {
+  private static CheckoutSaga issuing(int retries) {
     CheckoutSaga saga = reserved();
+    saga.pullCommands();
     saga.on(new CheckoutReply.PaymentCaptured(SAGA), T0);
+    for (int attempt = 0; attempt < retries; attempt++) {
+      Instant deadline = saga.deadline().orElseThrow();
+      saga.on(new CheckoutTimeout(SAGA), deadline);
+      saga.pullCommands();
+      saga.pullEvents();
+    }
+    return saga;
+  }
+
+  private static CheckoutSaga completed() {
+    CheckoutSaga saga = issuing(0);
+    saga.pullCommands();
+    saga.pullEvents();
+    saga.on(new CheckoutReply.InvoiceIssued(SAGA), T0.plusSeconds(60));
+    return saga;
+  }
+
+  private static CheckoutSaga completedAfterRetries() {
+    CheckoutSaga saga = issuing(5);
+    saga.pullCommands();
+    saga.pullEvents();
+    saga.on(new CheckoutReply.InvoiceIssued(SAGA), T0.plusSeconds(60));
     return saga;
   }
 

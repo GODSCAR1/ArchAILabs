@@ -31,6 +31,7 @@ import com.codeja.master_acdc.ordering.domain.port.EnqueueCheckoutCommands;
 import com.codeja.master_acdc.ordering.domain.port.OrderRepository;
 import com.codeja.master_acdc.ordering.domain.port.PublishOrderEvents;
 import com.codeja.master_acdc.ordering.domain.port.ReportCheckoutCompensationStuck;
+import com.codeja.master_acdc.ordering.domain.port.ReportInvoiceRetryWarning;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
@@ -53,15 +54,17 @@ class CheckoutCommandProcessorTest {
           Duration.ofSeconds(10),
           Duration.ofSeconds(30),
           Duration.ofSeconds(30),
-          Duration.ofSeconds(10));
+          Duration.ofSeconds(10),
+          Duration.ofSeconds(30));
 
   private final OrderRepository orders = mock(OrderRepository.class);
   private final PublishOrderEvents events = mock(PublishOrderEvents.class);
   private final EnqueueCheckoutCommands commands = mock(EnqueueCheckoutCommands.class);
   private final ReportCheckoutCompensationStuck alerts =
       mock(ReportCheckoutCompensationStuck.class);
+  private final ReportInvoiceRetryWarning invoiceWarnings = mock(ReportInvoiceRetryWarning.class);
   private final CheckoutCommandProcessor processor =
-      new CheckoutCommandProcessor(orders, events, commands, alerts);
+      new CheckoutCommandProcessor(orders, events, commands, alerts, invoiceWarnings);
 
   @Test
   @DisplayName("Confirmación orquestada conserva origen e importe")
@@ -123,7 +126,7 @@ class CheckoutCommandProcessorTest {
     processor.apply(placed(), remote, NOW);
 
     verify(commands).enqueue(remote);
-    verifyNoInteractions(orders, events, alerts);
+    verifyNoInteractions(orders, events, alerts, invoiceWarnings);
   }
 
   @Test
@@ -137,14 +140,14 @@ class CheckoutCommandProcessorTest {
         NOW);
 
     verify(alerts).report(new CompensationStuck(SAGA, ORDER, CompensationStep.RELEASE_STOCK, 3));
-    verifyNoInteractions(orders, events, commands);
+    verifyNoInteractions(orders, events, commands, invoiceWarnings);
   }
 
   @Test
   void should_do_nothing_when_there_are_no_commands() {
     processor.apply(placed(), List.of(), NOW);
 
-    verifyNoInteractions(orders, events, commands, alerts);
+    verifyNoInteractions(orders, events, commands, alerts, invoiceWarnings);
   }
 
   @Test

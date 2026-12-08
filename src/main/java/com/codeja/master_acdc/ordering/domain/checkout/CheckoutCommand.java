@@ -12,8 +12,10 @@ public sealed interface CheckoutCommand
         CheckoutCommand.CapturePayment,
         CheckoutCommand.RefundPayment,
         CheckoutCommand.ReleaseStock,
+        CheckoutCommand.IssueInvoice,
         CheckoutCommand.ConfirmOrder,
         CheckoutCommand.RejectOrder,
+        CheckoutCommand.WarnInvoiceRetry,
         CheckoutCommand.AlertCompensationStuck {
 
   UUID sagaId();
@@ -36,6 +38,10 @@ public sealed interface CheckoutCommand
   /** Libera la reserva de forma idempotente. */
   record ReleaseStock(UUID sagaId, UUID orderId) implements CheckoutCommand {}
 
+  /** Solicita la factura simulada con el importe y moneda fijados en la SAGA. */
+  record IssueInvoice(UUID sagaId, UUID orderId, BigDecimal total, Currency currency)
+      implements CheckoutCommand {}
+
   /** Confirma el pedido a PAID. */
   record ConfirmOrder(UUID sagaId, UUID orderId) implements CheckoutCommand {}
 
@@ -45,4 +51,7 @@ public sealed interface CheckoutCommand
 
   /** Pide intervención sobre el paso de compensación atascado. */
   record AlertCompensationStuck(UUID sagaId, CompensationStep step) implements CheckoutCommand {}
+
+  /** Aviso local de reintentos de factura, sin contrato de transporte. */
+  record WarnInvoiceRetry(UUID sagaId, UUID orderId) implements CheckoutCommand {}
 }

@@ -31,6 +31,7 @@ class CheckoutOrchestratorRestartIT extends CheckoutHttpSupport {
     withStoppedListeners(
         () -> {
           sendReply(CheckoutKafka.paymentCaptured(saga), saga);
+          sendReply(CheckoutKafka.invoiceIssued(saga), saga);
           assertThat(sagaState(saga)).isEqualTo("CAPTURING_PAYMENT");
           assertThat(orderStatus(saga)).isEqualTo("PENDING");
           assertThat(capture(saga)).isEqualTo(original);
@@ -47,6 +48,8 @@ class CheckoutOrchestratorRestartIT extends CheckoutHttpSupport {
     assertThat(capture(saga)).isEqualTo(original);
     assertThat(commands(CheckoutKafka.PAYMENTS_COMMANDS, saga)).isEqualTo(1);
     assertThat(commands(CheckoutKafka.INVENTORY_COMMANDS, saga)).isEqualTo(1);
+    assertThat(commands(CheckoutKafka.BILLING_COMMANDS, saga)).isEqualTo(1);
+    assertThat(invoiceRows(saga)).singleElement();
     assertThat(available(product)).isEqualTo(8);
     assertThat(events(saga)).containsExactly("order.placed.v1", "order.confirmed.v1");
   }

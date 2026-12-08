@@ -45,6 +45,8 @@ abstract class SecurityMatrixCheckoutSupport extends IdentityIntegrationSupport 
     }
     if ("COMPLETED".equals(state)) {
       handleReply.handle(new CheckoutReply.PaymentCaptured(orderId));
+      // Lab S22 paso 10 (ADR 0022): tras el cobro se espera la factura; COMPLETED llega con ella.
+      handleReply.handle(new CheckoutReply.InvoiceIssued(orderId));
     }
     assertThat(spiedCheckoutSagas.load(orderId).orElseThrow().saga().state().name())
         .isEqualTo(state);
@@ -134,7 +136,8 @@ abstract class SecurityMatrixCheckoutSupport extends IdentityIntegrationSupport 
         .isStrictlyEqualTo(
             """
             {"reservationTimeout":"PT10S","paymentTimeout":"PT30S",
-             "refundTimeout":"PT30S","releaseTimeout":"PT10S"}
+             "refundTimeout":"PT30S","releaseTimeout":"PT10S",
+             "invoiceTimeout":"PT30S"}
             """);
     assertThat(saga.get("created_at")).isNotNull().isEqualTo(saga.get("updated_at"));
     Timestamp placedAt =

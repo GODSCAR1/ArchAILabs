@@ -11,7 +11,7 @@ import java.util.UUID;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-/** Traduce los pasos del coordinador al sobre de {@code order-checkout-progressed.v1}. */
+/** Traduce los pasos del coordinador al sobre de {@code order-checkout-progressed.v2}. */
 final class CheckoutEventsOutboxMapper {
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -29,7 +29,7 @@ final class CheckoutEventsOutboxMapper {
           new CheckoutOutboxRow(
               event.orderId(),
               observedOrderVersion,
-              "order.checkout-progressed.v1",
+              "order.checkout-progressed.v2",
               sagaVersion,
               index,
               payload(event, sagaVersion, index),
@@ -44,7 +44,7 @@ final class CheckoutEventsOutboxMapper {
         JSON.createObjectNode()
             .put("eventId", eventId.toString())
             .put("type", "OrderCheckoutProgressed")
-            .put("version", 1)
+            .put("version", 2)
             .put("occurredAt", row.occurredAt().toString())
             .put("orderId", row.aggregateId().toString())
             .put("aggregateVersion", row.observedOrderVersion())

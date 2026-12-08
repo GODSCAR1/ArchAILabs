@@ -35,7 +35,8 @@ abstract class CheckoutTimeoutSupport extends CheckoutHttpSupport {
           Duration.ofSeconds(10),
           Duration.ofSeconds(30),
           Duration.ofSeconds(30),
-          Duration.ofSeconds(10));
+          Duration.ofSeconds(10),
+          Duration.ofSeconds(30));
 
   @Autowired protected HandleCheckoutTimeoutUseCase checkoutTimeouts;
   @Autowired protected CheckoutTimeoutJob checkoutTimeoutJob;
@@ -83,6 +84,11 @@ abstract class CheckoutTimeoutSupport extends CheckoutHttpSupport {
   protected static CheckoutProgress capturing(Instant deadline) {
     return new CheckoutProgress(
         CheckoutState.CAPTURING_PAYMENT, Optional.of(deadline), 0, CheckoutFailure.none(), true);
+  }
+
+  protected static CheckoutProgress issuing(Instant deadline) {
+    return new CheckoutProgress(
+        CheckoutState.ISSUING_INVOICE, Optional.of(deadline), 0, CheckoutFailure.none(), true);
   }
 
   protected static CheckoutProgress refunding(Instant deadline, int retries) {

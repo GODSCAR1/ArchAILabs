@@ -121,7 +121,8 @@ final class SecurityMatrixCheckoutOperations {
          compensation_step, payment_requested, version)
         values (?, ?, cast(? as jsonb), 200.00, 'COP',
           '{"reservationTimeout":"PT10S","paymentTimeout":"PT30S",
-            "refundTimeout":"PT30S","releaseTimeout":"PT10S"}'::jsonb,
+            "refundTimeout":"PT30S","releaseTimeout":"PT10S",
+            "invoiceTimeout":"PT30S"}'::jsonb,
           'COMPENSATION_STUCK', null, 3, ?, ?, ?, 7)
         """,
         sagaId,
@@ -211,12 +212,12 @@ final class SecurityMatrixCheckoutOperations {
   private Instant assertProgress(Map<String, Object> row, Retry retry, int index, String step) {
     assertThat(row).containsEntry("aggregate_id", retry.orderId());
     assertThat(row).containsEntry("aggregate_version", 1);
-    assertThat(row).containsEntry("event_type", "order.checkout-progressed.v1");
+    assertThat(row).containsEntry("event_type", "order.checkout-progressed.v2");
     assertThat(row).containsEntry("published_at", null);
     JsonNode message = support.json.readTree(row.get("message").toString());
     assertThat(message.get("eventId").asString()).isEqualTo(row.get("event_id").toString());
     assertThat(message.get("type").asString()).isEqualTo("OrderCheckoutProgressed");
-    assertThat(message.get("version").asInt()).isOne();
+    assertThat(message.get("version").asInt()).isEqualTo(2);
     assertThat(message.get("orderId").asString()).isEqualTo(retry.orderId().toString());
     assertThat(message.get("aggregateVersion").asInt()).isOne();
     JsonNode payload = message.get("payload");
@@ -298,7 +299,7 @@ final class SecurityMatrixCheckoutOperations {
     return support.jdbc.queryForList(
         """
         select * from outbox_event
-        where aggregate_id = ? and event_type = 'order.checkout-progressed.v1'
+        where aggregate_id = ? and event_type = 'order.checkout-progressed.v2'
         order by id
         """,
         orderId);

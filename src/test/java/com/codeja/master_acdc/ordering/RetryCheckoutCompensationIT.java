@@ -137,6 +137,7 @@ class RetryCheckoutCompensationIT extends CheckoutTimeoutSupport {
     return switch (state) {
       case RESERVING_STOCK -> reserving(deadline);
       case CAPTURING_PAYMENT -> capturing(deadline);
+      case ISSUING_INVOICE -> issuing(deadline);
       case REFUNDING_PAYMENT -> refunding(deadline, 1);
       case RELEASING_STOCK -> releasing(deadline, 1);
       case COMPLETED -> completed();

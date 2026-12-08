@@ -48,6 +48,22 @@ class CheckoutCommandMessageMapperTest {
         new CheckoutCommand.RefundPayment(SAGA, ORDER),
         "payments.checkout-commands",
         "RefundPayment");
+    assertCommand(
+        new CheckoutCommand.IssueInvoice(SAGA, ORDER, new BigDecimal("25.30"), EUR),
+        "billing.checkout-commands",
+        "IssueInvoice");
+  }
+
+  @Test
+  @DisplayName("Comando de factura lleva el importe fijado y nada personal")
+  void should_write_exact_amount_without_personal_data_when_issuing_invoice() {
+    JsonNode message =
+        message(new CheckoutCommand.IssueInvoice(SAGA, ORDER, new BigDecimal("200.00"), EUR));
+
+    assertThat(message.path("payload").path("total").decimalValue()).isEqualByComparingTo("200.00");
+    assertThat(message.path("payload").path("currency").asText()).isEqualTo("EUR");
+    assertThat(message.has("customerId")).isFalse();
+    assertThat(message.path("payload").has("customerName")).isFalse();
   }
 
   @Test
@@ -98,6 +114,8 @@ class CheckoutCommandMessageMapperTest {
                 message(
                     new CheckoutCommand.AlertCompensationStuck(
                         SAGA, CompensationStep.RELEASE_STOCK)))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> message(new CheckoutCommand.WarnInvoiceRetry(SAGA, ORDER)))
         .isInstanceOf(IllegalArgumentException.class);
   }
 

@@ -3,6 +3,7 @@ package com.codeja.master_acdc.ordering;
 import static com.codeja.master_acdc.ordering.OrderFixtures.CREATION;
 
 import com.codeja.master_acdc.IntegrationTest;
+import com.codeja.master_acdc.billing.infrastructure.adapters.out.messaging.BillingCheckoutKafkaRelay;
 import com.codeja.master_acdc.inventory.infrastructure.adapters.out.messaging.InventoryCheckoutKafkaRelay;
 import com.codeja.master_acdc.ordering.application.port.CheckoutDetail;
 import com.codeja.master_acdc.ordering.application.port.HandleCheckoutReplyUseCase;
@@ -35,6 +36,7 @@ public abstract class CheckoutSupport extends IntegrationTest {
   @Autowired protected HandleCheckoutReplyUseCase handleReply;
   @Autowired protected CheckoutCommandKafkaRelay checkoutRelay;
   @Autowired protected InventoryCheckoutKafkaRelay inventoryRelay;
+  @Autowired protected BillingCheckoutKafkaRelay billingRelay;
 
   protected CheckoutKafka kafkaClient() {
     return new CheckoutKafka(kafka.getBootstrapServers());
@@ -62,8 +64,9 @@ public abstract class CheckoutSupport extends IntegrationTest {
     for (int attempt = 0; attempt < 10; attempt++) {
       checkoutRelay.publishPending();
       inventoryRelay.publishPending();
+      billingRelay.publishPending();
       awaitProjectionConsumers();
-      if (pendingCommands() == 0 && pendingReplies() == 0) {
+      if (pendingCommands() == 0 && pendingReplies() == 0 && pendingBillingReplies() == 0) {
         return;
       }
     }
@@ -82,6 +85,16 @@ public abstract class CheckoutSupport extends IntegrationTest {
   protected int pendingReplies() {
     return jdbc.queryForObject(
         "select count(*) from inventory_checkout_outbox where published_at is null", Integer.class);
+  }
+
+  protected int pendingBillingReplies() {
+    return jdbc.queryForObject(
+        "select count(*) from billing_checkout_outbox where published_at is null", Integer.class);
+  }
+
+  protected List<Map<String, Object>> invoiceRows(UUID sagaId) {
+    return jdbc.queryForList(
+        "select * from billing_invoice where saga_id = ? order by invoice_id", sagaId);
   }
 
   protected int commands(String topic, UUID sagaId) {
@@ -145,7 +158,7 @@ public abstract class CheckoutSupport extends IntegrationTest {
     return jdbc.query(
         """
         select message::text as message from outbox_event
-        where aggregate_id = ? and event_type = 'order.checkout-progressed.v1'
+        where aggregate_id = ? and event_type = 'order.checkout-progressed.v2'
         order by aggregate_version, id
         """,
         (row, index) -> new ProgressRow(JSON.readTree(row.getString("message"))),

@@ -78,6 +78,7 @@ class CheckoutFailurePathsIT extends CheckoutFailurePathsSupport {
         .isEqualTo(completed ? fixture.initialStock() - 1 : fixture.initialStock());
     assertMoney(purchase, ledger);
     assertIdentity(purchase);
+    assertInvoices(purchase);
   }
 
   private void assertBatch(List<Purchase> purchases, Map<UUID, Integer> initial) {
@@ -85,8 +86,10 @@ class CheckoutFailurePathsIT extends CheckoutFailurePathsSupport {
     assertThat(sagas).hasSize(100).doesNotHaveDuplicates();
     Ledger ledger = participant.movements(sagas);
     purchases.forEach(this::assertTerminal);
+    purchases.forEach(this::assertInvoices);
     purchases.forEach(purchase -> assertMoney(purchase, ledger));
     assertStocks(purchases, initial);
+    assertInvoiceTotals(purchases);
     BigDecimal completed =
         purchases.stream()
             .filter(purchase -> purchase.scenario() == Scenario.COMPLETED)
@@ -123,6 +126,32 @@ class CheckoutFailurePathsIT extends CheckoutFailurePathsSupport {
         .isEqualTo(captured.signum() == 0 ? 0 : 1);
     assertThat(ledger.refunded(purchase.sagaId()).count())
         .isEqualTo(refunded.signum() == 0 ? 0 : 1);
+  }
+
+  private void assertInvoices(Purchase purchase) {
+    List<Map<String, Object>> invoices = invoiceRows(purchase.sagaId());
+    if (purchase.scenario() != Scenario.COMPLETED) {
+      assertThat(invoices).as("una compra fallida no emite factura").isEmpty();
+      return;
+    }
+    assertThat(invoices)
+        .as("una compra completada emite exactamente una factura")
+        .singleElement()
+        .satisfies(
+            invoice -> {
+              assertThat(invoice.get("order_id")).isEqualTo(purchase.sagaId());
+              assertThat((BigDecimal) invoice.get("total")).isEqualByComparingTo(purchase.total());
+              assertThat(invoice.get("currency")).isEqualTo("COP");
+            });
+  }
+
+  private void assertInvoiceTotals(List<Purchase> purchases) {
+    BigDecimal invoiced =
+        purchases.stream()
+            .filter(purchase -> purchase.scenario() == Scenario.COMPLETED)
+            .map(purchase -> (BigDecimal) invoiceRows(purchase.sagaId()).getFirst().get("total"))
+            .reduce(BigDecimal.ZERO, BigDecimal::add);
+    assertThat(invoiced).as("veinte facturas de 100.00").isEqualByComparingTo("2000.00");
   }
 
   private void assertIdentity(Purchase purchase) {

@@ -22,7 +22,8 @@ class CheckoutSagaTimeoutTest {
           Duration.ofSeconds(3),
           Duration.ofSeconds(7),
           Duration.ofSeconds(11),
-          Duration.ofSeconds(13));
+          Duration.ofSeconds(13),
+          Duration.ofSeconds(17));
 
   @ParameterizedTest
   @EnumSource(

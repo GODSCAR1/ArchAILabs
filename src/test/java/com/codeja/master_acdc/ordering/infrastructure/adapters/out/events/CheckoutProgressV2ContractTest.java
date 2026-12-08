@@ -131,7 +131,7 @@ class CheckoutProgressV2ContractTest extends OrderEventsContractSupport {
     return (ObjectNode) read(EVENTS.resolve(V2 + ".example.json"));
   }
 
-  private static List<String> errorsV2(JsonNode event) {
+  static List<String> errorsV2(JsonNode event) {
     Schema schema = REGISTRY.getSchema(read(EVENTS.resolve(V2 + ".schema.json")));
     return schema.validate(event).stream()
         .map(error -> error.getInstanceLocation() + " " + error.getMessage())

@@ -63,6 +63,7 @@ public final class HandleCheckoutReplyService implements HandleCheckoutReplyUseC
       case CheckoutReply.PaymentDeclined declined -> saga.on(declined, now);
       case CheckoutReply.PaymentRefunded refunded -> saga.on(refunded, now);
       case CheckoutReply.StockReleased released -> saga.on(released, now);
+      case CheckoutReply.InvoiceIssued issued -> saga.on(issued, now);
     }
   }
 }

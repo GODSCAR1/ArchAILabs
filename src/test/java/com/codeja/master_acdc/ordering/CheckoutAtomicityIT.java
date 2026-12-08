@@ -190,7 +190,7 @@ class CheckoutAtomicityIT extends CheckoutSupport {
 
   private void assertConfirmationApplied(UUID saga) {
     UUID orderId = orderId(saga);
-    assertThat(sagaState(saga)).isEqualTo("COMPLETED");
+    assertThat(sagaState(saga)).isEqualTo("ISSUING_INVOICE");
     assertThat(orderStatus(orderId)).isEqualTo("PAID");
     assertThat(events(orderId)).containsExactly("order.confirmed.v1");
     assertThat(available(PRODUCT)).isEqualTo(8);

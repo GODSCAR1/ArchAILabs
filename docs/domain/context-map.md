@@ -51,8 +51,8 @@ facturas simuladas, no fiscales (invoiceId, orderId, sagaId, total, currency, is
 respuestas durables. La emisión es idempotente por sagaId; factura y respuesta comparten la
 transacción de Billing. Ningún otro contexto lee ni escribe sus tablas, y Billing no consulta la
 persistencia de Pedidos, Inventario, Pagos ni Identidad: no hay FK a pedidos ni llamadas en memoria
-al coordinador. Hasta `activate-checkout-invoice-step`, el checkout no produce `IssueInvoice` ni
-interpreta `InvoiceIssued`, y el progreso sigue saliendo en v1 aunque los lectores aceptan v1 y v2.
+al coordinador. Desde `activate-checkout-invoice-step`, el checkout produce `IssueInvoice` después de
+confirmar el cobro, interpreta `InvoiceIssued` y publica el progreso en v2; los lectores aceptan v1 y v2.
 
 ## Contextos
 
@@ -106,7 +106,7 @@ flowchart LR
   DEV -. "10 · evento Devolución aprobada" .-> PAG
   DEV -. "11 · evento Producto reincorporado" .-> INV
   PAG -. "12 · conformista" .-> FAC
-  PED <-. "5c · comandos/respuestas Kafka; activación pendiente" .-> FAC
+  PED <-. "5c · comandos/respuestas Kafka" .-> FAC
   PED -. "13 · conformista (read models)" .-> ATE
 ```
 
@@ -125,7 +125,7 @@ contextos futuros.
 | 4 | Pedidos → Identidad | Open host service (Pedidos publica `ordering.api` e Identidad lo implementa) | `CurrentOrderActor`, `CustomerRegistrationFacade` (`register` es un efecto síncrono, ADR 0016) | `identity.infrastructure.adapters.out.ordering`, `config` | ✅ |
 | 5 | Pasarela de pagos → Pagos | ACL | API de autorización propia de payments-service (JWT del usuario) | — | retirada de ordering en 4b; API de autorización propia de payments-service conservada |
 | 5b | Pedidos ⇄ participante de Pagos | Comandos y respuestas con lenguaje publicado, SAGA orquestada | `payments.checkout-commands` / `ordering.checkout-replies`, clave `sagaId`; comandos por `checkout_command_outbox`; ordering declara respuestas y DLT; respuestas por `payments.checkout_reply_outbox` | `ordering.infrastructure.adapters.out.messaging` → `payments.infrastructure.adapters.in.messaging`; `payments.infrastructure.adapters.out.messaging` → `ordering.infrastructure.adapters.in.messaging` | ✅ participantes y orquestador conectados a POST /api/orders 202 (ADR 0021, change 4b) |
-| 5c | Pedidos ⇄ participante de Facturación | Comandos y respuestas con lenguaje publicado, SAGA orquestada | `billing.checkout-commands` / `ordering.checkout-replies`, clave `sagaId`; respuestas por `billing_checkout_outbox` | `ordering.infrastructure.adapters.out.messaging` → `billing.infrastructure.adapters.in.messaging`; `billing.infrastructure.adapters.out.messaging` → `ordering.infrastructure.adapters.in.messaging` | participante preparado; el productor de `IssueInvoice` y el consumo de `InvoiceIssued` llegan con `activate-checkout-invoice-step` (ADR 0022) |
+| 5c | Pedidos ⇄ participante de Facturación | Comandos y respuestas con lenguaje publicado, SAGA orquestada | `billing.checkout-commands` / `ordering.checkout-replies`, clave `sagaId`; respuestas por `billing_checkout_outbox` | `ordering.infrastructure.adapters.out.messaging` → `billing.infrastructure.adapters.in.messaging`; `billing.infrastructure.adapters.out.messaging` → `ordering.infrastructure.adapters.in.messaging` | ✅ activo: el orquestador envía `IssueInvoice` tras confirmar el cobro y completa la compra con `InvoiceIssued` (`activate-checkout-invoice-step`, ADR 0022) |
 | 6 | Pedidos → Catálogo | Lenguaje publicado (evento) | `ordering.order-events` (`OrderPlaced`, `OrderConfirmed`, `OrderCancelled`) → `product_sales_view`; Catálogo ignora los datos personales (ADR 0019) | `ordering.infrastructure.adapters.out.messaging` → `catalog.infrastructure.adapters.in.messaging` | ✅ (lab S24) |
 | 6b | Inventario → Catálogo | Lenguaje publicado (evento) | `inventory.stock-levels` (`StockLevelChanged`, saldo absoluto versionado, topic compactado) → disponibilidad visible | `inventory.infrastructure.adapters.out.messaging` → `catalog.infrastructure.adapters.in.messaging` | ✅ (ADR 0020) |
 | 6c | Inventario → Identidad | Open host service (Inventario publica el puerto e Identidad lo implementa) | `inventory.api.ServiceTokens` (token de servicio para las llamadas sin usuario) | `identity.infrastructure.adapters.out.inventory`, `config` | ✅ (ADR 0017) |

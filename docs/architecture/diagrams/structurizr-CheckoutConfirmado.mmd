@@ -19,6 +19,8 @@ graph LR
         style 14 fill:#ffffff,stroke:#444444,color:#444444
         15["<div style='font-weight: bold'>Precios y promociones</div><div style='font-size: 70%; margin-top: 0px'>[Component: Java]</div><div style='font-size: 80%; margin-top:10px'>Cálculo de importes y gestión<br />de promociones.</div>"]
         style 15 fill:#ffffff,stroke:#444444,color:#444444
+        17["<div style='font-weight: bold'>Facturación</div><div style='font-size: 70%; margin-top: 0px'>[Component: Java / Spring]</div><div style='font-size: 80%; margin-top:10px'>Emite y conserva una factura<br />simulada, no fiscal, por<br />compra; participante del<br />checkout con contrato Kafka y<br />outbox propios.</div>"]
+        style 17 fill:#ffffff,stroke:#444444,color:#444444
       end
 
       19["<div style='font-weight: bold'>Gateway</div><div style='font-size: 70%; margin-top: 0px'>[Container: Spring Cloud Gateway, Java 25]</div><div style='font-size: 80%; margin-top:10px'>Punto de entrada HTTP sin<br />dominio.</div>"]
@@ -62,6 +64,12 @@ graph LR
     21-- "<div>14. Registra el cobro en su<br />esquema</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->22
     21-- "<div>15. Publica PaymentCaptured</div><div style='font-size: 70%'>[Protocolo Kafka]</div>" -->27
     27-- "<div>16. Consume<br />ordering.checkout-replies</div><div style='font-size: 70%'>[Protocolo Kafka]</div>" -->14
-    14-- "<div>17. Confirma PAID, versión y<br />evento; no modifica stock</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->22
+    14-- "<div>17. Confirma PAID, versión y<br />evento; encola IssueInvoice<br />en la misma transacción</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->22
+    14-- "<div>18. Publica el comando de<br />factura con clave sagaId</div><div style='font-size: 70%'>[Protocolo Kafka]</div>" -->27
+    27-- "<div>19. Consume<br />billing.checkout-commands</div><div style='font-size: 70%'>[Protocolo Kafka]</div>" -->17
+    17-- "<div>20. Emite la factura simulada<br />y su respuesta en una<br />transacción</div><div style='font-size: 70%'>[JDBC]</div>" -->22
+    17-- "<div>21. Publica InvoiceIssued</div><div style='font-size: 70%'>[Protocolo Kafka]</div>" -->27
+    27-- "<div>22. Consume<br />ordering.checkout-replies</div><div style='font-size: 70%'>[Protocolo Kafka]</div>" -->14
+    14-- "<div>23. Marca COMPLETED; pedido<br />PAID y stock descontado, sin<br />liberar ni anular</div><div style='font-size: 70%'>[JPA / JDBC]</div>" -->22
 
   end

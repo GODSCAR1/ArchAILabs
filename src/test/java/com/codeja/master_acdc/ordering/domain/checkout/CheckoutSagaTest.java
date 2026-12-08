@@ -67,20 +67,22 @@ class CheckoutSagaTest {
   }
 
   @Test
-  @DisplayName("Compra completada")
-  void should_complete_purchase_when_payment_is_captured() {
+  @DisplayName("Cobro aceptado pasa a esperar la factura")
+  void should_wait_for_invoice_when_payment_is_captured() {
     CheckoutSaga saga = capturing();
     saga.pullCommands();
     Instant at = NOW.plusSeconds(4);
 
     saga.on(new PaymentCaptured(SAGA_ID), at);
 
-    assertThat(saga.state()).isEqualTo(CheckoutState.COMPLETED);
-    assertThat(saga.deadline()).isEmpty();
+    assertThat(saga.state()).isEqualTo(CheckoutState.ISSUING_INVOICE);
+    assertThat(saga.deadline()).contains(at.plus(CheckoutSagaFixture.INVOICE_TIMEOUT));
     assertThat(saga.reason()).isEmpty();
     assertThat(saga.compensationStep()).isEmpty();
     assertThat(saga.pullCommands())
-        .containsExactly(new CheckoutCommand.ConfirmOrder(SAGA_ID, ORDER_ID));
+        .containsExactly(
+            new CheckoutCommand.ConfirmOrder(SAGA_ID, ORDER_ID),
+            new CheckoutCommand.IssueInvoice(SAGA_ID, ORDER_ID, TOTAL, EUR));
   }
 
   @Test

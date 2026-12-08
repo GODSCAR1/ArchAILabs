@@ -13,5 +13,5 @@ public record CheckoutReplyMessage(
     @Nullable UUID sagaId,
     @Nullable Payload payload) {
 
-  record Payload(@Nullable String reason) {}
+  record Payload(@Nullable String reason, @Nullable String invoiceId, @Nullable String issuedAt) {}
 }

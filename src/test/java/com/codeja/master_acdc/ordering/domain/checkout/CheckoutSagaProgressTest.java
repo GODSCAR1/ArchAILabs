@@ -166,8 +166,9 @@ class CheckoutSagaProgressTest {
         transition(
             inState(CheckoutState.CAPTURING_PAYMENT),
             Entry.PAYMENT_CAPTURED,
-            CheckoutState.COMPLETED,
-            CheckoutStep.PAYMENT_CAPTURED),
+            CheckoutState.ISSUING_INVOICE,
+            CheckoutStep.PAYMENT_CAPTURED,
+            CheckoutStep.INVOICE_REQUESTED),
         transition(
             inState(CheckoutState.CAPTURING_PAYMENT),
             Entry.PAYMENT_DECLINED,

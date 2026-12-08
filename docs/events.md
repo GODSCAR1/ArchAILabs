@@ -125,35 +125,40 @@ el mapper de las proyecciones de ordering rechaza un mensaje que no las cumpla.
 
 Los cuatro consumidores aceptan OrderRejected. Su productor está activo: ordering-service lo emite
 al aplicar un rechazo local desde PENDING, con sagaId y motivo original. Detalle conserva el motivo
-sin cambiar su snapshot; resumen y ventas no lo exponen. Los consumidores compatibles con
-OrderCheckoutProgressed se despliegan antes de habilitar su productor. El detalle interpreta ese
-tipo; resumen, ventas diarias y ventas de Catálogo lo ignoran sin cambiar sus vistas ni ir al DLT.
+sin cambiar su snapshot; resumen y ventas no lo exponen. El productor de OrderCheckoutProgressed
+emite v2 para todos los pasos de compra; los cuatro consumidores aceptan v1 y v2. El detalle
+interpreta ese tipo; resumen, ventas diarias y ventas de Catálogo lo ignoran sin cambiar sus vistas
+ni ir al DLT.
 
 ## Progreso de compra en el historial del pedido
 
-`OrderCheckoutProgressed` v1 es un evento de Pedidos, no una copia de las respuestas del canal
+`OrderCheckoutProgressed` v2 es un evento de Pedidos, no una copia de las respuestas del canal
 operativo. Conserva orderId como clave. Lo crea CheckoutSaga al aceptar una decisión y se registra
 en outbox_event en la misma transacción que su versión, los efectos locales y comandos remotos.
 No se publica directamente ni mediante un listener after-commit. El relay y su entrega al menos
 una vez son los mismos del resto del historial. Cada fila conserva eventId y occurredAt al reenviar.
+El productor emite v2 desde `activate-checkout-invoice-step`; v1 sigue publicado y validando para
+el histórico y los lectores desplazados.
 
 | Campo del payload | Contenido |
 |---|---|
 | sagaId | UUID de la compra; puede diferir de orderId para el caso de uso interno |
 | sagaVersion | entero 1..2147483647 confirmado al guardar la SAGA; independiente de Order |
 | stepIndex | 0 o 1; orden de los hechos de esa operación |
-| step | uno de los catorce valores de la tabla siguiente |
+| step | uno de los diecisiete valores de la tabla siguiente |
 | state | estado posterior a la decisión completa |
-| retries | entero 0..3 del paso de compensación; cero fuera de compensación |
+| retries | en compensación, entero 0..3; en ISSUING_INVOICE, 0..2147483647 (satura sin desbordar); cero en los demás estados |
 | reason | obligatorio en REFUNDING_PAYMENT, RELEASING_STOCK, COMPENSATION_STUCK y FAILED; ausente en los otros |
 | compensationStep | REFUND_PAYMENT o RELEASE_STOCK, obligatorio durante compensación o atasco; ausente en otros estados |
 | deadline | instante con zona obligatorio en estados en espera; ausente en COMPLETED, FAILED y COMPENSATION_STUCK |
 
-Los estados son RESERVING_STOCK, CAPTURING_PAYMENT, COMPLETED, REFUNDING_PAYMENT,
+Los estados son RESERVING_STOCK, CAPTURING_PAYMENT, ISSUING_INVOICE, COMPLETED, REFUNDING_PAYMENT,
 RELEASING_STOCK, COMPENSATION_STUCK y FAILED. Los motivos son INSUFFICIENT_STOCK, UNKNOWN_PRODUCT,
 PAYMENT_DECLINED, INVENTORY_TIMEOUT y PAYMENT_TIMEOUT; no RESERVATION_CANCELLED.
 REFUNDING_PAYMENT conserva motivo PAYMENT_TIMEOUT y paso REFUND_PAYMENT; RELEASING_STOCK conserva
-paso RELEASE_STOCK. COMPENSATION_STUCK conserva retries=3. No se envía null en campos opcionales.
+paso RELEASE_STOCK. COMPENSATION_STUCK conserva retries=3. ISSUING_INVOICE exige plazo y no lleva
+motivo ni compensación; INVOICE_RETRY_WARNING solo aparece con retries=3 e INVOICE_ISSUED en
+COMPLETED conserva los reintentos observados. No se envía null en campos opcionales.
 El contrato admite campos adicionales, pero el productor no incorpora PII, líneas, importes,
 tokens ni texto remoto.
 
@@ -162,7 +167,9 @@ tokens ni texto remoto.
 | Inicio | CHECKOUT_STARTED | RESERVING_STOCK |
 | Reserva aceptada | STOCK_RESERVED | CAPTURING_PAYMENT |
 | Reserva rechazada | STOCK_REJECTED | FAILED |
-| Cobro aceptado | PAYMENT_CAPTURED | COMPLETED |
+| Cobro aceptado | PAYMENT_CAPTURED, INVOICE_REQUESTED | ISSUING_INVOICE |
+| Factura emitida | INVOICE_ISSUED | COMPLETED |
+| Tercer vencimiento de factura | INVOICE_RETRY_WARNING | ISSUING_INVOICE |
 | Cobro rechazado | PAYMENT_DECLINED, RELEASE_STARTED | RELEASING_STOCK |
 | Vence reserva | INVENTORY_TIMEOUT, RELEASE_STARTED | RELEASING_STOCK |
 | Vence cobro | PAYMENT_TIMEOUT, REFUND_STARTED | REFUNDING_PAYMENT |
@@ -354,11 +361,13 @@ el importe antes de encolarlo, sin redondear ni recalcular, y no cambia el domin
 |---|---|---|---|---|---|---|
 | `inventory.checkout-commands` | ReserveStock, ReleaseStock | ordering-service, orquestador | Inventario | `inventory-checkout` | 6 | `retention.ms=604800000`, `retention.bytes=-1`, `cleanup.policy=delete` |
 | `payments.checkout-commands` | CapturePayment, RefundPayment | ordering-service, orquestador | payments-service | `payments-checkout` | 6 | `retention.ms=604800000`, `retention.bytes=-1`, `cleanup.policy=delete` |
-| `ordering.checkout-replies` | las seis respuestas | Inventario y payments-service, desde su outbox | ordering-service | `checkout-orchestrator` | 6 | `retention.ms=604800000`, `retention.bytes=-1`, `cleanup.policy=delete` |
+| `billing.checkout-commands` | IssueInvoice | ordering-service, orquestador | Facturación | `billing-checkout` | 6 | `retention.ms=604800000`, `retention.bytes=-1`, `cleanup.policy=delete` |
+| `ordering.checkout-replies` | las siete respuestas | Inventario, payments-service y Facturación, desde su outbox | ordering-service | `checkout-orchestrator` | 6 | `retention.ms=604800000`, `retention.bytes=-1`, `cleanup.policy=delete` |
 
-Los tres usan la clave textual del UUID `sagaId`, seis particiones y sin compactación. Inventario
+Los cuatro usan la clave textual del UUID `sagaId`, seis particiones y sin compactación. Inventario
 declara `inventory.checkout-commands` y su DLT en su `infrastructure/config`; Pagos declara
-`payments.checkout-commands` y su DLT en payments-service; ordering-service declara
+`payments.checkout-commands` y su DLT en payments-service; Facturación declara
+`billing.checkout-commands` y su DLT en `billing.infrastructure.config`; ordering-service declara
 `ordering.checkout-replies` y su DLT en `CheckoutConfiguration`.
 
 La retención de siete días corresponde a canales operativos, no a fuentes de reconstrucción. El
@@ -373,6 +382,7 @@ parado más de siete días no encontrará el mensaje original; no se promete rep
 |---|---|---|
 | `inventory.checkout-commands` | `inventory.checkout-commands-dlt` | consumidor de Inventario, change 3b |
 | `payments.checkout-commands` | `payments.checkout-commands-dlt` | consumidor de payments-service, change 3a |
+| `billing.checkout-commands` | `billing.checkout-commands-dlt` | consumidor de Facturación |
 | `ordering.checkout-replies` | `ordering.checkout-replies-dlt` | consumidor del orquestador |
 
 Cada consumidor declara y usa su DLT con la clave, el contenido recuperable, las cabeceras de
@@ -443,17 +453,20 @@ ordering-service declara `ordering.checkout-replies` y `ordering.checkout-replie
 `earliest`, no confirma offsets por auto-commit, no autocrea topics y deserializa con su propio
 container factory sin confiar en cabeceras de tipos Java. Valida el sobre v1 completo, el tipo, la
 versión integral, los UUID, la fecha con zona, el payload y la clave igual a `sagaId`; admite campos
-adicionales y traduce `RESERVATION_CANCELLED` a `INVENTORY_TIMEOUT`. Una respuesta inválida o una
-respuesta sin SAGA se conserva como veneno en `ordering.checkout-replies-dlt` sin reintentos.
+adicionales, traduce `RESERVATION_CANCELLED` a `INVENTORY_TIMEOUT` e interpreta `InvoiceIssued`.
+Una respuesta inválida o una respuesta sin SAGA se conserva como veneno en
+`ordering.checkout-replies-dlt` sin reintentos.
 
 `checkout_saga` guarda el snapshot completo con versión optimista y una SAGA por pedido. Los
 comandos remotos viven separados en `checkout_command_outbox`, propiedad de ordering, con clave
 `sagaId` y una identidad de mensaje generada al insertar. `CheckoutCommandKafkaRelay` reclama
 pendientes con `FOR UPDATE SKIP LOCKED`, no adelanta un comando anterior pendiente de la misma SAGA,
-espera la confirmación del broker y marca la fila en la misma transacción. Los comandos locales
-`ConfirmOrder`, `RejectOrder` y `AlertCompensationStuck` no pasan por el outbox: confirmar y rechazar
-se aplican al pedido y se publican como eventos en la misma transacción que guarda la SAGA y encola
-los comandos remotos.
+espera la confirmación del broker y marca la fila en la misma transacción. `IssueInvoice` se encola
+desde ese mismo outbox hacia `billing.checkout-commands` con clave `sagaId`. Los comandos locales
+`ConfirmOrder`, `RejectOrder`, `WarnInvoiceRetry` y `AlertCompensationStuck` no pasan por el outbox:
+confirmar y rechazar se aplican al pedido y se publican como eventos en la misma transacción que
+guarda la SAGA y encola los comandos remotos; el aviso de factura se registra como WARN tras el
+commit, sin datos personales.
 
 La entrada HTTP `POST /api/orders` confirma en una transacción el pedido PENDING, `order.placed.v1`,
 la SAGA y el primer comando de reserva; responde 202 y no reserva ni cobra en la petición. `sagaId`
@@ -469,9 +482,11 @@ siendo la fuente durable.
 
 ### Participante de Facturación
 
-El participante de Facturación está **preparado y desplegado**, pero el orquestador todavía no
-produce `IssueInvoice` ni interpreta `InvoiceIssued`: las compras actuales no piden ni reciben
-factura. La habilitación de ese paso pertenece a `activate-checkout-invoice-step`.
+El participante de Facturación está **activo** en el checkout: el orquestador produce `IssueInvoice`
+al aceptar el cobro e interpreta `InvoiceIssued` para completar la compra. La espera de factura es
+reintentable sin agotamiento: cada vencimiento reenvía el comando con la misma `sagaId` y un `eventId`
+nuevo, y la SAGA permanece en ISSUING_INVOICE. Una compra real pide y recibe la factura una sola vez;
+el detalle del cliente sigue en PAID.
 
 | Tipo de facturación | Base | Dirección | Required del payload |
 |---|---|---|---|
@@ -503,9 +518,9 @@ fiscal.
 La política de fallos es la común de este documento, implementada localmente en Facturación sin
 importar clases de Pedidos: veneno sin reintentos, infraestructura sin agotamiento con espera acotada
 a 30 s, inesperadas con tres reintentos 100/200/400 ms y entrega confirmada al DLT antes de avanzar el
-offset. Una respuesta de prueba que llegue al coordinador antiguo puede clasificarse como tipo no
-soportado y conservarse en su DLT; no se relaja esa política ni se anuncia una compra facturada
-extremo a extremo hasta el segundo change.
+offset. La factura emitida completa la compra; el reembolso de un pedido PAID con la factura aún
+pendiente no se bloquea: la factura se emite igualmente y la rectificativa sigue siendo futura
+(límite conocido, documentado en `docs/lab-s22.md`).
 
 # Política de fallos de los consumidores
 

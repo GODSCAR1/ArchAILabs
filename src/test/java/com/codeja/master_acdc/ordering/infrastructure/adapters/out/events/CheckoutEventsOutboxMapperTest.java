@@ -34,7 +34,9 @@ class CheckoutEventsOutboxMapperTest {
     assertThat(rows)
         .extracting(CheckoutEventsOutboxMapper.CheckoutOutboxRow::stepIndex)
         .containsExactly(0, 1);
+    assertThat(rows.getFirst().type()).isEqualTo("order.checkout-progressed.v2");
     ObjectNode first = envelope(rows.getFirst());
+    assertThat(first.path("version").asInt()).isEqualTo(2);
     assertThat(first.path("aggregateVersion").asInt()).isEqualTo(1);
     assertThat(first.path("payload").path("sagaVersion").asInt()).isEqualTo(7);
     assertThat(first.path("payload").path("step").asText()).isEqualTo("PAYMENT_DECLINED");
@@ -112,7 +114,8 @@ class CheckoutEventsOutboxMapperTest {
             Duration.ofSeconds(10),
             Duration.ofSeconds(30),
             Duration.ofSeconds(30),
-            Duration.ofSeconds(10)),
+            Duration.ofSeconds(10),
+            Duration.ofSeconds(30)),
         AT);
   }
 }

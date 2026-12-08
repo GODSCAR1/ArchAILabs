@@ -22,7 +22,7 @@ import org.jspecify.annotations.Nullable;
  * atómica.
  */
 public final class CheckoutSaga {
-  private static final int MAX_RETRIES = 3;
+  static final int MAX_RETRIES = 3;
 
   private final CheckoutData data;
   private final CheckoutPolicy policy;
@@ -66,7 +66,7 @@ public final class CheckoutSaga {
       throw new InvalidCheckoutException("checkout snapshot is required");
     }
     CheckoutSaga saga = new CheckoutSaga(snapshot.data(), snapshot.policy(), snapshot.progress());
-    saga.validateCoherence();
+    CheckoutCoherence.validate(snapshot.progress());
     return saga;
   }
 
@@ -170,20 +170,42 @@ public final class CheckoutSaga {
     recordStep(CheckoutStep.STOCK_REJECTED, now);
   }
 
-  /** Cobro aceptado: completa y confirma; un cobro tardío solo reitera la anulación. */
+  /** Cobro aceptado: confirma, solicita la factura y espera; un cobro tardío anula. */
   public void on(CheckoutReply.PaymentCaptured reply, Instant now) {
     requireCorrelation(reply.sagaId());
     if (progress.state() == CheckoutState.CAPTURING_PAYMENT) {
       progress =
           new CheckoutProgress(
-              CheckoutState.COMPLETED, Optional.empty(), 0, CheckoutFailure.none(), true);
+              CheckoutState.ISSUING_INVOICE,
+              Optional.of(now.plus(policy.invoiceTimeout())),
+              0,
+              CheckoutFailure.none(),
+              true);
       emit(new CheckoutCommand.ConfirmOrder(sagaId(), orderId()));
+      emit(new CheckoutCommand.IssueInvoice(sagaId(), orderId(), total(), currency()));
       recordStep(CheckoutStep.PAYMENT_CAPTURED, now);
+      recordStep(CheckoutStep.INVOICE_REQUESTED, now);
       return;
     }
     if (reiteratesRefund()) {
       emit(new CheckoutCommand.RefundPayment(sagaId(), orderId()));
     }
+  }
+
+  /** Factura emitida: completa la compra sin tocar pedido, stock ni dinero. */
+  public void on(CheckoutReply.InvoiceIssued reply, Instant now) {
+    requireCorrelation(reply.sagaId());
+    if (progress.state() != CheckoutState.ISSUING_INVOICE) {
+      return;
+    }
+    progress =
+        new CheckoutProgress(
+            CheckoutState.COMPLETED,
+            Optional.empty(),
+            progress.retries(),
+            CheckoutFailure.none(),
+            true);
+    recordStep(CheckoutStep.INVOICE_ISSUED, now);
   }
 
   /** Pago rechazado: libera la reserva sin devolución. */
@@ -252,6 +274,7 @@ public final class CheckoutSaga {
     switch (progress.state()) {
       case RESERVING_STOCK -> startReleaseForInventoryTimeout(now);
       case CAPTURING_PAYMENT -> startRefundForPaymentTimeout(now);
+      case ISSUING_INVOICE -> retryInvoice(now);
       case REFUNDING_PAYMENT ->
           retryCompensation(CompensationStep.REFUND_PAYMENT, policy.refundTimeout(), now);
       case RELEASING_STOCK ->
@@ -310,6 +333,23 @@ public final class CheckoutSaga {
     emit(new CheckoutCommand.RefundPayment(sagaId(), orderId()));
     recordStep(CheckoutStep.PAYMENT_TIMEOUT, now);
     recordStep(CheckoutStep.REFUND_STARTED, now);
+  }
+
+  private void retryInvoice(Instant now) {
+    int retries =
+        progress.retries() == Integer.MAX_VALUE ? Integer.MAX_VALUE : progress.retries() + 1;
+    progress =
+        new CheckoutProgress(
+            CheckoutState.ISSUING_INVOICE,
+            Optional.of(now.plus(policy.invoiceTimeout())),
+            retries,
+            CheckoutFailure.none(),
+            true);
+    emit(new CheckoutCommand.IssueInvoice(sagaId(), orderId(), total(), currency()));
+    if (retries == MAX_RETRIES) {
+      emit(new CheckoutCommand.WarnInvoiceRetry(sagaId(), orderId()));
+      recordStep(CheckoutStep.INVOICE_RETRY_WARNING, now);
+    }
   }
 
   private void retryCompensation(CompensationStep step, Duration timeout, Instant now) {
@@ -380,7 +420,13 @@ public final class CheckoutSaga {
       case REFUNDING_PAYMENT -> true;
       case COMPENSATION_STUCK ->
           progress.failure().step().equals(Optional.of(CompensationStep.REFUND_PAYMENT));
-      case RESERVING_STOCK, CAPTURING_PAYMENT, RELEASING_STOCK, COMPLETED, FAILED -> false;
+      case RESERVING_STOCK,
+          CAPTURING_PAYMENT,
+          ISSUING_INVOICE,
+          RELEASING_STOCK,
+          COMPLETED,
+          FAILED ->
+          false;
     };
   }
 
@@ -389,7 +435,13 @@ public final class CheckoutSaga {
       case RELEASING_STOCK -> true;
       case COMPENSATION_STUCK ->
           progress.failure().step().equals(Optional.of(CompensationStep.RELEASE_STOCK));
-      case RESERVING_STOCK, CAPTURING_PAYMENT, REFUNDING_PAYMENT, COMPLETED, FAILED -> false;
+      case RESERVING_STOCK,
+          CAPTURING_PAYMENT,
+          ISSUING_INVOICE,
+          REFUNDING_PAYMENT,
+          COMPLETED,
+          FAILED ->
+          false;
     };
   }
 
@@ -405,79 +457,5 @@ public final class CheckoutSaga {
 
   private void recordStep(CheckoutStep step, Instant now) {
     events.add(new OrderCheckoutProgressed(sagaId(), orderId(), step, progress, now));
-  }
-
-  private void validateCoherence() {
-    if (progress.retries() < 0 || progress.retries() > MAX_RETRIES) {
-      throw new InvalidCheckoutException("checkout retries out of range");
-    }
-    if (!stateIsCoherent()) {
-      throw new InvalidCheckoutException("checkout snapshot is incoherent");
-    }
-  }
-
-  private boolean stateIsCoherent() {
-    return switch (progress.state()) {
-      case RESERVING_STOCK -> reservingIsCoherent();
-      case CAPTURING_PAYMENT -> capturingIsCoherent();
-      case REFUNDING_PAYMENT -> refundingIsCoherent();
-      case RELEASING_STOCK -> releasingIsCoherent();
-      case COMPENSATION_STUCK -> stuckIsCoherent();
-      case COMPLETED -> completedIsCoherent();
-      case FAILED -> failedIsCoherent();
-    };
-  }
-
-  private boolean reservingIsCoherent() {
-    return !progress.paymentRequested()
-        && progress.deadline().isPresent()
-        && progress.failure().reason().isEmpty()
-        && progress.failure().step().isEmpty()
-        && progress.retries() == 0;
-  }
-
-  private boolean capturingIsCoherent() {
-    return progress.paymentRequested()
-        && progress.deadline().isPresent()
-        && progress.failure().reason().isEmpty()
-        && progress.failure().step().isEmpty()
-        && progress.retries() == 0;
-  }
-
-  private boolean refundingIsCoherent() {
-    return progress.paymentRequested()
-        && progress.deadline().isPresent()
-        && progress.failure().reason().equals(Optional.of(CheckoutFailureReason.PAYMENT_TIMEOUT))
-        && progress.failure().step().equals(Optional.of(CompensationStep.REFUND_PAYMENT));
-  }
-
-  private boolean releasingIsCoherent() {
-    return progress.deadline().isPresent()
-        && progress.failure().reason().isPresent()
-        && progress.failure().step().equals(Optional.of(CompensationStep.RELEASE_STOCK));
-  }
-
-  private boolean stuckIsCoherent() {
-    return progress.deadline().isEmpty()
-        && progress.failure().reason().isPresent()
-        && progress.failure().step().isPresent()
-        && progress.retries() == MAX_RETRIES
-        && (!progress.failure().step().equals(Optional.of(CompensationStep.REFUND_PAYMENT))
-            || progress.paymentRequested());
-  }
-
-  private boolean completedIsCoherent() {
-    return progress.paymentRequested()
-        && progress.deadline().isEmpty()
-        && progress.failure().reason().isEmpty()
-        && progress.failure().step().isEmpty()
-        && progress.retries() == 0;
-  }
-
-  private boolean failedIsCoherent() {
-    return progress.deadline().isEmpty()
-        && progress.failure().reason().isPresent()
-        && progress.failure().step().isEmpty()
-        && progress.retries() == 0;
   }
 }

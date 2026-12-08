@@ -62,7 +62,8 @@ class StartCheckoutServiceTest {
           Duration.ofSeconds(10),
           Duration.ofSeconds(30),
           Duration.ofSeconds(30),
-          Duration.ofSeconds(10));
+          Duration.ofSeconds(10),
+          Duration.ofSeconds(30));
 
   private final CheckoutSagaStore store = mock(CheckoutSagaStore.class);
   private final EnqueueCheckoutCommands commands = mock(EnqueueCheckoutCommands.class);
@@ -105,7 +106,8 @@ class StartCheckoutServiceTest {
             Duration.ofSeconds(11),
             Duration.ofSeconds(31),
             Duration.ofSeconds(31),
-            Duration.ofSeconds(11));
+            Duration.ofSeconds(11),
+            Duration.ofSeconds(30));
     StartCheckoutService updated =
         new StartCheckoutService(
             store,

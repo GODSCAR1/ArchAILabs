@@ -15,6 +15,7 @@ import com.codeja.master_acdc.ordering.domain.port.OrderRepository;
 import com.codeja.master_acdc.ordering.domain.port.PublishCheckoutEvents;
 import com.codeja.master_acdc.ordering.domain.port.PublishOrderEvents;
 import com.codeja.master_acdc.ordering.domain.port.ReportCheckoutCompensationStuck;
+import com.codeja.master_acdc.ordering.domain.port.ReportInvoiceRetryWarning;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging.CheckoutRepliesListener;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging.CheckoutReplyMessage;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging.KafkaConsumerFailureHandling;
@@ -23,6 +24,7 @@ import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.Che
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.OrderEventsDeadLetters;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.ScheduledCheckoutCommandRelay;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.observability.CheckoutCompensationLogAdapter;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.out.observability.InvoiceRetryWarningLogAdapter;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.CheckoutCommandOutboxAdapter;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.CheckoutSagaStoreAdapter;
 import java.time.Clock;
@@ -84,15 +86,19 @@ public class CheckoutConfiguration {
   }
 
   @Bean
-  CheckoutContext checkoutContext(
+  CheckoutPolicy checkoutPolicy(
       @Value("${shop.checkout.reservation-timeout}") Duration reservationTimeout,
       @Value("${shop.checkout.payment-timeout}") Duration paymentTimeout,
       @Value("${shop.checkout.refund-timeout}") Duration refundTimeout,
       @Value("${shop.checkout.release-timeout}") Duration releaseTimeout,
-      Clock clock) {
-    return new CheckoutContext(
-        new CheckoutPolicy(reservationTimeout, paymentTimeout, refundTimeout, releaseTimeout),
-        clock);
+      @Value("${shop.checkout.invoice-timeout:PT30S}") Duration invoiceTimeout) {
+    return new CheckoutPolicy(
+        reservationTimeout, paymentTimeout, refundTimeout, releaseTimeout, invoiceTimeout);
+  }
+
+  @Bean
+  CheckoutContext checkoutContext(CheckoutPolicy policy, Clock clock) {
+    return new CheckoutContext(policy, clock);
   }
 
   @Bean
@@ -111,12 +117,18 @@ public class CheckoutConfiguration {
   }
 
   @Bean
+  ReportInvoiceRetryWarning reportInvoiceRetryWarning() {
+    return new InvoiceRetryWarningLogAdapter();
+  }
+
+  @Bean
   CheckoutCommandProcessor checkoutCommandProcessor(
       OrderRepository orders,
       PublishOrderEvents events,
       EnqueueCheckoutCommands commands,
-      ReportCheckoutCompensationStuck alerts) {
-    return new CheckoutCommandProcessor(orders, events, commands, alerts);
+      ReportCheckoutCompensationStuck alerts,
+      ReportInvoiceRetryWarning invoiceWarnings) {
+    return new CheckoutCommandProcessor(orders, events, commands, alerts, invoiceWarnings);
   }
 
   @Bean

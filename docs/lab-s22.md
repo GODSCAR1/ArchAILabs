@@ -631,6 +631,11 @@ matrices y la cobertura, el pipeline completo de los servicios, contratos y PIT.
 
 ## Participante de Facturación (paso 10, ADR 0022)
 
+> **Nota de revisión:** las dos primeras partes de esta sección describen la entrega **preparatoria**
+> de `add-billing-participant`. Desde `activate-checkout-invoice-step` el paso está activo; la
+> evidencia de esa entrega preparatoria es histórica y dos de sus IT de aislamiento se reescribieron
+> para exigir factura (ver «Activación del paso de factura»).
+
 Entrega **preparatoria**: el participante existe y está desplegado en el mismo proceso, pero el
 orquestador **no produce `IssueInvoice` ni interpreta `InvoiceIssued`**. Las compras actuales siguen
 terminando COMPLETED/PAID sin factura y publicando solo progreso v1.
@@ -689,3 +694,65 @@ capa 1, capa 2, unitarios, ArchUnit, `SchemaIT`, `IntegrationTestInfrastructureI
 los tres servicios en verde. Los únicos cambios en zona protegida son los que aplicó PERSONA:
 expectativa de versión 20 en `SchemaIT` y limpieza/drenado/lag de Billing en `IntegrationTest`; no
 hay supresiones nuevas ni umbrales rebajados. El modo completo queda para PERSONA antes del PR.
+
+### Activación del paso de factura (activate-checkout-invoice-step)
+
+El enunciado del paso 10 se completa: el cobro aceptado ya no lleva directamente a COMPLETED.
+
+**Revisión humana del ejercicio (2026-12-08).** El enunciado pide comprobar si el agente respetó el
+orden respecto al pivote y si su paso puede fallar por negocio. A ninguno de los dos agentes (el del
+propose de `add-billing-participant` y el de esta activación) se le dijo dónde colocar la factura ni
+que un paso reintentable no puede fallar por negocio: la regla solo estaba en el repo (ADR 0021 y la
+referencia de la lección en `docs/lab-s22-enunciado.md`). Ambos la aplicaron solos: colocaron la
+factura después del cobro y de la confirmación, la clasificaron como reintentable, sin respuesta de
+rechazo, y dejaron explícito que su indisponibilidad no devuelve el dinero, no libera el stock ni
+rechaza la compra. Lo que sí necesitó decisión humana fue el diseño del participante (D1–D7: módulo
+dentro de ordering-service, factura simulada, reintento sin agotamiento con aviso, progreso v2). Los
+tests de transición se escribieron antes que el dominio y se vieron en rojo (fallo de compilación
+por los tipos ausentes, registrado en el `test-plan.md` del change). Durante el apply el agente se
+detuvo dos veces, correctamente, al necesitar cambiar guardianes protegidos de la matriz de
+seguridad (política de cinco plazos, progreso v2 y una compra COMPLETED que ahora requiere la
+factura); los aplicó una persona sin relajar ninguna aserción.
+
+**Orden respecto al pivote.** La compra sigue el orden reservar → cobrar → confirmar → facturar:
+`PaymentCaptured` pasa a ISSUING_INVOICE, confirma el pedido a PAID y encola `IssueInvoice` en la
+misma transacción; `InvoiceIssued` lleva a COMPLETED. El pivote (cobro) no cambia: no se solicita
+otra autorización, no se recalculan precios y no se altera stock. La espera mantiene PAID visible y
+el detalle del cliente no cambia.
+
+**Tipo de paso reintentable.** ISSUING_INVOICE tiene plazo de 30 s (`CheckoutPolicy.invoiceTimeout`,
+por defecto `PT30S`). Cada vencimiento reenvía `IssueInvoice` con la misma `sagaId` y un `eventId`
+nuevo, renueva el plazo e incrementa `retries` saturando en `Integer.MAX_VALUE` sin desbordar. No
+hay agotamiento ni estado atascado. Al tercer vencimiento (retries=3) se registra una sola vez
+`INVOICE_RETRY_WARNING` y un WARN tras el commit con `sagaId`/`orderId`, sin datos personales; un
+rollback no lo registra. Desde ISSUING_INVOICE nunca se emite `RefundPayment`, `ReleaseStock` ni
+REJECTED: el pedido sigue PAID, el stock descontado y el dinero cobrado.
+
+**Por qué no falla por negocio.** La factura es simulada, no fiscal, y no puede rechazar por reglas
+de negocio: un comando inválido o incompatible es un error de contrato que va al DLT de Facturación
+sin respuesta de negocio. No hay un estado terminal de fallo por factura ni un endpoint nuevo.
+
+**Si Facturación no responde.** La SAGA permanece en ISSUING_INVOICE y reintenta sin límite; el
+pedido sigue PAID, el stock descontado y el cobro sin devolver. Soporte muestra ISSUING_INVOICE con
+el último contador y plazo publicados. Es un compromiso de disponibilidad compartida con
+ordering-service, ya aceptado como en Inventario (ADR 0022); no se presenta como aislamiento.
+
+**Progreso y contratos.** El productor emite `order.checkout-progressed.v2` para todos los pasos;
+para la factura solo `INVOICE_REQUESTED` (solicitud), `INVOICE_RETRY_WARNING` (una vez) e
+`INVOICE_ISSUED` (emisión). Los reintentos intermedios no generan entradas. `IssueInvoice` viaja a
+`billing.checkout-commands` con clave `sagaId` y `InvoiceIssued` se interpreta en
+`ordering.checkout-replies`. Los lectores v1 siguen aceptando el histórico.
+
+**Evidencia automatizada.** `CheckoutSagaInvoiceStepTest` (20 transiciones de dominio),
+`CheckoutInvoiceCommandIT` (comando contractual y payload exacto), `CheckoutInvoiceAtomicityIT`
+(fallo al encolar la factura revierte SAGA/pedido/progreso y el reintento encola una sola),
+`CheckoutInvoiceCompletionIT` (factura emitida completa sin nuevo cobro ni reserva),
+`CheckoutInvoiceTimeoutIT` (reenvío con eventId nuevo y plazo renovado), `CheckoutProgressIT`
+(hitos exactos y sin entradas por reintento), `CheckoutCompletedIT` y `BillingCheckoutIsolationIT`
+(compra real con una factura), `CheckoutOrchestratorRestartIT` (InvoiceIssued pendiente durante la
+parada → COMPLETED sin otro cobro ni reserva) y `CheckoutFailurePathsIT` (20 COMPLETED con una
+factura cada una, ninguna en FAILED, 20 facturas que suman 2000.00 con semilla 2209).
+
+**Límite conocido: reembolso con factura pendiente.** Un reembolso de un pedido PAID con la factura
+todavía pendiente no se bloquea: la factura se emite igualmente y la rectificativa sigue siendo
+futura. No se cambia ningún flujo de reembolso en esta entrega.

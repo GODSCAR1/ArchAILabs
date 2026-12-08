@@ -51,12 +51,12 @@ class OutboxKafkaRelayProgressIT extends CheckoutHttpSupport {
       orderEventsRelay.publishPending();
       assertThat(recordsFor(blocked, 0)).isEmpty();
       publishAll();
-      assertThat(recordsFor(other, 5)).hasSize(5);
+      assertThat(recordsFor(other, 7)).hasSize(7);
       blocker.rollback();
     }
 
     publishAll();
-    var records = recordsFor(blocked, 5);
+    var records = recordsFor(blocked, 7);
     assertThat(records)
         .extracting(record -> JSON.readTree(record.value()).path("type").asText())
         .containsExactly(
@@ -64,7 +64,9 @@ class OutboxKafkaRelayProgressIT extends CheckoutHttpSupport {
             "OrderCheckoutProgressed",
             "OrderCheckoutProgressed",
             "OrderCheckoutProgressed",
-            "OrderConfirmed");
+            "OrderCheckoutProgressed",
+            "OrderConfirmed",
+            "OrderCheckoutProgressed");
     assertThat(records)
         .extracting(ConsumerRecord::partition)
         .containsOnly(records.getFirst().partition());
@@ -76,7 +78,7 @@ class OutboxKafkaRelayProgressIT extends CheckoutHttpSupport {
     UUID orderId = completed(2);
     publishAll();
     awaitOrderProjections();
-    var first = progressRecords(orderId, "PAYMENT_CAPTURED", 5);
+    var first = progressRecords(orderId, "PAYMENT_CAPTURED", 7);
     assertThat(first).hasSize(1);
     String eventId = JSON.readTree(first.getFirst().value()).path("eventId").asText();
     String occurredAt = JSON.readTree(first.getFirst().value()).path("occurredAt").asText();
@@ -84,7 +86,7 @@ class OutboxKafkaRelayProgressIT extends CheckoutHttpSupport {
     jdbc.update("update outbox_event set published_at = null where event_id = ?::uuid", eventId);
     publishAll();
 
-    var resent = progressRecords(orderId, "PAYMENT_CAPTURED", 6);
+    var resent = progressRecords(orderId, "PAYMENT_CAPTURED", 8);
     assertThat(resent).hasSize(2);
     assertThat(resent)
         .allSatisfy(

@@ -30,7 +30,7 @@ class CheckoutProgressConsumersIT extends OrderProjectionTestSupport {
   }
 
   @Test
-  @DisplayName("Cuatro consumidores aceptan progreso v2 sin activar su productor")
+  @DisplayName("Cuatro consumidores aceptan progreso v2 del productor activo")
   void should_project_only_detail_when_progress_v2_duplicates_and_v1_mix_arrive() throws Exception {
     try (var dlt = progressDltTail()) {
       assertCompatibleV2Consumers(dlt);

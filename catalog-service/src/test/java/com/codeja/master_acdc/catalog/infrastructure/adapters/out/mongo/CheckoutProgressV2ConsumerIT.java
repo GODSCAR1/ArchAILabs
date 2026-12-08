@@ -17,7 +17,7 @@ import tools.jackson.databind.node.ObjectNode;
 class CheckoutProgressV2ConsumerIT extends OrderEventsConsumerSupport {
 
   @Test
-  @DisplayName("Cuatro consumidores aceptan progreso v2 sin activar su productor")
+  @DisplayName("Cuatro consumidores aceptan progreso v2 del productor activo")
   void should_leave_sales_unchanged_when_progress_v2_duplicates_and_v1_mix_arrive()
       throws Exception {
     UUID product = UUID.randomUUID();

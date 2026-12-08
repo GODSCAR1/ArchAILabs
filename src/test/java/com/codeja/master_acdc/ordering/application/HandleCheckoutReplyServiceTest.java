@@ -46,7 +46,8 @@ class HandleCheckoutReplyServiceTest {
           Duration.ofSeconds(10),
           Duration.ofSeconds(30),
           Duration.ofSeconds(30),
-          Duration.ofSeconds(10));
+          Duration.ofSeconds(10),
+          Duration.ofSeconds(30));
 
   private final CheckoutSagaStore store = mock(CheckoutSagaStore.class);
   private final CheckoutCommandProcessor processor = mock(CheckoutCommandProcessor.class);
@@ -63,14 +64,14 @@ class HandleCheckoutReplyServiceTest {
       CheckoutSaga saga,
       CheckoutReply reply,
       CheckoutState expectedState,
-      CheckoutCommand expectedCommand) {
+      List<CheckoutCommand> expectedCommands) {
     when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(saga, 7)));
 
     service.handle(reply);
 
     assertThat(saga.state()).isEqualTo(expectedState);
     verify(store).save(same(saga), eq(7));
-    verify(processor).apply(same(saga), eq(List.of(expectedCommand)), eq(NOW));
+    verify(processor).apply(same(saga), eq(expectedCommands), eq(NOW));
   }
 
   @Test
@@ -151,19 +152,29 @@ class HandleCheckoutReplyServiceTest {
             placed(),
             new CheckoutReply.StockReserved(SAGA),
             CheckoutState.CAPTURING_PAYMENT,
-            new CheckoutCommand.CapturePayment(SAGA, ORDER, new BigDecimal("25.30"), EUR)),
+            List.of(new CheckoutCommand.CapturePayment(SAGA, ORDER, new BigDecimal("25.30"), EUR))),
         Arguments.of(
             "reserva rechazada",
             placed(),
             new CheckoutReply.StockRejected(SAGA, CheckoutFailureReason.INSUFFICIENT_STOCK),
             CheckoutState.FAILED,
-            new CheckoutCommand.RejectOrder(SAGA, ORDER, CheckoutFailureReason.INSUFFICIENT_STOCK)),
+            List.of(
+                new CheckoutCommand.RejectOrder(
+                    SAGA, ORDER, CheckoutFailureReason.INSUFFICIENT_STOCK))),
         Arguments.of(
             "cobro aceptado",
             reserved(),
             new CheckoutReply.PaymentCaptured(SAGA),
+            CheckoutState.ISSUING_INVOICE,
+            List.of(
+                new CheckoutCommand.ConfirmOrder(SAGA, ORDER),
+                new CheckoutCommand.IssueInvoice(SAGA, ORDER, new BigDecimal("25.30"), EUR))),
+        Arguments.of(
+            "factura emitida",
+            issuing(),
+            new CheckoutReply.InvoiceIssued(SAGA),
             CheckoutState.COMPLETED,
-            new CheckoutCommand.ConfirmOrder(SAGA, ORDER)));
+            List.of()));
   }
 
   private static Stream<Arguments> compensationReplies() {
@@ -173,19 +184,21 @@ class HandleCheckoutReplyServiceTest {
             reserved(),
             new CheckoutReply.PaymentDeclined(SAGA),
             CheckoutState.RELEASING_STOCK,
-            new CheckoutCommand.ReleaseStock(SAGA, ORDER)),
+            List.of(new CheckoutCommand.ReleaseStock(SAGA, ORDER))),
         Arguments.of(
             "anulación confirmada",
             refunding(),
             new CheckoutReply.PaymentRefunded(SAGA),
             CheckoutState.RELEASING_STOCK,
-            new CheckoutCommand.ReleaseStock(SAGA, ORDER)),
+            List.of(new CheckoutCommand.ReleaseStock(SAGA, ORDER))),
         Arguments.of(
             "liberación confirmada",
             releasing(),
             new CheckoutReply.StockReleased(SAGA),
             CheckoutState.FAILED,
-            new CheckoutCommand.RejectOrder(SAGA, ORDER, CheckoutFailureReason.PAYMENT_DECLINED)));
+            List.of(
+                new CheckoutCommand.RejectOrder(
+                    SAGA, ORDER, CheckoutFailureReason.PAYMENT_DECLINED))));
   }
 
   private static CheckoutSaga placed() {
@@ -203,6 +216,14 @@ class HandleCheckoutReplyServiceTest {
     CheckoutSaga saga = placed();
     saga.on(new CheckoutReply.StockReserved(SAGA), NOW);
     saga.pullCommands();
+    return saga;
+  }
+
+  private static CheckoutSaga issuing() {
+    CheckoutSaga saga = reserved();
+    saga.on(new CheckoutReply.PaymentCaptured(SAGA), NOW);
+    saga.pullCommands();
+    saga.pullEvents();
     return saga;
   }
 

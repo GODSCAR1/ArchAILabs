@@ -57,13 +57,19 @@ class HandleCheckoutTimeoutServiceTest {
   private static final Duration REFUND_TIMEOUT = Duration.ofSeconds(30);
   private static final Duration RELEASE_TIMEOUT = Duration.ofSeconds(10);
   private static final CheckoutPolicy POLICY =
-      new CheckoutPolicy(RESERVATION_TIMEOUT, PAYMENT_TIMEOUT, REFUND_TIMEOUT, RELEASE_TIMEOUT);
+      new CheckoutPolicy(
+          RESERVATION_TIMEOUT,
+          PAYMENT_TIMEOUT,
+          REFUND_TIMEOUT,
+          RELEASE_TIMEOUT,
+          Duration.ofSeconds(30));
   private static final CheckoutPolicy CUSTOM_POLICY =
       new CheckoutPolicy(
           Duration.ofSeconds(3),
           Duration.ofSeconds(7),
           Duration.ofSeconds(11),
-          Duration.ofSeconds(13));
+          Duration.ofSeconds(13),
+          Duration.ofSeconds(30));
 
   private final CheckoutSagaStore store = mock(CheckoutSagaStore.class);
   private final CheckoutCommandProcessor processor = mock(CheckoutCommandProcessor.class);

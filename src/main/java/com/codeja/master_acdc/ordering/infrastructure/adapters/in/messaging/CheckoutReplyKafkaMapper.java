@@ -70,6 +70,7 @@ final class CheckoutReplyKafkaMapper {
       case "PaymentDeclined" -> new CheckoutReply.PaymentDeclined(sagaId);
       case "PaymentRefunded" -> new CheckoutReply.PaymentRefunded(sagaId);
       case "StockReleased" -> new CheckoutReply.StockReleased(sagaId);
+      case "InvoiceIssued" -> new CheckoutReply.InvoiceIssued(sagaId);
       default -> throw reject("type");
     };
   }

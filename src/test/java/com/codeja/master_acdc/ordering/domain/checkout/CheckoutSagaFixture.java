@@ -15,6 +15,7 @@ final class CheckoutSagaFixture {
   static final Duration PAYMENT_TIMEOUT = Duration.ofSeconds(30);
   static final Duration REFUND_TIMEOUT = Duration.ofSeconds(30);
   static final Duration RELEASE_TIMEOUT = Duration.ofSeconds(10);
+  static final Duration INVOICE_TIMEOUT = Duration.ofSeconds(30);
   static final UUID SAGA_ID = UUID.fromString("11111111-1111-1111-1111-111111111111");
   static final UUID OTHER_SAGA_ID = UUID.fromString("22222222-2222-2222-2222-222222222222");
   static final UUID ORDER_ID = UUID.fromString("33333333-3333-3333-3333-333333333333");
@@ -23,7 +24,8 @@ final class CheckoutSagaFixture {
   static final BigDecimal TOTAL = new BigDecimal("25.30");
   static final Currency EUR = Currency.getInstance("EUR");
   static final CheckoutPolicy POLICY =
-      new CheckoutPolicy(RESERVATION_TIMEOUT, PAYMENT_TIMEOUT, REFUND_TIMEOUT, RELEASE_TIMEOUT);
+      new CheckoutPolicy(
+          RESERVATION_TIMEOUT, PAYMENT_TIMEOUT, REFUND_TIMEOUT, RELEASE_TIMEOUT, INVOICE_TIMEOUT);
   static final List<com.codeja.master_acdc.ordering.domain.model.OrderLine> LINES =
       List.of(
           new com.codeja.master_acdc.ordering.domain.model.OrderLine(PRODUCT_A, 2),
@@ -95,6 +97,17 @@ final class CheckoutSagaFixture {
     return CheckoutSaga.restore(snapshotFor(state));
   }
 
+  static CheckoutSaga issuing(int retries) {
+    return CheckoutSaga.restore(
+        snapshot(
+            progress(
+                CheckoutState.ISSUING_INVOICE,
+                NOW.plus(INVOICE_TIMEOUT),
+                retries,
+                CheckoutFailure.none(),
+                true)));
+  }
+
   static CheckoutSaga refunding(int retries) {
     return CheckoutSaga.restore(
         snapshot(
@@ -149,6 +162,7 @@ final class CheckoutSagaFixture {
     return switch (state) {
       case RESERVING_STOCK -> reservingProgress();
       case CAPTURING_PAYMENT -> capturingProgress();
+      case ISSUING_INVOICE -> issuingProgress();
       case COMPLETED -> completedProgress();
       case REFUNDING_PAYMENT -> refundingProgress();
       case RELEASING_STOCK -> releasingProgress();
@@ -173,6 +187,11 @@ final class CheckoutSagaFixture {
         0,
         CheckoutFailure.none(),
         true);
+  }
+
+  private static CheckoutProgress issuingProgress() {
+    return progress(
+        CheckoutState.ISSUING_INVOICE, NOW.plus(INVOICE_TIMEOUT), 0, CheckoutFailure.none(), true);
   }
 
   private static CheckoutProgress completedProgress() {

@@ -126,7 +126,8 @@ class CancelOrderServiceTest {
                 Duration.ofSeconds(10),
                 Duration.ofSeconds(30),
                 Duration.ofSeconds(30),
-                Duration.ofSeconds(10)),
+                Duration.ofSeconds(10),
+                Duration.ofSeconds(30)),
             NOW);
     given(checkout.loadByOrderId(ORDER_ID))
         .willReturn(Optional.of(new StoredCheckoutSaga(saga, 1)));

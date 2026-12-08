@@ -9,7 +9,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.codeja.master_acdc.OrderBearer;
+import com.codeja.master_acdc.ordering.domain.model.Order;
+import com.codeja.master_acdc.ordering.domain.model.OrderLine;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -91,13 +95,15 @@ class CheckoutInvoiceProgressSupportIT extends CheckoutHttpSupport {
     assertThat(jdbc.queryForObject("select count(*) from orders", Integer.class)).isEqualTo(1);
   }
 
-  private UUID paidOrder() throws Exception {
-    UUID orderId = accepted(2);
-    settleCheckout();
-    sendReply(CheckoutKafka.paymentCaptured(orderId), orderId);
-    settleCheckout();
-    awaitOrderProjections();
-    return orderId;
+  /** Pedido PAID sin pasos de checkout reales: el único progreso es el fixture v2 de cada test. */
+  private UUID paidOrder() {
+    Order order = pendingOrder(List.of(new OrderLine(product, 2)));
+    jdbc.update(
+        "insert into customers(id, name) values (?, 'Ana') on conflict (id) do nothing", customer);
+    jdbc.update(
+        "update orders set customer_id = ?, status = 'PAID' where id = ?", customer, order.id());
+    projectFixtureOrders(Map.of(product, "Producto"));
+    return order.id();
   }
 
   private String detail(UUID orderId) throws Exception {

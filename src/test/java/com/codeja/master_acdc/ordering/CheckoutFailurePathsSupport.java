@@ -30,6 +30,7 @@ abstract class CheckoutFailurePathsSupport extends CheckoutPaymentsSupport {
   static final Duration CHECKOUT = Duration.ofSeconds(90);
   private static final String INVENTORY_GROUP = "inventory-checkout";
   private static final String ORCHESTRATOR_GROUP = "checkout-orchestrator";
+  private static final String BILLING_GROUP = "billing-checkout";
 
   record Fixture(Scenario scenario, UUID product, long price, int initialStock) {}
 
@@ -104,6 +105,7 @@ abstract class CheckoutFailurePathsSupport extends CheckoutPaymentsSupport {
             () -> {
               checkoutRelay.publishPending();
               inventoryRelay.publishPending();
+              billingRelay.publishPending();
               return terminal(saga);
             });
     drain();
@@ -118,11 +120,14 @@ abstract class CheckoutFailurePathsSupport extends CheckoutPaymentsSupport {
             () -> {
               checkoutRelay.publishPending();
               inventoryRelay.publishPending();
+              billingRelay.publishPending();
               return pendingCommands() == 0
                   && pendingReplies() == 0
+                  && pendingBillingReplies() == 0
                   && participant.pendingReplies() == 0
                   && lag(CheckoutKafka.INVENTORY_COMMANDS, INVENTORY_GROUP) == 0
                   && lag(CheckoutKafka.REPLIES, ORCHESTRATOR_GROUP) == 0
+                  && lag(CheckoutKafka.BILLING_COMMANDS, BILLING_GROUP) == 0
                   && lag(
                           CheckoutPaymentsParticipant.COMMANDS_TOPIC,
                           CheckoutPaymentsParticipant.GROUP)

@@ -37,9 +37,13 @@ final class CheckoutCommandMessageMapper {
           new Routed("payments.checkout-commands", "CapturePayment");
       case CheckoutCommand.RefundPayment ignored ->
           new Routed("payments.checkout-commands", "RefundPayment");
+      case CheckoutCommand.IssueInvoice ignored ->
+          new Routed("billing.checkout-commands", "IssueInvoice");
       case CheckoutCommand.ConfirmOrder ignored ->
           throw new IllegalArgumentException("local checkout commands are not enqueued");
       case CheckoutCommand.RejectOrder ignored ->
+          throw new IllegalArgumentException("local checkout commands are not enqueued");
+      case CheckoutCommand.WarnInvoiceRetry ignored ->
           throw new IllegalArgumentException("local checkout commands are not enqueued");
       case CheckoutCommand.AlertCompensationStuck ignored ->
           throw new IllegalArgumentException("local checkout commands are not enqueued");
@@ -62,11 +66,14 @@ final class CheckoutCommandMessageMapper {
     return switch (command) {
       case CheckoutCommand.ReserveStock reservation -> lines(reservation.lines());
       case CheckoutCommand.CapturePayment capture -> capture(capture);
+      case CheckoutCommand.IssueInvoice invoice -> invoice(invoice);
       case CheckoutCommand.ReleaseStock ignored -> JSON.createObjectNode();
       case CheckoutCommand.RefundPayment ignored -> JSON.createObjectNode();
       case CheckoutCommand.ConfirmOrder ignored ->
           throw new IllegalArgumentException("local checkout commands have no payload");
       case CheckoutCommand.RejectOrder ignored ->
+          throw new IllegalArgumentException("local checkout commands have no payload");
+      case CheckoutCommand.WarnInvoiceRetry ignored ->
           throw new IllegalArgumentException("local checkout commands have no payload");
       case CheckoutCommand.AlertCompensationStuck ignored ->
           throw new IllegalArgumentException("local checkout commands have no payload");
@@ -86,13 +93,21 @@ final class CheckoutCommandMessageMapper {
   }
 
   private static ObjectNode capture(CheckoutCommand.CapturePayment capture) {
-    validateTotal(capture.total());
-    if (!CURRENCY.matcher(capture.currency().getCurrencyCode()).matches()) {
-      throw new IllegalArgumentException("capture currency is outside the contract");
+    return amount(capture.total(), capture.currency());
+  }
+
+  private static ObjectNode invoice(CheckoutCommand.IssueInvoice invoice) {
+    return amount(invoice.total(), invoice.currency());
+  }
+
+  private static ObjectNode amount(BigDecimal total, java.util.Currency currency) {
+    validateTotal(total);
+    if (!CURRENCY.matcher(currency.getCurrencyCode()).matches()) {
+      throw new IllegalArgumentException("checkout currency is outside the contract");
     }
     ObjectNode payload = JSON.createObjectNode();
-    payload.put("total", capture.total());
-    payload.put("currency", capture.currency().getCurrencyCode());
+    payload.put("total", total);
+    payload.put("currency", currency.getCurrencyCode());
     return payload;
   }
 
@@ -111,9 +126,12 @@ final class CheckoutCommandMessageMapper {
       case CheckoutCommand.CapturePayment capture -> capture.orderId();
       case CheckoutCommand.RefundPayment refund -> refund.orderId();
       case CheckoutCommand.ReleaseStock release -> release.orderId();
+      case CheckoutCommand.IssueInvoice invoice -> invoice.orderId();
       case CheckoutCommand.ConfirmOrder ignored ->
           throw new IllegalArgumentException("local checkout commands have no order identity");
       case CheckoutCommand.RejectOrder ignored ->
+          throw new IllegalArgumentException("local checkout commands have no order identity");
+      case CheckoutCommand.WarnInvoiceRetry ignored ->
           throw new IllegalArgumentException("local checkout commands have no order identity");
       case CheckoutCommand.AlertCompensationStuck ignored ->
           throw new IllegalArgumentException("local checkout commands have no order identity");

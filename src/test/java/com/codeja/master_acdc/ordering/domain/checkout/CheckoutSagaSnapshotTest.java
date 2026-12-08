@@ -32,7 +32,6 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Optional;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
@@ -80,7 +79,11 @@ class CheckoutSagaSnapshotTest {
     CheckoutData data = new CheckoutData(SAGA_ID, ORDER_ID, LINES, BigDecimal.ZERO, EUR);
     CheckoutPolicy policy =
         new CheckoutPolicy(
-            Duration.ofNanos(1), Duration.ofNanos(1), Duration.ofNanos(1), Duration.ofNanos(1));
+            Duration.ofNanos(1),
+            Duration.ofNanos(1),
+            Duration.ofNanos(1),
+            Duration.ofNanos(1),
+            Duration.ofNanos(1));
 
     CheckoutSaga saga = CheckoutSaga.place(data, policy, NOW);
 
@@ -135,9 +138,12 @@ class CheckoutSagaSnapshotTest {
 
     saga.on(new PaymentCaptured(SAGA_ID), NOW.plusSeconds(2));
 
-    assertThat(saga.state()).isEqualTo(CheckoutState.COMPLETED);
+    assertThat(saga.state()).isEqualTo(CheckoutState.ISSUING_INVOICE);
     assertThat(saga.pullCommands())
-        .containsExactly(new CheckoutCommand.ConfirmOrder(SAGA_ID, ORDER_ID));
+        .containsExactly(
+            new CheckoutCommand.ConfirmOrder(SAGA_ID, ORDER_ID),
+            new CheckoutCommand.IssueInvoice(
+                SAGA_ID, ORDER_ID, CheckoutSagaFixture.TOTAL, CheckoutSagaFixture.EUR));
   }
 
   @ParameterizedTest
@@ -161,6 +167,7 @@ class CheckoutSagaSnapshotTest {
         List.of(
             () -> inState(CheckoutState.RESERVING_STOCK),
             () -> inState(CheckoutState.CAPTURING_PAYMENT),
+            () -> inState(CheckoutState.ISSUING_INVOICE),
             () -> inState(CheckoutState.COMPLETED),
             () -> inState(CheckoutState.REFUNDING_PAYMENT),
             () -> inState(CheckoutState.RELEASING_STOCK),
@@ -175,6 +182,11 @@ class CheckoutSagaSnapshotTest {
   }
 
   static Stream<Executable> invalidStarts() {
+    return Stream.of(invalidData(), invalidLeadingPolicy(), invalidTrailingPolicy())
+        .flatMap(stream -> stream);
+  }
+
+  private static Stream<Executable> invalidData() {
     return Stream.of(
         () -> CheckoutSaga.place(null, POLICY, NOW),
         () -> CheckoutSaga.place(DATA, null, NOW),
@@ -195,215 +207,64 @@ class CheckoutSagaSnapshotTest {
                 SAGA_ID, ORDER_ID, Arrays.asList(new OrderLine(PRODUCT_A, 1), null), TOTAL, EUR),
         () -> new CheckoutData(SAGA_ID, ORDER_ID, LINES, null, EUR),
         () -> new CheckoutData(SAGA_ID, ORDER_ID, LINES, new BigDecimal("-0.01"), EUR),
-        () -> new CheckoutData(SAGA_ID, ORDER_ID, LINES, TOTAL, null),
-        () -> new CheckoutPolicy(null, PAYMENT_TIMEOUT, REFUND_TIMEOUT, RELEASE_TIMEOUT),
-        () -> new CheckoutPolicy(Duration.ZERO, PAYMENT_TIMEOUT, REFUND_TIMEOUT, RELEASE_TIMEOUT),
+        () -> new CheckoutData(SAGA_ID, ORDER_ID, LINES, TOTAL, null));
+  }
+
+  private static Stream<Executable> invalidLeadingPolicy() {
+    return Stream.of(
         () ->
             new CheckoutPolicy(
-                RESERVATION_TIMEOUT, Duration.ofSeconds(-1), REFUND_TIMEOUT, RELEASE_TIMEOUT),
-        () -> new CheckoutPolicy(RESERVATION_TIMEOUT, PAYMENT_TIMEOUT, null, RELEASE_TIMEOUT),
+                null,
+                PAYMENT_TIMEOUT,
+                REFUND_TIMEOUT,
+                RELEASE_TIMEOUT,
+                CheckoutSagaFixture.INVOICE_TIMEOUT),
         () ->
             new CheckoutPolicy(
-                RESERVATION_TIMEOUT, PAYMENT_TIMEOUT, REFUND_TIMEOUT, Duration.ofSeconds(-1)));
+                Duration.ZERO,
+                PAYMENT_TIMEOUT,
+                REFUND_TIMEOUT,
+                RELEASE_TIMEOUT,
+                CheckoutSagaFixture.INVOICE_TIMEOUT),
+        () ->
+            new CheckoutPolicy(
+                RESERVATION_TIMEOUT,
+                Duration.ofSeconds(-1),
+                REFUND_TIMEOUT,
+                RELEASE_TIMEOUT,
+                CheckoutSagaFixture.INVOICE_TIMEOUT));
+  }
+
+  private static Stream<Executable> invalidTrailingPolicy() {
+    return Stream.of(
+        () ->
+            new CheckoutPolicy(
+                RESERVATION_TIMEOUT,
+                PAYMENT_TIMEOUT,
+                null,
+                RELEASE_TIMEOUT,
+                CheckoutSagaFixture.INVOICE_TIMEOUT),
+        () ->
+            new CheckoutPolicy(
+                RESERVATION_TIMEOUT,
+                PAYMENT_TIMEOUT,
+                REFUND_TIMEOUT,
+                Duration.ofSeconds(-1),
+                CheckoutSagaFixture.INVOICE_TIMEOUT),
+        () ->
+            new CheckoutPolicy(
+                RESERVATION_TIMEOUT, PAYMENT_TIMEOUT, REFUND_TIMEOUT, RELEASE_TIMEOUT, null),
+        () ->
+            new CheckoutPolicy(
+                RESERVATION_TIMEOUT,
+                PAYMENT_TIMEOUT,
+                REFUND_TIMEOUT,
+                RELEASE_TIMEOUT,
+                Duration.ZERO));
   }
 
   static Stream<CheckoutProgress> incoherentProgresses() {
-    return Stream.of(
-            reservingIncoherences(),
-            capturingIncoherences(),
-            refundingIncoherences(),
-            releasingIncoherences(),
-            stuckIncoherences(),
-            completedIncoherences(),
-            failedIncoherences())
-        .flatMap(stream -> stream);
-  }
-
-  private static Stream<CheckoutProgress> reservingIncoherences() {
-    return Stream.of(
-        progress(CheckoutState.RESERVING_STOCK, NOW.plus(RESERVATION_TIMEOUT), -1, none(), false),
-        progress(CheckoutState.RESERVING_STOCK, NOW.plus(RESERVATION_TIMEOUT), 4, none(), false),
-        progress(CheckoutState.RESERVING_STOCK, null, 0, none(), false),
-        progress(CheckoutState.RESERVING_STOCK, NOW.plus(RESERVATION_TIMEOUT), 0, none(), true),
-        progress(CheckoutState.RESERVING_STOCK, NOW.plus(RESERVATION_TIMEOUT), 1, none(), false),
-        progress(
-            CheckoutState.RESERVING_STOCK,
-            NOW.plus(RESERVATION_TIMEOUT),
-            0,
-            stepOnly(CompensationStep.RELEASE_STOCK),
-            false),
-        progress(
-            CheckoutState.RESERVING_STOCK,
-            NOW.plus(RESERVATION_TIMEOUT),
-            0,
-            CheckoutFailure.failed(CheckoutFailureReason.INSUFFICIENT_STOCK),
-            false));
-  }
-
-  private static Stream<CheckoutProgress> capturingIncoherences() {
-    return Stream.of(
-        progress(CheckoutState.CAPTURING_PAYMENT, NOW.plus(PAYMENT_TIMEOUT), 0, none(), false),
-        progress(CheckoutState.CAPTURING_PAYMENT, null, 0, none(), true),
-        progress(CheckoutState.CAPTURING_PAYMENT, NOW.plus(PAYMENT_TIMEOUT), 1, none(), true),
-        progress(
-            CheckoutState.CAPTURING_PAYMENT,
-            NOW.plus(PAYMENT_TIMEOUT),
-            0,
-            stepOnly(CompensationStep.REFUND_PAYMENT),
-            true),
-        progress(
-            CheckoutState.CAPTURING_PAYMENT,
-            NOW.plus(PAYMENT_TIMEOUT),
-            0,
-            CheckoutFailure.failed(CheckoutFailureReason.PAYMENT_DECLINED),
-            true));
-  }
-
-  private static Stream<CheckoutProgress> refundingIncoherences() {
-    return Stream.of(
-        progress(
-            CheckoutState.REFUNDING_PAYMENT,
-            NOW.plus(REFUND_TIMEOUT),
-            0,
-            CheckoutFailure.compensating(
-                CheckoutFailureReason.PAYMENT_TIMEOUT, CompensationStep.REFUND_PAYMENT),
-            false),
-        progress(
-            CheckoutState.REFUNDING_PAYMENT,
-            null,
-            0,
-            CheckoutFailure.compensating(
-                CheckoutFailureReason.PAYMENT_TIMEOUT, CompensationStep.REFUND_PAYMENT),
-            true),
-        progress(
-            CheckoutState.REFUNDING_PAYMENT,
-            NOW.plus(REFUND_TIMEOUT),
-            0,
-            CheckoutFailure.compensating(
-                CheckoutFailureReason.PAYMENT_DECLINED, CompensationStep.REFUND_PAYMENT),
-            true),
-        progress(
-            CheckoutState.REFUNDING_PAYMENT,
-            NOW.plus(REFUND_TIMEOUT),
-            0,
-            CheckoutFailure.compensating(
-                CheckoutFailureReason.PAYMENT_TIMEOUT, CompensationStep.RELEASE_STOCK),
-            true));
-  }
-
-  private static Stream<CheckoutProgress> releasingIncoherences() {
-    return Stream.of(
-        progress(CheckoutState.RELEASING_STOCK, NOW.plus(RELEASE_TIMEOUT), 0, none(), false),
-        progress(
-            CheckoutState.RELEASING_STOCK,
-            NOW.plus(RELEASE_TIMEOUT),
-            -1,
-            CheckoutFailure.compensating(
-                CheckoutFailureReason.INVENTORY_TIMEOUT, CompensationStep.RELEASE_STOCK),
-            false),
-        progress(
-            CheckoutState.RELEASING_STOCK,
-            NOW.plus(RELEASE_TIMEOUT),
-            4,
-            CheckoutFailure.compensating(
-                CheckoutFailureReason.INVENTORY_TIMEOUT, CompensationStep.RELEASE_STOCK),
-            false),
-        progress(
-            CheckoutState.RELEASING_STOCK,
-            NOW.plus(RELEASE_TIMEOUT),
-            0,
-            stepOnly(CompensationStep.RELEASE_STOCK),
-            false),
-        progress(
-            CheckoutState.RELEASING_STOCK,
-            null,
-            0,
-            CheckoutFailure.compensating(
-                CheckoutFailureReason.INVENTORY_TIMEOUT, CompensationStep.RELEASE_STOCK),
-            false),
-        progress(
-            CheckoutState.RELEASING_STOCK,
-            NOW.plus(RELEASE_TIMEOUT),
-            0,
-            CheckoutFailure.compensating(
-                CheckoutFailureReason.INVENTORY_TIMEOUT, CompensationStep.REFUND_PAYMENT),
-            false));
-  }
-
-  private static Stream<CheckoutProgress> stuckIncoherences() {
-    return Stream.of(
-        progress(CheckoutState.COMPENSATION_STUCK, null, 3, none(), false),
-        progress(
-            CheckoutState.COMPENSATION_STUCK,
-            null,
-            3,
-            stepOnly(CompensationStep.RELEASE_STOCK),
-            false),
-        progress(
-            CheckoutState.COMPENSATION_STUCK,
-            null,
-            3,
-            CheckoutFailure.failed(CheckoutFailureReason.INVENTORY_TIMEOUT),
-            false),
-        progress(
-            CheckoutState.COMPENSATION_STUCK,
-            NOW.plus(RELEASE_TIMEOUT),
-            3,
-            CheckoutFailure.compensating(
-                CheckoutFailureReason.INVENTORY_TIMEOUT, CompensationStep.RELEASE_STOCK),
-            false),
-        progress(
-            CheckoutState.COMPENSATION_STUCK,
-            null,
-            2,
-            CheckoutFailure.compensating(
-                CheckoutFailureReason.PAYMENT_TIMEOUT, CompensationStep.REFUND_PAYMENT),
-            true),
-        progress(
-            CheckoutState.COMPENSATION_STUCK,
-            null,
-            3,
-            CheckoutFailure.compensating(
-                CheckoutFailureReason.PAYMENT_TIMEOUT, CompensationStep.REFUND_PAYMENT),
-            false));
-  }
-
-  private static Stream<CheckoutProgress> completedIncoherences() {
-    return Stream.of(
-        progress(CheckoutState.COMPLETED, null, 0, none(), false),
-        progress(CheckoutState.COMPLETED, NOW.plus(RELEASE_TIMEOUT), 0, none(), true),
-        progress(CheckoutState.COMPLETED, null, 0, stepOnly(CompensationStep.RELEASE_STOCK), true),
-        progress(
-            CheckoutState.COMPLETED,
-            null,
-            0,
-            CheckoutFailure.failed(CheckoutFailureReason.INSUFFICIENT_STOCK),
-            true),
-        progress(CheckoutState.COMPLETED, null, 1, none(), true));
-  }
-
-  private static Stream<CheckoutProgress> failedIncoherences() {
-    return Stream.of(
-        progress(CheckoutState.FAILED, null, 0, none(), true),
-        progress(
-            CheckoutState.FAILED,
-            NOW.plus(RELEASE_TIMEOUT),
-            0,
-            CheckoutFailure.failed(CheckoutFailureReason.PAYMENT_DECLINED),
-            true),
-        progress(
-            CheckoutState.FAILED,
-            null,
-            0,
-            CheckoutFailure.compensating(
-                CheckoutFailureReason.INVENTORY_TIMEOUT, CompensationStep.RELEASE_STOCK),
-            false),
-        progress(
-            CheckoutState.FAILED,
-            null,
-            1,
-            CheckoutFailure.failed(CheckoutFailureReason.INSUFFICIENT_STOCK),
-            false));
+    return CheckoutSagaIncoherentProgresses.all();
   }
 
   static Stream<CheckoutSnapshot> validSnapshots() {
@@ -411,6 +272,7 @@ class CheckoutSagaSnapshotTest {
         Stream.of(
             snapshotFor(CheckoutState.RESERVING_STOCK),
             snapshotFor(CheckoutState.CAPTURING_PAYMENT),
+            snapshotFor(CheckoutState.ISSUING_INVOICE),
             snapshotFor(CheckoutState.COMPLETED),
             snapshotFor(CheckoutState.REFUNDING_PAYMENT),
             snapshotFor(CheckoutState.RELEASING_STOCK),
@@ -420,7 +282,13 @@ class CheckoutSagaSnapshotTest {
             stuckRefundSnapshot(),
             paymentDeclinedReleasingSnapshot(),
             unknownProductFailedSnapshot(),
-            paymentTimeoutFailedSnapshot()));
+            paymentTimeoutFailedSnapshot(),
+            completedWithObservedRetriesSnapshot()));
+  }
+
+  private static CheckoutSnapshot completedWithObservedRetriesSnapshot() {
+    return new CheckoutSnapshot(
+        DATA, POLICY, progress(CheckoutState.COMPLETED, null, 5, CheckoutFailure.none(), true));
   }
 
   private static CheckoutSnapshot stuckRefundSnapshot() {
@@ -475,10 +343,6 @@ class CheckoutSagaSnapshotTest {
 
   private static CheckoutFailure none() {
     return CheckoutFailure.none();
-  }
-
-  private static CheckoutFailure stepOnly(CompensationStep step) {
-    return new CheckoutFailure(Optional.empty(), Optional.of(step));
   }
 
   private static CheckoutProgress coherentProgress() {

@@ -98,7 +98,7 @@ class CheckoutProgressContractTest extends OrderEventsContractSupport {
 
   @ParameterizedTest
   @MethodSource("producedSteps")
-  @DisplayName("Progreso v1 valida sin infraestructura")
+  @DisplayName("Progreso v2 activo valida sin infraestructura")
   void should_validate_producer_serialization_when_each_step_is_emitted(
       String step, CheckoutState state, int retries, String reason, String compensation) {
     var event = produced(step, state, retries, reason, compensation);
@@ -109,7 +109,8 @@ class CheckoutProgressContractTest extends OrderEventsContractSupport {
             JSON.readTree(
                 CheckoutEventsOutboxMapper.message(
                     rows.getFirst(), UUID.fromString("3bbf34f2-a3b8-48e3-9a48-447c406e78b2")));
-    assertThat(errors(TYPE, message)).isEmpty();
+    assertThat(message.path("version").asInt()).isEqualTo(2);
+    assertThat(errorsV2(message)).isEmpty();
     assertThat(message.path("aggregateVersion").asInt()).isEqualTo(3);
     assertThat(message.path("payload").path("sagaVersion").asInt()).isEqualTo(7);
     assertThat(message.path("payload").path("step").asText()).isEqualTo(step);
@@ -130,7 +131,10 @@ class CheckoutProgressContractTest extends OrderEventsContractSupport {
         Arguments.of("CHECKOUT_STARTED", CheckoutState.RESERVING_STOCK, 0, null, null),
         Arguments.of("STOCK_RESERVED", CheckoutState.CAPTURING_PAYMENT, 0, null, null),
         Arguments.of("STOCK_REJECTED", CheckoutState.FAILED, 0, "INSUFFICIENT_STOCK", null),
-        Arguments.of("PAYMENT_CAPTURED", CheckoutState.COMPLETED, 0, null, null),
+        Arguments.of("PAYMENT_CAPTURED", CheckoutState.ISSUING_INVOICE, 0, null, null),
+        Arguments.of("INVOICE_REQUESTED", CheckoutState.ISSUING_INVOICE, 0, null, null),
+        Arguments.of("INVOICE_RETRY_WARNING", CheckoutState.ISSUING_INVOICE, 3, null, null),
+        Arguments.of("INVOICE_ISSUED", CheckoutState.COMPLETED, 5, null, null),
         Arguments.of(
             "PAYMENT_DECLINED",
             CheckoutState.RELEASING_STOCK,
@@ -205,6 +209,7 @@ class CheckoutProgressContractTest extends OrderEventsContractSupport {
     boolean waiting =
         state == CheckoutState.RESERVING_STOCK
             || state == CheckoutState.CAPTURING_PAYMENT
+            || state == CheckoutState.ISSUING_INVOICE
             || state == CheckoutState.REFUNDING_PAYMENT
             || state == CheckoutState.RELEASING_STOCK;
     var failure =

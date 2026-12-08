@@ -40,6 +40,7 @@ class CheckoutMessagingContractDocumentationTest {
         .containsExactly(
             "inventory.checkout-commands",
             "payments.checkout-commands",
+            "billing.checkout-commands",
             "ordering.checkout-replies");
     for (Map<String, String> row : topics) {
       assertThat(row.get("Particiones")).isEqualTo("6");
@@ -61,7 +62,7 @@ class CheckoutMessagingContractDocumentationTest {
   void should_define_dlts_and_retries_when_reviewing_documentation() {
     var docs = readText(DOCUMENTATION);
     var dlts = table(docs, "| Topic origen | DLT |");
-    assertThat(dlts).hasSize(3);
+    assertThat(dlts).hasSize(4);
     dlts.forEach(
         row ->
             assertThat(plain(row.get("DLT"))).isEqualTo(plain(row.get("Topic origen")) + "-dlt"));

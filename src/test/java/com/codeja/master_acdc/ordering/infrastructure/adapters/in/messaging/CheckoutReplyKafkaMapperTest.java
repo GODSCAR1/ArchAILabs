@@ -39,6 +39,15 @@ class CheckoutReplyKafkaMapperTest {
   }
 
   @Test
+  @DisplayName("Respuesta de factura emitida válida alcanza el coordinador")
+  void should_map_invoice_issued_when_message_is_valid() {
+    CheckoutReplyMessage message = builder("InvoiceIssued").invoicePayload().build();
+
+    assertThat(CheckoutReplyKafkaMapper.toReply(SAGA.toString(), message))
+        .isEqualTo(new CheckoutReply.InvoiceIssued(SAGA));
+  }
+
+  @Test
   @DisplayName("Reserva cancelada se traduce sin ampliar motivos")
   void should_translate_cancelled_reservation_when_stock_is_rejected() {
     CheckoutReply reply =
@@ -96,7 +105,8 @@ class CheckoutReplyKafkaMapperTest {
     private BigDecimal version = BigDecimal.ONE;
     private String occurredAt = AT;
     private UUID sagaId = SAGA;
-    private CheckoutReplyMessage.Payload payload = new CheckoutReplyMessage.Payload(null);
+    private CheckoutReplyMessage.Payload payload =
+        new CheckoutReplyMessage.Payload(null, null, null);
 
     private Builder type(String value) {
       this.type = value;
@@ -124,7 +134,12 @@ class CheckoutReplyKafkaMapperTest {
     }
 
     private Builder payload(String reason) {
-      this.payload = new CheckoutReplyMessage.Payload(reason);
+      this.payload = new CheckoutReplyMessage.Payload(reason, null, null);
+      return this;
+    }
+
+    private Builder invoicePayload() {
+      this.payload = new CheckoutReplyMessage.Payload(null, "invoice-1", AT);
       return this;
     }
 

@@ -43,7 +43,8 @@ class CheckoutCancellationIT extends CheckoutHttpSupport {
           Duration.ofSeconds(10),
           Duration.ofSeconds(30),
           Duration.ofSeconds(30),
-          Duration.ofSeconds(10));
+          Duration.ofSeconds(10),
+          Duration.ofSeconds(30));
 
   @Test
   @DisplayName("Cancelación mientras el pago está en curso")

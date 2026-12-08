@@ -9,7 +9,8 @@ public sealed interface CheckoutReply
         CheckoutReply.PaymentCaptured,
         CheckoutReply.PaymentDeclined,
         CheckoutReply.PaymentRefunded,
-        CheckoutReply.StockReleased {
+        CheckoutReply.StockReleased,
+        CheckoutReply.InvoiceIssued {
 
   UUID sagaId();
 
@@ -30,4 +31,7 @@ public sealed interface CheckoutReply
 
   /** La liberación de la reserva se confirmó. */
   record StockReleased(UUID sagaId) implements CheckoutReply {}
+
+  /** La factura se emitió. */
+  record InvoiceIssued(UUID sagaId) implements CheckoutReply {}
 }

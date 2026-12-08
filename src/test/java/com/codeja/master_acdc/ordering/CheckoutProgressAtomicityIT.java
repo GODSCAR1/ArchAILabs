@@ -20,7 +20,7 @@ import org.springframework.orm.ObjectOptimisticLockingFailureException;
 class CheckoutProgressAtomicityIT extends CheckoutTimeoutSupport {
   private static final String BLOCK_PROGRESS =
       "alter table outbox_event add constraint no_checkout_progress_test "
-          + "check (event_type <> 'order.checkout-progressed.v1') not valid";
+          + "check (event_type <> 'order.checkout-progressed.v2') not valid";
 
   @Test
   @DisplayName("Fallo de historia revierte avance y comandos")
@@ -39,9 +39,9 @@ class CheckoutProgressAtomicityIT extends CheckoutTimeoutSupport {
     assertUnchangedAfterRollback(sagaId, before);
 
     handleReply.handle(new CheckoutReply.PaymentCaptured(sagaId));
-    assertThat(sagaState(sagaId)).isEqualTo("COMPLETED");
-    assertThat(steps(sagaId)).hasSize(before.size() + 1);
-    assertThat(steps(sagaId)).endsWith("PAYMENT_CAPTURED");
+    assertThat(sagaState(sagaId)).isEqualTo("ISSUING_INVOICE");
+    assertThat(steps(sagaId)).hasSize(before.size() + 2);
+    assertThat(steps(sagaId)).endsWith("PAYMENT_CAPTURED", "INVOICE_REQUESTED");
     assertThat(events(sagaId)).containsExactly("order.placed.v1", "order.confirmed.v1");
   }
 
@@ -78,7 +78,7 @@ class CheckoutProgressAtomicityIT extends CheckoutTimeoutSupport {
       Future<Throwable> loser = pool.submit(() -> declinedThatLoses(sagaId, manual));
       assertThat(loaded.await(10, TimeUnit.SECONDS)).isTrue();
       handleReply.handle(new CheckoutReply.PaymentCaptured(sagaId));
-      assertThat(sagaState(sagaId)).isEqualTo("COMPLETED");
+      assertThat(sagaState(sagaId)).isEqualTo("ISSUING_INVOICE");
       release.countDown();
       assertThat(loser.get(20, TimeUnit.SECONDS))
           .isInstanceOf(ObjectOptimisticLockingFailureException.class);
@@ -93,9 +93,10 @@ class CheckoutProgressAtomicityIT extends CheckoutTimeoutSupport {
   }
 
   private void assertWinnerOnly(UUID sagaId) {
-    assertThat(sagaState(sagaId)).isEqualTo("COMPLETED");
+    assertThat(sagaState(sagaId)).isEqualTo("ISSUING_INVOICE");
     assertThat(steps(sagaId))
-        .containsExactly("CHECKOUT_STARTED", "STOCK_RESERVED", "PAYMENT_CAPTURED");
+        .containsExactly(
+            "CHECKOUT_STARTED", "STOCK_RESERVED", "PAYMENT_CAPTURED", "INVOICE_REQUESTED");
     assertThat(events(sagaId)).containsExactly("order.placed.v1", "order.confirmed.v1");
     assertThat(commands(CheckoutKafka.INVENTORY_COMMANDS, sagaId)).isEqualTo(1);
   }

@@ -33,7 +33,7 @@ class CheckoutRepliesListenerTest {
                 BigDecimal.ONE,
                 AT,
                 SAGA,
-                new CheckoutReplyMessage.Payload(null))));
+                new CheckoutReplyMessage.Payload(null, null, null))));
 
     verify(useCase).handle(new CheckoutReply.PaymentCaptured(SAGA));
   }
@@ -51,7 +51,7 @@ class CheckoutRepliesListenerTest {
                             BigDecimal.ONE,
                             AT,
                             SAGA,
-                            new CheckoutReplyMessage.Payload(null)))))
+                            new CheckoutReplyMessage.Payload(null, null, null)))))
         .isInstanceOf(CheckoutReplyRejectedException.class);
 
     verifyNoInteractions(useCase);

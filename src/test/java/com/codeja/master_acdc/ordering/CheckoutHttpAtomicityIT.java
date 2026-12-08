@@ -32,7 +32,7 @@ class CheckoutHttpAtomicityIT extends CheckoutHttpSupport {
     assertThat(snapshot.lines()).hasSize(1);
     assertThat(snapshot.events())
         .extracting(event -> event.get("event_type"))
-        .containsExactlyInAnyOrder("order.placed.v1", "order.checkout-progressed.v1");
+        .containsExactlyInAnyOrder("order.placed.v1", "order.checkout-progressed.v2");
     assertThat(snapshot.checkout().sagas()).hasSize(1);
     assertThat(snapshot.checkout().commands()).hasSize(1);
     assertThat(sagaState(id)).isEqualTo("RESERVING_STOCK");

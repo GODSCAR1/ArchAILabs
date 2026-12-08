@@ -40,7 +40,7 @@ class CheckoutEventsOutboxAdapterTest {
     Object[] first = insertedRows(1).getFirst();
     assertThat(first[0]).isEqualTo(saga.orderId());
     assertThat(first[1]).isEqualTo(1);
-    assertThat(first[2]).isEqualTo("order.checkout-progressed.v1");
+    assertThat(first[2]).isEqualTo("order.checkout-progressed.v2");
     assertThat(JSON.readTree((String) first[3]).path("sagaVersion").asInt()).isEqualTo(4);
   }
 
@@ -93,7 +93,8 @@ class CheckoutEventsOutboxAdapterTest {
             Duration.ofSeconds(10),
             Duration.ofSeconds(30),
             Duration.ofSeconds(30),
-            Duration.ofSeconds(10)),
+            Duration.ofSeconds(10),
+            Duration.ofSeconds(30)),
         AT);
   }
 }

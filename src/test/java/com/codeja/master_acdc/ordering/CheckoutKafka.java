@@ -20,6 +20,7 @@ import org.awaitility.Awaitility;
 public final class CheckoutKafka {
   public static final String INVENTORY_COMMANDS = "inventory.checkout-commands";
   public static final String PAYMENTS_COMMANDS = "payments.checkout-commands";
+  public static final String BILLING_COMMANDS = "billing.checkout-commands";
   public static final String REPLIES = "ordering.checkout-replies";
   public static final String REPLIES_DLT = "ordering.checkout-replies-dlt";
   private static final Duration TIMEOUT = Duration.ofSeconds(30);
@@ -142,6 +143,14 @@ public final class CheckoutKafka {
 
   static String stockReleased(UUID sagaId) {
     return envelope(UUID.randomUUID(), "StockReleased", sagaId, "{}");
+  }
+
+  static String invoiceIssued(UUID sagaId) {
+    return envelope(
+        UUID.randomUUID(),
+        "InvoiceIssued",
+        sagaId,
+        "{\"invoiceId\":\"" + sagaId + "\",\"issuedAt\":\"" + AT + "\"}");
   }
 
   static String captureCommand(UUID sagaId, UUID orderId, String total) {

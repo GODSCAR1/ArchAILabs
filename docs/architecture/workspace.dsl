@@ -163,7 +163,7 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
             include *
             autoLayout lr
         }
-        dynamic tienda.api "CheckoutConfirmado" "Compra aceptada y cobro autorizado" {
+        dynamic tienda.api "CheckoutConfirmado" "Compra aceptada, cobro autorizado y factura emitida" {
             cliente -> tienda.gateway "Crea la compra"
             tienda.gateway -> tienda.api.pedidos "Reenvía POST /api/orders"
             consultaPrecios "Fija precios y captura nombres antes de la transacción"
@@ -180,7 +180,13 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
             tienda.pagos -> tienda.postgres "Registra el cobro en su esquema"
             tienda.pagos -> tienda.kafka "Publica PaymentCaptured"
             tienda.kafka -> tienda.api.pedidos "Consume ordering.checkout-replies"
-            tienda.api.pedidos -> tienda.postgres "Confirma PAID, versión y evento; no modifica stock"
+            tienda.api.pedidos -> tienda.postgres "Confirma PAID, versión y evento; encola IssueInvoice en la misma transacción"
+            tienda.api.pedidos -> tienda.kafka "Publica el comando de factura con clave sagaId"
+            tienda.kafka -> tienda.api.facturacion "Consume billing.checkout-commands"
+            tienda.api.facturacion -> tienda.postgres "Emite la factura simulada y su respuesta en una transacción"
+            tienda.api.facturacion -> tienda.kafka "Publica InvoiceIssued"
+            tienda.kafka -> tienda.api.pedidos "Consume ordering.checkout-replies"
+            tienda.api.pedidos -> tienda.postgres "Marca COMPLETED; pedido PAID y stock descontado, sin liberar ni anular"
             autoLayout lr
         }
         dynamic tienda.api "CheckoutRechazado" "Compra rechazada con compensación" {

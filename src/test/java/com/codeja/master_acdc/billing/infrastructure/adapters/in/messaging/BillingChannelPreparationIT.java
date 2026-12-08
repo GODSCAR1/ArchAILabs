@@ -31,8 +31,9 @@ class BillingChannelPreparationIT extends IntegrationTest {
   @Qualifier("billingCheckoutContainerFactory") private ConcurrentKafkaListenerContainerFactory<String, BillingCheckoutMessage> factory;
 
   @Test
-  @DisplayName("Canal de factura queda preparado sin productor de comandos activo")
-  void should_prepare_invoice_channel_when_participant_is_deployed() throws Exception {
+  @DisplayName("Canal de factura con productor de comandos activo")
+  void should_activate_invoice_channel_when_participant_and_orchestrator_are_deployed()
+      throws Exception {
     try (Admin admin = Admin.create(kafkaAdmin.getConfigurationProperties())) {
       assertTopics(admin);
       assertCommandsRetention(admin);
@@ -83,10 +84,10 @@ class BillingChannelPreparationIT extends IntegrationTest {
     String docs = Files.readString(Path.of("docs", "events.md"));
     assertThat(docs)
         .contains(
-            "El participante de Facturación está **preparado y desplegado**",
-            "produce `IssueInvoice` ni interpreta `InvoiceIssued`",
-            "las compras actuales no piden ni reciben",
-            "La habilitación de ese paso pertenece a `activate-checkout-invoice-step`");
+            "El participante de Facturación está **activo** en el checkout",
+            "el orquestador produce `IssueInvoice`",
+            "interpreta `InvoiceIssued` para completar la compra",
+            "el detalle del cliente sigue en PAID");
   }
 
   private static Map<String, String> cleanupPolicy(Admin admin, List<String> topics)
