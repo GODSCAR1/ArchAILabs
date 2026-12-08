@@ -6,6 +6,7 @@ import com.codeja.master_acdc.IntegrationTest;
 import com.codeja.master_acdc.billing.application.port.IssueInvoiceCommand;
 import com.codeja.master_acdc.billing.application.port.IssueInvoiceUseCase;
 import com.codeja.master_acdc.billing.infrastructure.adapters.in.messaging.BillingCheckoutFailureHandling;
+import com.codeja.master_acdc.billing.infrastructure.adapters.in.messaging.BillingRetryPolicyChecks;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -133,42 +134,97 @@ class BillingDeadLettersIT extends IntegrationTest {
   }
 
   @Test
-  @DisplayName("DLT no confirmado impide adelantar el offset")
-  void should_not_advance_offset_when_dlt_does_not_confirm() throws Exception {
+  @DisplayName("Veneno y caída del destino de fallos no pierden comandos")
+  void should_keep_poison_until_dlt_confirms_when_dlt_does_not_confirm() throws Exception {
+    BillingRetryPolicyChecks.assertRetryPolicy();
+    Before before = before();
     UUID sagaId = UUID.randomUUID();
     deleteDlt();
+    RecordMetadata poison;
     try {
-      RecordMetadata poison = kafka().send(sagaId.toString(), "{veneno");
-      kafka()
-          .send(
-              sagaId.toString(),
-              BillingCheckoutKafka.issueInvoice(
-                  UUID.randomUUID(), sagaId, UUID.randomUUID(), "25.30", "COP"));
-
-      Awaitility.await()
-          .atMost(Duration.ofSeconds(30))
-          .untilAsserted(
-              () ->
-                  assertThat(
-                          billingFailures.recoveryFailures(
-                              GROUP,
-                              BillingCheckoutKafka.COMMANDS,
-                              poison.partition(),
-                              poison.offset()))
-                      .isGreaterThanOrEqualTo(2));
-      assertThat(committedOffset(poison.partition()).orElse(-1L))
-          .as("el offset confirmado no puede adelantar el mensaje veneno")
-          .isIn(-1L, poison.offset());
-      assertThat(invoices(sagaId)).isZero();
-      assertThat(replies(sagaId)).isZero();
+      poison = assertPoisonPending(sagaId);
     } finally {
       createDlt();
     }
 
-    assertThat(kafka().deadLetters(sagaId, 1)).hasSize(1);
+    assertDeadLetter(sagaId, poison);
     awaitProjectionConsumers();
-    assertThat(invoices(sagaId)).isEqualTo(1);
-    assertThat(replies(sagaId)).isEqualTo(1);
+    assertThat(committedOffset(poison.partition()).orElse(-1L))
+        .as("solo avanza tras conservar el veneno en el DLT")
+        .isGreaterThan(poison.offset());
+    assertNoBusinessEffects(sagaId, before);
+  }
+
+  private RecordMetadata assertPoisonPending(UUID sagaId) throws Exception {
+    RecordMetadata poison = kafka().send(sagaId.toString(), "{veneno");
+    kafka()
+        .send(
+            sagaId.toString(),
+            BillingCheckoutKafka.issueInvoice(
+                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "25.30", "COP"));
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(30))
+        .untilAsserted(
+            () ->
+                assertThat(
+                        billingFailures.recoveryFailures(
+                            GROUP,
+                            BillingCheckoutKafka.COMMANDS,
+                            poison.partition(),
+                            poison.offset()))
+                    .isGreaterThanOrEqualTo(2));
+    assertThat(committedOffset(poison.partition()).orElse(-1L))
+        .as("el offset confirmado no puede adelantar el mensaje veneno")
+        .isIn(-1L, poison.offset());
+    assertThat(invoices(sagaId)).isZero();
+    assertThat(replies(sagaId)).isZero();
+    return poison;
+  }
+
+  private void assertDeadLetter(UUID sagaId, RecordMetadata poison) throws Exception {
+    ConsumerRecord<String, String> deadLetter =
+        kafka().records(BillingCheckoutKafka.DLT, sagaId.toString(), 1).getFirst();
+    assertThat(deadLetter.key()).isEqualTo(sagaId.toString());
+    assertThat(deadLetter.value()).isEqualTo("{veneno");
+    assertThat(deadLetter.partition()).isEqualTo(poison.partition());
+    assertThat(originalHeader(deadLetter, "kafka_dlt-original-topic"))
+        .isEqualTo(BillingCheckoutKafka.COMMANDS);
+    assertThat(intHeader(deadLetter, "kafka_dlt-original-partition")).isEqualTo(poison.partition());
+    assertThat(longHeader(deadLetter, "kafka_dlt-original-offset")).isEqualTo(poison.offset());
+  }
+
+  private static int intHeader(ConsumerRecord<String, String> record, String name) {
+    return java.nio.ByteBuffer.wrap(record.headers().lastHeader(name).value()).getInt();
+  }
+
+  private static long longHeader(ConsumerRecord<String, String> record, String name) {
+    return java.nio.ByteBuffer.wrap(record.headers().lastHeader(name).value()).getLong();
+  }
+
+  private void assertNoBusinessEffects(UUID sagaId, Before before) {
+    assertThat(invoices(sagaId)).isZero();
+    assertThat(replies(sagaId)).isZero();
+    assertThat(orders()).isEqualTo(before.orders());
+    assertThat(stock()).isEqualTo(before.stock());
+    assertThat(money()).isEqualTo(before.money());
+  }
+
+  private Before before() {
+    return new Before(orders(), stock(), money());
+  }
+
+  private record Before(long orders, long stock, long money) {}
+
+  private long orders() {
+    return jdbc.queryForObject("select count(*) from orders", Long.class);
+  }
+
+  private long stock() {
+    return jdbc.queryForObject("select count(*) from stock", Long.class);
+  }
+
+  private long money() {
+    return jdbc.queryForObject("select count(*) from checkout_command_outbox", Long.class);
   }
 
   private long infrastructureAttempts() {
