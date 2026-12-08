@@ -111,15 +111,14 @@ IssueInvoice e InvoiceIssued SHALL tener contratos v1 y ejemplos verificables, s
 - **THEN** la frontera rechaza el mensaje como anomalía, sin factura ni respuesta de negocio y sin alterar pedido, stock o dinero
 - **AND** la comprobación de contratos detecta campos ausentes, null, versión fraccionaria, ejemplo ausente e importe fuera de rango sin necesitar infraestructura
 
-### Requirement: Canal de Facturación con responsabilidades explícitas
+### Requirement: Canal de Facturación con productor activo
 
-Facturación SHALL declarar billing.checkout-commands y su DLT, consumir con billing-checkout y responder por ordering.checkout-replies, propiedad de Pedidos. SHALL usar clave sagaId, seis particiones y canales sin compactación; los comandos retienen siete días sin límite por tamaño. SHALL conservar la política común de fallos y distinguir disponibilidad del participante de activación de la SAGA.
+Facturación SHALL declarar `billing.checkout-commands` y su DLT, consumir con `billing-checkout` y responder por `ordering.checkout-replies`, propiedad de Pedidos. Pedidos SHALL producir `IssueInvoice` hacia ese canal con clave sagaId e interpretar `InvoiceIssued`. SHALL usar clave sagaId, seis particiones y canales sin compactación; los comandos retienen siete días sin límite por tamaño. SHALL conservar la política común de fallos.
 
-#### Scenario: Canal de factura queda preparado sin productor de comandos activo
-- **WHEN** se despliega el participante de Facturación
-- **THEN** existen billing.checkout-commands y billing.checkout-commands-dlt con seis particiones, sin compactación, y comandos con retención de siete días sin límite por tamaño
-- **AND** consume con billing-checkout desde earliest, sin auto-commit ni autocreación; Pedidos sigue declarando respuestas y su DLT
-- **AND** la documentación distingue al participante activo del futuro productor de IssueInvoice y no anuncia que el coordinador ya interpreta InvoiceIssued
+#### Scenario: Canal de factura con productor de comandos activo
+- **WHEN** se despliega el coordinador y el participante de Facturación activos
+- **THEN** existen `billing.checkout-commands` y `billing.checkout-commands-dlt` con seis particiones, sin compactación, y comandos con retención de siete días sin límite por tamaño
+- **AND** Pedidos produce `IssueInvoice` con clave sagaId y el coordinador interpreta `InvoiceIssued`; Facturación consume con `billing-checkout` desde earliest, sin auto-commit ni autocreación, y Pedidos sigue declarando respuestas y su DLT
 
 #### Scenario: Veneno y caída del destino de fallos no pierden comandos
 - **WHEN** llega un comando inválido o incompatible y su destino de fallos no confirma la conservación

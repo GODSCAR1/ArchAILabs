@@ -194,29 +194,9 @@ step SHALL admitir CHECKOUT_STARTED, STOCK_RESERVED, STOCK_REJECTED, PAYMENT_CAP
 - **THEN** los eventos distinguen inicio, reintento automático, atasco, relanzamiento y PAYMENT_REFUNDED o STOCK_RELEASED
 - **AND** cada paso conserva su estado posterior y motivo original sin afirmar que se confirmó un efecto antes de recibir su respuesta
 
-### Requirement: Consumidores compatibles antes del productor
-
-El consumidor de detalle SHALL interpretar progreso v1 y v2. Resumen, ventas diarias y ventas de Catálogo SHALL aceptar ambas versiones del progreso sin modificar su contenido ni enviarlas al DLT. Los demás tipos y versiones SHALL conservar sus validaciones. La compatibilidad SHALL demostrarse antes de activar el productor v2, sin consultas al productor ni cambios de stock.
-
-#### Scenario: Cuatro consumidores aceptan el progreso aditivo
-- **WHEN** los cuatro consumidores reciben el ejemplo nuevo, también con campos adicionales y duplicado
-- **THEN** detalle conserva historia y progreso una sola vez; resumen, ventas diarias y ventas de Catálogo permanecen idénticos
-- **AND** ninguno envía el evento válido al DLT y pedido y stock no cambian por consumirlo
-
-#### Scenario: Cuatro consumidores aceptan progreso v2 sin activar su productor
-- **WHEN** los cuatro consumidores reciben fixtures contractuales v2, duplicados, con campos adicionales y mezclados con v1
-- **THEN** detalle conserva cada hecho una vez y ordena el último progreso por sagaVersion y stepIndex, sin retroceder por recibir un v1 antiguo
-- **AND** resumen, ventas diarias y ventas de Catálogo no cambian; ningún progreso válido acaba en el DLT, ni se consulta al productor ni se modifica pedido, stock o dinero
-- **AND** las compras reales de esta entrega siguen produciendo exclusivamente progreso v1 y ningún comando de factura
-
-#### Scenario: Versiones no soportadas conservan el rechazo previo
-- **WHEN** llega progreso con version 99 o un evento de ciclo de vida con version 2
-- **THEN** los consumidores lo conservan como rechazado sin admitir genéricamente nuevas versiones
-- **AND** pedido, stock, dinero y vistas permanecen sin cambios
-
 ### Requirement: Progreso v2 preparado para emisión de factura
 
-OrderCheckoutProgressed v2 SHALL conservar sobre y orden de progreso v1, añadiendo ISSUING_INVOICE y los pasos INVOICE_REQUESTED, INVOICE_RETRY_WARNING e INVOICE_ISSUED. La espera SHALL exigir plazo y no llevar motivo ni compensación. Los reintentos de factura SHALL admitir más de tres, sin ampliar el presupuesto de compensación. v1 SHALL permanecer intacto y el productor SHALL seguir emitiendo v1 en esta entrega.
+OrderCheckoutProgressed v2 SHALL conservar sobre y orden de progreso v1, añadiendo ISSUING_INVOICE y los pasos INVOICE_REQUESTED, INVOICE_RETRY_WARNING e INVOICE_ISSUED. La espera SHALL exigir plazo y no llevar motivo ni compensación. Los reintentos de factura SHALL admitir más de tres, sin ampliar el presupuesto de compensación. v1 SHALL permanecer intacto y el productor SHALL pasar a emitir v2 en esta entrega.
 
 #### Scenario: Progreso v2 representa solicitud aviso y factura emitida
 - **WHEN** se valida el contrato v2 y ejemplos de solicitud, aviso y emisión
@@ -233,3 +213,22 @@ OrderCheckoutProgressed v2 SHALL conservar sobre y orden de progreso v1, añadie
 - **WHEN** v2 tiene vocabulario desconocido, reintentos negativos o fraccionarios, espera sin plazo, aviso sin tres vencimientos, emisión con plazo o motivo de compensación en una emisión
 - **THEN** la validación identifica la incompatibilidad y el consumidor de detalle conserva el mensaje como rechazado
 - **AND** pedido, stock, dinero y vistas permanecen sin cambios por ese rechazo
+
+### Requirement: Consumidores compatibles con progreso v1 y v2 activo
+
+El consumidor de detalle SHALL interpretar progreso v1 y v2. Resumen, ventas diarias y ventas de Catálogo SHALL aceptar ambas versiones del progreso sin modificar su contenido ni enviarlas al DLT. Los demás tipos y versiones SHALL conservar sus validaciones. El productor v2 SHALL estar activo para las compras reales.
+
+#### Scenario: Cuatro consumidores aceptan el progreso aditivo
+- **WHEN** los cuatro consumidores reciben el ejemplo nuevo, también con campos adicionales y duplicado
+- **THEN** detalle conserva historia y progreso una sola vez; resumen, ventas diarias y ventas de Catálogo permanecen idénticos
+- **AND** ninguno envía el evento válido al DLT y pedido y stock no cambian por consumirlo
+
+#### Scenario: Cuatro consumidores aceptan progreso v2 del productor activo
+- **WHEN** los cuatro consumidores reciben progreso v2 real del productor activo, duplicados, con campos adicionales y mezclados con v1
+- **THEN** detalle conserva cada hecho una vez y ordena el último progreso por sagaVersion y stepIndex, sin retroceder por recibir un v1 antiguo
+- **AND** resumen, ventas diarias y ventas de Catálogo no cambian; ningún progreso válido acaba en el DLT, ni se consulta al productor ni se modifica pedido, stock o dinero
+
+#### Scenario: Versiones no soportadas conservan el rechazo previo
+- **WHEN** llega progreso con version 99 o un evento de ciclo de vida con version 2
+- **THEN** los consumidores lo conservan como rechazado sin admitir genéricamente nuevas versiones
+- **AND** pedido, stock, dinero y vistas permanecen sin cambios

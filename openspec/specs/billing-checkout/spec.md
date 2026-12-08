@@ -40,9 +40,9 @@ Facturación SHALL confirmar conjuntamente factura y respuesta durable. Un fallo
 - **THEN** queda una sola factura y cada recepción finalmente confirmada tiene una respuesta con la misma factura y fecha
 - **AND** una contención transitoria no es rechazo de negocio ni deja respuesta parcial; pedido y stock no cambian
 
-### Requirement: Participante recuperable sin activar el checkout
+### Requirement: Participante activo en el checkout
 
-Facturación SHALL recibir comandos y publicar respuestas por sus canales contractuales, sin llamar en memoria al coordinador. Las respuestas pendientes SHALL sobrevivir a reinicios y publicarse al menos una vez conservando identidad y contenido al reenviarse. Incorporar el participante SHALL no generar comandos de factura desde las compras actuales ni cambiar su resultado.
+Facturación SHALL recibir comandos y publicar respuestas por sus canales contractuales, sin llamar en memoria al coordinador. Las respuestas pendientes SHALL sobrevivir a reinicios y publicarse al menos una vez conservando identidad y contenido al reenviarse. Una compra real SHALL solicitar la factura y Facturación SHALL emitirla una sola vez, sin cambiar pedido, stock ni dinero.
 
 #### Scenario: Respuesta pendiente sobrevive al reinicio
 - **GIVEN** una factura y su respuesta confirmadas pero sin publicación confirmada
@@ -55,7 +55,7 @@ Facturación SHALL recibir comandos y publicar respuestas por sus canales contra
 - **THEN** sigue pendiente y puede reenviarse idéntica; no se pierde la respuesta ni se emite otra factura
 - **AND** pedido y stock permanecen sin cambios
 
-#### Scenario: Participante instalado conserva el checkout anterior
-- **WHEN** una compra actual reserva y cobra con el participante de Facturación instalado
-- **THEN** sigue terminando COMPLETED con pedido PAID como antes, sin solicitar ni emitir factura para esa compra
-- **AND** conserva sus efectos previos de stock y dinero y produce progreso v1, no v2
+#### Scenario: Compra real solicita y emite la factura
+- **WHEN** una compra real acepta el cobro y el coordinador solicita la factura
+- **THEN** Facturación emite una factura simulada correlacionada con la compra y responde `InvoiceIssued`, sin recalcular el importe
+- **AND** la compra termina COMPLETED con el pedido PAID y una única factura; pedido, stock y dinero conservan los efectos del flujo existente
