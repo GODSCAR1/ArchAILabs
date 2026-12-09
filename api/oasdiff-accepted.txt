@@ -1,5 +1,3 @@
-# Lab S22, ADR 0021 §9 y adaptación 4: cambio incompatible aprobado por Oscar (change expose-checkout-saga-api).
-# Solo la retirada de POST /api/orders/{id}/confirmation y de la respuesta 201 de POST /api/orders (pasa a 202).
-# Una línea por cambio, con el texto de oasdiff. Eliminar estas aceptaciones cuando main incorpore el cambio.
-POST /api/orders removed the success response with the status '201'
-POST /api/orders/{id}/confirmation api path removed without deprecation
+# Lab S24 paso 11: cambios incompatibles del contrato HTTP aceptados por una persona frente a origin/main.
+# Una línea por cambio, con el texto de oasdiff (por ejemplo: PUT /ruta api path removed without deprecation).
+# Se retira la línea cuando main ya tiene el cambio. Hoy no hay ninguno.
