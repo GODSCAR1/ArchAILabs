@@ -125,6 +125,41 @@ class ProductSalesViewIdempotencyIT extends IntegrationTest {
     assertThat(document.appliedEvents()).containsExactly(eventId);
   }
 
+  @Test
+  @DisplayName("Rechazo duplicado libera una sola vez")
+  void should_release_once_when_same_rejection_is_projected_from_two_threads() throws Exception {
+    UUID productId = UUID.randomUUID();
+    UUID eventId = UUID.randomUUID();
+    mongo.save(new ProductSalesDocument(productId, 3, 2, OCCURRED_AT, List.of()));
+    ProductSalesViewMongoAdapter adapter = new ProductSalesViewMongoAdapter(mongo);
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      CountDownLatch start = new CountDownLatch(1);
+      List<Future<Integer>> results =
+          IntStream.range(0, 2)
+              .mapToObj(
+                  ignored ->
+                      executor.submit(
+                          () -> {
+                            start.await();
+                            adapter.releaseReservation(productId, 2, eventId, OCCURRED_AT);
+                            return 0;
+                          }))
+              .toList();
+      start.countDown();
+      for (Future<Integer> result : results) {
+        result.get(10, TimeUnit.SECONDS);
+      }
+    } finally {
+      executor.shutdownNow();
+    }
+
+    ProductSalesDocument document = document(productId);
+    assertThat(document.unitsSold()).isEqualTo(3);
+    assertThat(document.reserved()).isZero();
+    assertThat(document.appliedEvents()).containsExactly(eventId);
+  }
+
   private ProductSalesDocument document(UUID productId) {
     return mongo.findById(productId, ProductSalesDocument.class);
   }

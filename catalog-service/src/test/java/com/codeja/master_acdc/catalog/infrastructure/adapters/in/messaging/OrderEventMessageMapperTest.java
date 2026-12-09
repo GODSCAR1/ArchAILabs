@@ -105,6 +105,21 @@ class OrderEventMessageMapperTest {
   }
 
   @Test
+  @DisplayName("El rechazo libera la reserva de la vista")
+  void should_map_release_when_order_rejected_arrives() {
+    Optional<ProjectOrderEventCommand> command = map(message("OrderRejected", 1, "PENDING"));
+
+    assertThat(command)
+        .get()
+        .extracting(ProjectOrderEventCommand::action)
+        .isEqualTo(SalesAction.RELEASE);
+    assertThat(command.get().lines())
+        .containsExactly(
+            new ProjectOrderEventCommand.Line(PRODUCT_ID, 2),
+            new ProjectOrderEventCommand.Line(OTHER_PRODUCT_ID, 1));
+  }
+
+  @Test
   @DisplayName("Un tipo desconocido no cambia la vista")
   void should_ignore_when_event_type_is_unknown() {
     assertThat(map(message("OrderImported", 1, null))).isEmpty();
@@ -114,6 +129,29 @@ class OrderEventMessageMapperTest {
   @DisplayName("Versión de contrato distinta de 1 va al topic de fallos sin reintentos")
   void should_reject_when_contract_version_is_not_one() {
     assertThatThrownBy(() -> map(message("OrderPlaced", 99, null)))
+        .isInstanceOf(OrderEventRejectedException.class);
+  }
+
+  @Test
+  @DisplayName("Catálogo acepta e ignora el progreso v2")
+  void should_ignore_progress_when_contract_version_is_two() {
+    OrderEventMessage progress =
+        new OrderEventMessage(
+            EVENT_ID,
+            "OrderCheckoutProgressed",
+            2,
+            OCCURRED_AT,
+            UUID.randomUUID(),
+            2,
+            new Payload(null, "PAID", List.of()));
+
+    assertThat(map(progress)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("Versión de contrato distinta de 1 va al topic de fallos sin reintentos")
+  void should_reject_lifecycle_when_contract_version_is_two() {
+    assertThatThrownBy(() -> map(message("OrderConfirmed", 2, null)))
         .isInstanceOf(OrderEventRejectedException.class);
   }
 

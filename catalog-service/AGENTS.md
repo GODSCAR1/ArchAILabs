@@ -40,6 +40,8 @@ mide con el aviso de `Rule violated` y no cambies el umbral.
 - Los fallos permanentes (JSON inválido, `version` distinta de 1 y `fromStatus` no soportado) no se
   reintentan y van a `ordering.order-events-dlt`; los transitorios se reintentan sin límite, con
   espera exponencial de hasta 30 s y nunca van al topic de fallos (misma política que stock).
+  Única excepción de versión: `OrderCheckoutProgressed` v1 y v2 se aceptan y se ignoran sin tocar
+  la vista (ADR 0022); cualquier otro tipo con `version` distinta de 1 sigue siendo permanente.
 - La consulta de más vendidos lee solo la vista `product_sales_view`: no consulta pedidos ni usa el
   stock para decidir.
 

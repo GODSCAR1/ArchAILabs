@@ -13,17 +13,24 @@ final class OrderEventMessageMapper {
   private OrderEventMessageMapper() {}
 
   static Optional<ProjectOrderEventCommand> toCommand(OrderEventMessage message) {
-    if (message.version() != SUPPORTED_VERSION) {
-      throw new OrderEventRejectedException("unsupported contract version: " + message.version());
-    }
+    requireSupportedVersion(message);
     return switch (message.type()) {
       case "OrderPlaced" -> Optional.of(command(message, SalesAction.RESERVE));
       case "OrderConfirmed" -> Optional.of(command(message, SalesAction.SELL));
       case "OrderCancelled" -> Optional.of(command(message, cancellationAction(message)));
       case "OrderRefunded" -> Optional.of(command(message, SalesAction.REVERT));
+      case "OrderRejected" -> Optional.of(command(message, SalesAction.RELEASE));
       case "OrderPaymentStarted", "OrderPaymentAbandoned" -> Optional.empty();
       default -> Optional.empty();
     };
+  }
+
+  private static void requireSupportedVersion(OrderEventMessage message) {
+    boolean supportedProgress =
+        "OrderCheckoutProgressed".equals(message.type()) && message.version() == 2;
+    if (message.version() != SUPPORTED_VERSION && !supportedProgress) {
+      throw new OrderEventRejectedException("unsupported contract version: " + message.version());
+    }
   }
 
   private static SalesAction cancellationAction(OrderEventMessage message) {

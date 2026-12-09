@@ -5,16 +5,18 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.jspecify.annotations.Nullable;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 /** Sobre de integración deserializado de {@code ordering.order-events} (ADR 0019). */
 record OrderEventMessage(
     UUID eventId,
     String type,
-    int version,
+    @JsonDeserialize(using = OrderEventVersionDeserializer.class) int version,
     Instant occurredAt,
     UUID orderId,
-    int aggregateVersion,
-    @Nullable Payload payload) {
+    @JsonDeserialize(using = OrderEventVersionDeserializer.class) int aggregateVersion,
+    @JsonDeserialize(using = OrderEventPayloadDeserializer.class) @Nullable JsonNode payload) {
 
   /** Cuerpo del evento: cliente, líneas, estado y el importe fijado de la confirmación. */
   record Payload(

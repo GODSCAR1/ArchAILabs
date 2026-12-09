@@ -20,7 +20,8 @@ class OrderEventMessageContractTest {
           "order-payment-abandoned",
           "order-confirmed",
           "order-cancelled",
-          "order-refunded");
+          "order-refunded",
+          "order-rejected");
   private static final UUID FIRST_PRODUCT = UUID.fromString("a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d");
   private static final UUID SECOND_PRODUCT =
       UUID.fromString("b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e");
@@ -98,11 +99,42 @@ class OrderEventMessageContractTest {
             new ProjectOrderEventCommand.Line(SECOND_PRODUCT, 1));
   }
 
+  @Test
+  @DisplayName("Catálogo acepta el ejemplo de rechazo")
+  void should_map_release_when_canonical_rejection_example_arrives() throws Exception {
+    String withExtras =
+        readText("order-rejected")
+            .replace(
+                "\"aggregateVersion\": 2,", "\"aggregateVersion\": 2, \"traceId\": \"traza-1\",");
+    OrderEventMessage message = json.readValue(withExtras, OrderEventMessage.class);
+
+    ProjectOrderEventCommand command = OrderEventMessageMapper.toCommand(message).orElseThrow();
+
+    assertThat(command.action()).isEqualTo(SalesAction.RELEASE);
+    assertThat(command.lines())
+        .containsExactly(new ProjectOrderEventCommand.Line(FIRST_PRODUCT, 2));
+  }
+
   private OrderEventMessage read(String example) throws Exception {
     try (InputStream stream =
         getClass().getResourceAsStream("/events/" + example + ".v1.example.json")) {
       assertThat(stream).isNotNull();
       return json.readValue(stream, OrderEventMessage.class);
+    }
+  }
+
+  @Test
+  void should_ignore_progress_when_receiving_additive_checkout_contract() throws Exception {
+    var message = read("order-checkout-progressed");
+    assertThat(message.type()).isEqualTo("OrderCheckoutProgressed");
+    assertThat(OrderEventMessageMapper.toCommand(message)).isEmpty();
+  }
+
+  private String readText(String example) throws Exception {
+    try (InputStream stream =
+        getClass().getResourceAsStream("/events/" + example + ".v1.example.json")) {
+      assertThat(stream).isNotNull();
+      return new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
     }
   }
 

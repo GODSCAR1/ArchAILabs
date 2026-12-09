@@ -1,18 +1,19 @@
 package com.codeja.master_acdc.ordering.domain.model;
 
+import com.codeja.master_acdc.ordering.domain.checkout.OrderRejection;
 import com.codeja.master_acdc.ordering.domain.event.OrderCancelled;
 import com.codeja.master_acdc.ordering.domain.event.OrderConfirmed;
 import com.codeja.master_acdc.ordering.domain.event.OrderEvent;
-import com.codeja.master_acdc.ordering.domain.event.OrderPaymentAbandoned;
-import com.codeja.master_acdc.ordering.domain.event.OrderPaymentStarted;
 import com.codeja.master_acdc.ordering.domain.event.OrderPlaced;
 import com.codeja.master_acdc.ordering.domain.event.OrderRefunded;
+import com.codeja.master_acdc.ordering.domain.event.OrderRejected;
 import com.codeja.master_acdc.ordering.domain.exception.DuplicateProductException;
 import com.codeja.master_acdc.ordering.domain.exception.EmptyOrderException;
 import com.codeja.master_acdc.ordering.domain.exception.InvalidOrderException;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotCancellableException;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotConfirmableException;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotRefundableException;
+import com.codeja.master_acdc.ordering.domain.exception.OrderNotRejectableException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -104,8 +105,8 @@ public final class Order {
     return id.hashCode();
   }
 
-  public void cancel(Instant occurredAt) {
-    if (status != OrderStatus.PENDING && status != OrderStatus.PAID) {
+  public void cancel(Instant occurredAt, boolean checkoutStarted) {
+    if (status != OrderStatus.PENDING || checkoutStarted) {
       throw new OrderNotCancellableException(id, status);
     }
     OrderStatus previous = status;
@@ -122,32 +123,28 @@ public final class Order {
     events.add(new OrderRefunded(id, lines, version, occurredAt, previous));
   }
 
-  public void confirm(Instant occurredAt) {
-    validateConfirmation();
-    transitionTo(OrderStatus.PAYING);
-    events.add(new OrderPaymentStarted(id, version, occurredAt));
-  }
-
-  public void validateConfirmation() {
+  /** Confirmación directa desde PENDING, con el importe fijado por la compra orquestada. */
+  public void confirmCheckout(Instant occurredAt, BigDecimal fixedAmount) {
     if (status != OrderStatus.PENDING) {
       throw new OrderNotConfirmableException(id);
     }
-  }
-
-  public void registerPayment(Instant occurredAt, BigDecimal fixedAmount) {
-    if (status != OrderStatus.PAYING) {
-      throw new OrderNotConfirmableException(id);
-    }
     transitionTo(OrderStatus.PAID);
-    events.add(new OrderConfirmed(id, lines, version, occurredAt, fixedAmount));
+    events.add(
+        new OrderConfirmed(
+            id,
+            lines,
+            version,
+            occurredAt,
+            new OrderConfirmation(fixedAmount, OrderStatus.PENDING)));
   }
 
-  public void abandonPayment(Instant occurredAt) {
-    if (status != OrderStatus.PAYING) {
-      throw new OrderNotConfirmableException(id);
+  /** Rechazo local desde PENDING; el motivo e identidad viven en la compra. */
+  public void rejectCheckout(Instant occurredAt, OrderRejection rejection) {
+    if (status != OrderStatus.PENDING) {
+      throw new OrderNotRejectableException(id);
     }
-    transitionTo(OrderStatus.PENDING);
-    events.add(new OrderPaymentAbandoned(id, version, occurredAt));
+    transitionTo(OrderStatus.REJECTED);
+    events.add(new OrderRejected(id, lines, version, occurredAt, rejection));
   }
 
   private void transitionTo(OrderStatus next) {

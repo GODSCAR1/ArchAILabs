@@ -285,6 +285,67 @@ class GatewayProxyIT extends IntegrationTest {
   }
 
   @Test
+  @DisplayName("Aceptación de compra conserva Location y ETag")
+  void should_preserve_acceptance_when_ordering_accepts_checkout() throws Exception {
+    var id = java.util.UUID.randomUUID();
+    var location = "/api/orders/" + id;
+    var body =
+        """
+        {"id":"%s","status":"PENDING","lines":[{"productId":"A01","quantity":2}]}
+        """
+            .formatted(id);
+    ORDERING.stubFor(
+        any(urlPathEqualTo("/api/orders"))
+            .willReturn(
+                aResponse()
+                    .withStatus(202)
+                    .withHeader("Content-Type", "application/json")
+                    .withHeader("Location", location)
+                    .withHeader("ETag", "\"1\"")
+                    .withBody(body)));
+    var token = token();
+    var response = sendWithToken("POST", "/api/orders", "body", token);
+    assertThat(response.statusCode()).isEqualTo(202);
+    assertThat(response.body()).isEqualTo(body);
+    assertThat(response.headers().firstValue("Location")).hasValue(location);
+    assertThat(response.headers().firstValue("ETag")).hasValue("\"1\"");
+    ORDERING.verify(
+        1,
+        postRequestedFor(urlPathEqualTo("/api/orders"))
+            .withHeader("Authorization", equalTo("Bearer " + token)));
+  }
+
+  @Test
+  @DisplayName("Confirmación retirada conserva el rechazo de Pedidos")
+  void should_preserve_not_found_when_retired_confirmation_is_proxied() throws Exception {
+    var path = "/api/orders/" + java.util.UUID.randomUUID() + "/confirmation";
+    var body = "{\"type\":\"about:blank\",\"title\":\"Not Found\",\"status\":404}";
+    ORDERING.stubFor(
+        any(urlPathEqualTo(path))
+            .willReturn(
+                aResponse()
+                    .withStatus(404)
+                    .withHeader("Content-Type", "application/problem+json")
+                    .withBody(body)));
+    var token = token();
+    var response = sendWithToken("POST", path, "", token);
+    assertThat(response.statusCode()).isEqualTo(404);
+    assertThat(response.body()).isEqualTo(body);
+    assertThat(response.headers().firstValue("Content-Type")).hasValue("application/problem+json");
+    ORDERING.verify(
+        1,
+        postRequestedFor(urlPathEqualTo(path))
+            .withHeader("Authorization", equalTo("Bearer " + token)));
+    ORDERING.resetRequests();
+    var anonymous = send("POST", path, "", false);
+    assertThat(anonymous.statusCode()).isEqualTo(401);
+    assertThat(anonymous.body()).contains("https://api.master-acdc.dev/problems/unauthorized");
+    assertThat(anonymous.headers().firstValue("WWW-Authenticate"))
+        .hasValueSatisfying(value -> assertThat(value).startsWith("Bearer"));
+    ORDERING.verify(0, postRequestedFor(urlPathEqualTo(path)));
+  }
+
+  @Test
   @DisplayName("Petición 61 del mismo sujeto se limita")
   void should_limit_order_when_subject_exhausts_bucket() throws Exception {
     ORDERING.stubFor(any(urlPathEqualTo("/api/orders")).willReturn(aResponse().withStatus(201)));

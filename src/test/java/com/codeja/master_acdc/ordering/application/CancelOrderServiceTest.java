@@ -10,16 +10,25 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.codeja.master_acdc.ordering.application.port.CancelOrderCommand;
+import com.codeja.master_acdc.ordering.domain.checkout.CheckoutData;
+import com.codeja.master_acdc.ordering.domain.checkout.CheckoutPolicy;
+import com.codeja.master_acdc.ordering.domain.checkout.CheckoutSaga;
+import com.codeja.master_acdc.ordering.domain.checkout.StoredCheckoutSaga;
 import com.codeja.master_acdc.ordering.domain.event.OrderCancelled;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotCancellableException;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotFoundException;
 import com.codeja.master_acdc.ordering.domain.model.Order;
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
 import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
+import com.codeja.master_acdc.ordering.domain.port.CheckoutSagaStore;
 import com.codeja.master_acdc.ordering.domain.port.OrderRepository;
 import com.codeja.master_acdc.ordering.domain.port.PublishOrderEvents;
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.util.Currency;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -33,8 +42,9 @@ class CancelOrderServiceTest {
 
   private final OrderRepository orderRepository = mock(OrderRepository.class);
   private final PublishOrderEvents publisher = mock(PublishOrderEvents.class);
+  private final CheckoutSagaStore checkout = mock(CheckoutSagaStore.class);
   private final CancelOrderService service =
-      new CancelOrderService(orderRepository, publisher, CLOCK);
+      new CancelOrderService(orderRepository, publisher, CLOCK, checkout);
 
   @Test
   void should_cancel_and_publish_when_order_pending() {
@@ -62,6 +72,7 @@ class CancelOrderServiceTest {
         .isInstanceOf(OrderNotFoundException.class);
     then(publisher).should(never()).publish(any());
     then(orderRepository).should(never()).cancelIfCancelable(any(), any(), anyInt());
+    verifyNoInteractions(checkout);
   }
 
   @Test
@@ -98,5 +109,55 @@ class CancelOrderServiceTest {
     assertThatThrownBy(() -> service.cancel(new CancelOrderCommand(ORDER_ID, CUSTOMER_ID)))
         .isInstanceOf(OrderNotFoundException.class);
     then(publisher).shouldHaveNoInteractions();
+    verifyNoInteractions(checkout);
+  }
+
+  @Test
+  void should_reject_without_writes_when_pending_order_has_checkout() {
+    Order pending =
+        Order.restore(ORDER_ID, CUSTOMER_ID, OrderStatus.PENDING, List.of(new OrderLine(A, 3)), 1);
+    given(orderRepository.findByIdAndCustomerId(ORDER_ID, CUSTOMER_ID))
+        .willReturn(Optional.of(pending));
+    var saga =
+        CheckoutSaga.place(
+            new CheckoutData(
+                ORDER_ID, ORDER_ID, pending.lines(), BigDecimal.TEN, Currency.getInstance("COP")),
+            new CheckoutPolicy(
+                Duration.ofSeconds(10),
+                Duration.ofSeconds(30),
+                Duration.ofSeconds(30),
+                Duration.ofSeconds(10),
+                Duration.ofSeconds(30)),
+            NOW);
+    given(checkout.loadByOrderId(ORDER_ID))
+        .willReturn(Optional.of(new StoredCheckoutSaga(saga, 1)));
+    var before = saga.snapshot();
+
+    assertThatThrownBy(() -> service.cancel(new CancelOrderCommand(ORDER_ID, CUSTOMER_ID)))
+        .isInstanceOf(OrderNotCancellableException.class);
+    assertThat(pending.status()).isEqualTo(OrderStatus.PENDING);
+    assertThat(pending.version()).isEqualTo(1);
+    assertThat(pending.pullEvents()).isEmpty();
+    assertThat(saga.snapshot()).isEqualTo(before);
+    then(orderRepository).should(never()).cancelIfCancelable(any(), any(), anyInt());
+    verifyNoInteractions(publisher);
+  }
+
+  @Test
+  void should_fail_closed_when_checkout_storage_is_unavailable() {
+    Order pending =
+        Order.restore(ORDER_ID, CUSTOMER_ID, OrderStatus.PENDING, List.of(new OrderLine(A, 3)), 1);
+    given(orderRepository.findByIdAndCustomerId(ORDER_ID, CUSTOMER_ID))
+        .willReturn(Optional.of(pending));
+    given(checkout.loadByOrderId(ORDER_ID))
+        .willThrow(new IllegalStateException("storage unavailable"));
+
+    assertThatThrownBy(() -> service.cancel(new CancelOrderCommand(ORDER_ID, CUSTOMER_ID)))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("storage unavailable");
+    assertThat(pending.status()).isEqualTo(OrderStatus.PENDING);
+    assertThat(pending.version()).isEqualTo(1);
+    then(orderRepository).should(never()).cancelIfCancelable(any(), any(), anyInt());
+    verifyNoInteractions(publisher);
   }
 }

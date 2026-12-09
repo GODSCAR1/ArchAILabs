@@ -2,7 +2,6 @@ package com.codeja.master_acdc.inventory;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.codeja.master_acdc.IntegrationTest;
 import com.codeja.master_acdc.inventory.api.InventoryFacade;
 import com.codeja.master_acdc.inventory.domain.model.StockBalance;
 import com.codeja.master_acdc.inventory.domain.model.StockLine;
@@ -17,7 +16,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-class InventoryStockOutboxIT extends IntegrationTest {
+class InventoryStockOutboxIT extends InventoryReservationTestSupport {
   private static final UUID A = UUID.fromString("11111111-1111-1111-1111-111111111111");
   private static final UUID B = UUID.fromString("22222222-2222-2222-2222-222222222222");
 
@@ -31,7 +30,7 @@ class InventoryStockOutboxIT extends IntegrationTest {
   void should_record_stock_and_version_when_order_reservation_is_applied() {
     insert(A, 10, 4);
 
-    inventory.reserve(List.of(new StockLine(A, 3)));
+    reserve(List.of(new StockLine(A, 3)));
 
     assertStock(A, 7, 5);
     assertEvent(A, 7, 5);
@@ -91,7 +90,7 @@ class InventoryStockOutboxIT extends IntegrationTest {
     insert(A, 10, 1);
     insert(B, 20, 1);
 
-    inventory.reserve(List.of(new StockLine(A, 3), new StockLine(B, 5)));
+    reserve(List.of(new StockLine(A, 3), new StockLine(B, 5)));
 
     assertStock(A, 7, 2);
     assertStock(B, 15, 2);

@@ -1,0 +1,18 @@
+{
+  "eventId": "3bbf34f2-a3b8-48e3-9a48-447c406e78b2",
+  "type": "OrderCheckoutProgressed",
+  "version": 1,
+  "occurredAt": "2026-12-07T10:15:30Z",
+  "orderId": "1f0a0fbb-2f6a-4b6e-9b42-6f6c2b8f5c11",
+  "aggregateVersion": 1,
+  "payload": {
+    "sagaId": "713be12a-bf25-40d8-9297-309c3f670932",
+    "sagaVersion": 7,
+    "stepIndex": 0,
+    "step": "COMPENSATION_STUCK",
+    "state": "COMPENSATION_STUCK",
+    "retries": 3,
+    "reason": "PAYMENT_TIMEOUT",
+    "compensationStep": "REFUND_PAYMENT"
+  }
+}

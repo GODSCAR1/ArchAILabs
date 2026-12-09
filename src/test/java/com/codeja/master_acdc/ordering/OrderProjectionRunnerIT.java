@@ -241,7 +241,13 @@ class OrderProjectionRunnerIT extends OrderProjectionTestSupport {
       publishRawOrderPlaced(0, sentinel, AT.plusSeconds(1));
 
       assertThat(awaitDlt(id.toString(), Duration.ofSeconds(2))).isEmpty();
-      assertThat(mongo.findById(id, Document.class, collection)).isNull();
+      if ("order_details".equals(collection)) {
+        var skeleton = mongo.findById(id, Document.class, collection);
+        assertThat(skeleton).isNotNull().containsEntry("snapshotComplete", false);
+        assertThat(skeleton.getList("eventHistory", Document.class)).hasSize(1);
+      } else {
+        assertThat(mongo.findById(id, Document.class, collection)).isNull();
+      }
       assertThat(mongo.findById(sentinel, Document.class, collection)).isNull();
       assertThat(jdbc.queryForList("select * from orders")).isEqualTo(ordersBefore);
       assertThat(jdbc.queryForObject("select available from stock", Integer.class))
@@ -277,7 +283,13 @@ class OrderProjectionRunnerIT extends OrderProjectionTestSupport {
     assertThat(awaitDlt(sentinel.toString(), Duration.ofSeconds(2))).isEmpty();
 
     awaitComplete(sentinel, failingCollection);
-    assertThat(mongo.findById(id, Document.class, failingCollection)).isNull();
+    if ("order_details".equals(failingCollection)) {
+      var skeleton = mongo.findById(id, Document.class, failingCollection);
+      assertThat(skeleton).isNotNull().containsEntry("snapshotComplete", false);
+      assertThat(skeleton.getList("eventHistory", Document.class)).hasSize(1);
+    } else {
+      assertThat(mongo.findById(id, Document.class, failingCollection)).isNull();
+    }
     awaitComplete(id, otherCollection);
     awaitComplete(sentinel, otherCollection);
     assertThat(jdbc.queryForList("select * from orders")).isEqualTo(ordersBefore);

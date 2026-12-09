@@ -3,10 +3,8 @@ package com.codeja.master_acdc.inventory.infrastructure.config;
 import com.codeja.master_acdc.inventory.api.InventoryFacade;
 import com.codeja.master_acdc.inventory.application.ReleaseStockService;
 import com.codeja.master_acdc.inventory.application.ReserveProductStockService;
-import com.codeja.master_acdc.inventory.application.ReserveStockService;
 import com.codeja.master_acdc.inventory.application.port.ReleaseStockUseCase;
 import com.codeja.master_acdc.inventory.application.port.ReserveProductStockUseCase;
-import com.codeja.master_acdc.inventory.application.port.ReserveStockUseCase;
 import com.codeja.master_acdc.inventory.domain.port.StockRepository;
 import com.codeja.master_acdc.inventory.domain.port.StockReservationRepository;
 import com.codeja.master_acdc.inventory.infrastructure.adapters.in.web.AuthorizedReserveProductStockUseCase;
@@ -32,11 +30,6 @@ public class InventoryConfiguration {
   }
 
   @Bean
-  public ReserveStockUseCase reserveStockUseCase(StockRepository stockRepository) {
-    return new ReserveStockService(stockRepository);
-  }
-
-  @Bean
   public ReserveProductStockUseCase reserveProductStockUseCase(
       StockReservationRepository stockRepository, PlatformTransactionManager transactionManager) {
     ReserveProductStockService delegate = new ReserveProductStockService(stockRepository);
@@ -48,16 +41,15 @@ public class InventoryConfiguration {
   }
 
   @Bean
-  public ReleaseStockUseCase releaseStockUseCase(StockRepository stockRepository) {
-    return new ReleaseStockService(stockRepository);
+  public ReleaseStockUseCase releaseStockUseCase(
+      StockRepository stockRepository, PlatformTransactionManager transactionManager) {
+    ReleaseStockUseCase delegate = new ReleaseStockService(stockRepository);
+    TransactionTemplate transactions = new TransactionTemplate(transactionManager);
+    return lines -> transactions.executeWithoutResult(status -> delegate.release(lines));
   }
 
   @Bean
-  public InventoryFacade inventoryFacade(
-      ReserveStockUseCase reserveStockUseCase,
-      ReleaseStockUseCase releaseStockUseCase,
-      PlatformTransactionManager transactionManager) {
-    return new InventoryFacade(
-        reserveStockUseCase, releaseStockUseCase, new TransactionTemplate(transactionManager));
+  public InventoryFacade inventoryFacade(ReleaseStockUseCase releaseStockUseCase) {
+    return new InventoryFacade(releaseStockUseCase);
   }
 }

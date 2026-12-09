@@ -26,7 +26,19 @@ final class OrderReadModelMongoMapper {
         document.id(),
         document.status(),
         lines,
-        document.version(),
-        !document.imported() && lines.stream().allMatch(line -> line.productName() != null));
+        new OrderDetailWithNames.Metadata(
+            document.version(),
+            !document.imported() && lines.stream().allMatch(line -> line.productName() != null),
+            rejectionReason(document)));
+  }
+
+  private static java.util.Optional<String> rejectionReason(OrderDetailDocument document) {
+    var rejection = document.rejection();
+    if (document.status() != com.codeja.master_acdc.ordering.domain.model.OrderStatus.REJECTED
+        || rejection == null
+        || rejection.aggregateVersion() != document.version()) {
+      return java.util.Optional.empty();
+    }
+    return java.util.Optional.ofNullable(rejection.reason());
   }
 }

@@ -37,11 +37,11 @@ nombre, ese desajuste ya está apuntado en la columna *En el código*: no invent
 | Carrito | Selección de productos previa al pedido. No es una venta | — | Pedidos |
 | Pedido | Compromiso de compra de un cliente sobre unas líneas. Es el agregado | `Order` | Pedidos |
 | Línea de pedido | Producto y cantidad dentro de un pedido | `OrderLine` | Pedidos |
-| Pedido creado | Pedido que existe y tiene stock reservado, pero no está pagado | `Order.place` → `PENDING` | Pedidos |
-| Pago iniciado | El cliente confirmó la compra y el pedido espera la respuesta de la pasarela | `Order.confirm` → `PAYING` | Pedidos |
-| Intento de pago | Cada vez que se pide autorización para un pedido. El importe queda fijado en el primero | `PaymentAttempt`, `payment_attempt` | Pedidos |
-| Importe fijado | Importe del primer intento de pago, que los reintentos reutilizan | `OrderPayments.fixedAmount`, `payment_amount` | Pedidos |
-| Pedido confirmado | Pedido con el pago autorizado. A partir de aquí se prepara | `Order.registerPayment` → `PAID`, `OrderConfirmed` | Pedidos |
+| Pedido creado | Pedido que existe y tiene su compra iniciada; la reserva de stock y el cobro llegan por mensajes, así que no está pagado | `Order.place` → `PENDING` | Pedidos |
+| Pago iniciado | Estado histórico del flujo anterior; la compra nueva pasa de PENDING a PAID sin PAYING | `OrderPaymentStarted` (histórico) | Pedidos |
+| Intento de pago | Cada vez que se pedía autorización para un pedido en el flujo anterior | `PaymentAttempt`, `payment_attempt` (histórico) | Pedidos |
+| Importe fijado | Importe calculado al crear la compra con precios actuales; la compra lo conserva aunque cambien después | `checkout_saga.total`; `OrderPayments.fixedAmount` (histórico) | Pedidos |
+| Pedido confirmado | Pedido con el cobro aceptado. A partir de aquí se prepara | `Order.confirmCheckout` → `PAID`, `OrderConfirmed` | Pedidos |
 | Pedido cancelado | Pedido anulado antes de expedirse, por el cliente, por falta de pago o por error de precio. Libera su stock | `Order.cancel` → `CANCELLED`, `OrderCancelled` | Pedidos |
 | Plazo de desistimiento | 14 días tras la entrega en los que el cliente puede devolver sin motivo. Al vencer, la venta es definitiva | — | Pedidos |
 
@@ -51,6 +51,9 @@ nombre, ese desajuste ya está apuntado en la columna *En el código*: no invent
 |---|---|---|---|
 | Saldo de stock | Unidades disponibles de un producto según el sistema | `StockBalance.available` | Inventario |
 | Reserva | Unidades apartadas **en el sistema** para un pedido creado. No es el apartado físico | `ProductReservation`, `InventoryFacade.reserve` | Inventario |
+| Reserva de checkout | Reserva durable identificada por `sagaId`, con líneas y resultado histórico; la compensación la deja `RELEASED` sin borrarla | `StockReservation` | Inventario |
+| Resultado histórico de la reserva | Primer resultado de `ReserveStock` (reservado, insuficiente, desconocido o cancelado antes de crear), que se conserva aunque la reserva se libere | `StockReservationOutcome` | Inventario |
+| Liberación anticipada | `ReleaseStock` que llega antes que cualquier `ReserveStock` de esa compra; deja la marca `cancelledBeforeCreation` e impide reservar después | `StockReservation.cancelledBeforeCreation` | Inventario |
 | Stock liberado | Unidades de una reserva que vuelven a estar disponibles | `InventoryFacade.release` | Inventario |
 | Reserva caducada | Reserva de un pedido no pagado que vence por tiempo (H4) | — | Inventario |
 
@@ -70,7 +73,7 @@ nombre, ese desajuste ya está apuntado en la columna *En el código*: no invent
 
 | Término | Definición | En el código | Contexto |
 |---|---|---|---|
-| Factura | Documento fiscal de una venta confirmada | — | Facturación |
+| Factura | Documento fiscal de una venta confirmada. En esta entrega es una **simulación no fiscal** emitida por el participante de Facturación | `Invoice` (simulada) | Facturación |
 | Factura rectificativa | Factura que corrige o anula otra tras un cobro anulado o un reembolso. Antes, "abono" | — | Facturación |
 | Envío | Paquete físico de un pedido, desde la preparación hasta la entrega o la vuelta | `OrderStatus.SHIPPED` (solo el estado) | Envíos |
 | Apartado | Unidades separadas **físicamente** en el almacén al preparar. Distinto de *reserva* | — | Envíos |

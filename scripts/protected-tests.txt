@@ -15,6 +15,9 @@ src/test/java/com/codeja/master_acdc/arch/CatalogMongoArchitectureTest.java
 # matriz, podría "arreglar" un fallo cambiando el 404 esperado por un 200.
 src/test/java/com/codeja/master_acdc/identity/SecurityMatrixIT.java
 src/test/java/com/codeja/master_acdc/identity/SecurityMatrixSupport.java
+src/test/java/com/codeja/master_acdc/identity/SecurityMatrixCheckoutSupport.java
+src/test/java/com/codeja/master_acdc/identity/SecurityMatrixCheckoutCases.java
+src/test/java/com/codeja/master_acdc/identity/SecurityMatrixCheckoutOperations.java
 src/test/java/com/codeja/master_acdc/arch/AuthorizationArchitectureTest.java
 # Lab S16: infraestructura común de integración (un contexto, cuatro contenedores, limpieza de los almacenes).
 src/test/java/com/codeja/master_acdc/TestcontainersConfiguration.java
@@ -65,8 +68,13 @@ src/test/java/com/codeja/master_acdc/migrations/ProductSearchMigrationIT.java
 # Lab S23, add-payments-service: idempotencia, reinicio y traducción de errores del cliente de pagos
 payments-service/src/test/java/com/codeja/master_acdc/PaymentAuthorizationIT.java
 payments-service/src/test/java/com/codeja/master_acdc/PaymentRestartIT.java
-src/test/java/com/codeja/master_acdc/ordering/PaymentsAdapterIT.java
 # Lab S23, add-gateway: rutas, 401, 429, cabeceras de identidad y fallos de transporte del gateway
 gateway/src/test/java/com/codeja/master_acdc/GatewayProxyIT.java
 gateway/src/test/java/com/codeja/master_acdc/gateway/GatewayRateLimitTest.java
 gateway/src/test/java/com/codeja/master_acdc/gateway/GatewayIdentityHeadersFilterTest.java
+# Lab S22 paso 10: aceptación integrada de la SAGA (invariantes de stock, dinero y factura con cien compras)
+# y su oráculo monetario. Si un agente pudiera editarlos, podría "cuadrar" las cuentas cambiando lo esperado.
+src/test/java/com/codeja/master_acdc/ordering/CheckoutFailurePathsIT.java
+src/test/java/com/codeja/master_acdc/ordering/CheckoutFailurePathsSupport.java
+src/test/java/com/codeja/master_acdc/ordering/CheckoutPaymentsLedger.java
+src/test/java/com/codeja/master_acdc/ordering/CheckoutWorkload.java

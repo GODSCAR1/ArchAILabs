@@ -3,12 +3,12 @@ package com.codeja.master_acdc.ordering.domain.model;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.codeja.master_acdc.ordering.domain.event.OrderCancelled;
+import com.codeja.master_acdc.ordering.domain.checkout.CheckoutFailureReason;
+import com.codeja.master_acdc.ordering.domain.checkout.OrderRejection;
 import com.codeja.master_acdc.ordering.domain.event.OrderConfirmed;
-import com.codeja.master_acdc.ordering.domain.event.OrderPaymentAbandoned;
-import com.codeja.master_acdc.ordering.domain.event.OrderPaymentStarted;
 import com.codeja.master_acdc.ordering.domain.event.OrderPlaced;
 import com.codeja.master_acdc.ordering.domain.event.OrderRefunded;
+import com.codeja.master_acdc.ordering.domain.event.OrderRejected;
 import com.codeja.master_acdc.ordering.domain.exception.DuplicateProductException;
 import com.codeja.master_acdc.ordering.domain.exception.EmptyOrderException;
 import com.codeja.master_acdc.ordering.domain.exception.InvalidOrderException;
@@ -16,6 +16,7 @@ import com.codeja.master_acdc.ordering.domain.exception.InvalidQuantityException
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotCancellableException;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotConfirmableException;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotRefundableException;
+import com.codeja.master_acdc.ordering.domain.exception.OrderNotRejectableException;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -69,7 +70,8 @@ class OrderTest {
     Order order =
         Order.restore(
             UUID.randomUUID(), CUSTOMER, OrderStatus.REFUNDED, List.of(new OrderLine(A, 3)), 1);
-    assertThatThrownBy(() -> order.cancel(NOW)).isInstanceOf(OrderNotCancellableException.class);
+    assertThatThrownBy(() -> order.cancel(NOW, false))
+        .isInstanceOf(OrderNotCancellableException.class);
   }
 
   @Test
@@ -78,12 +80,14 @@ class OrderTest {
     Order order =
         Order.restore(
             UUID.randomUUID(), CUSTOMER, OrderStatus.PAYING, List.of(new OrderLine(A, 3)), 1);
-    assertThatThrownBy(() -> order.cancel(NOW)).isInstanceOf(OrderNotCancellableException.class);
+    assertThatThrownBy(() -> order.cancel(NOW, false))
+        .isInstanceOf(OrderNotCancellableException.class);
   }
 
   private static final UUID CUSTOMER = UUID.fromString("550e8400-e29b-41d4-a716-446655440000");
   private static final UUID A = UUID.fromString("11111111-1111-1111-1111-111111111111");
   private static final UUID B = UUID.fromString("22222222-2222-2222-2222-222222222222");
+  private static final UUID SAGA = UUID.fromString("33333333-3333-3333-3333-333333333333");
 
   @Test
   void should_create_pending_order_when_lines_valid() {
@@ -144,77 +148,42 @@ class OrderTest {
   }
 
   @Test
-  @DisplayName("Confirmar un pedido pendiente inicia el pago")
-  void should_start_payment_when_order_is_pending() {
-    Order order = Order.place(CUSTOMER, List.of(new OrderLine(A, 3)), CREATION);
-    order.pullEvents();
-    order.confirm(NOW);
-    assertThat(order.status()).isEqualTo(OrderStatus.PAYING);
-    assertThat(order.version()).isEqualTo(2);
-    assertThat(order.pullEvents()).containsExactly(new OrderPaymentStarted(order.id(), 2, NOW));
-  }
-
-  @ParameterizedTest
-  @EnumSource(
-      value = OrderStatus.class,
-      names = {"PAYING", "PAID", "SHIPPED", "CANCELLED", "REFUNDED"})
-  @DisplayName("No se confirma un pedido que no está pendiente")
-  void should_reject_confirmation_when_order_is_not_pending(OrderStatus status) {
+  @DisplayName("Los eventos se acumulan y se extraen una sola vez")
+  void should_drain_events_when_checkout_confirmation_and_refund_are_registered() {
     Order order =
-        Order.restore(UUID.randomUUID(), CUSTOMER, status, List.of(new OrderLine(A, 3)), 5);
-    assertThatThrownBy(() -> order.confirm(NOW)).isInstanceOf(OrderNotConfirmableException.class);
-    assertThat(order.status()).isEqualTo(status);
-    assertThat(order.version()).isEqualTo(5);
-    assertThat(order.pullEvents()).isEmpty();
-  }
-
-  @ParameterizedTest
-  @EnumSource(
-      value = OrderStatus.class,
-      names = {"PENDING", "PAID", "SHIPPED", "CANCELLED", "REFUNDED"})
-  @DisplayName("Solo se registra el pago en curso")
-  void should_reject_payment_when_order_is_not_paying(OrderStatus status) {
-    Order order =
-        Order.restore(UUID.randomUUID(), CUSTOMER, status, List.of(new OrderLine(A, 3)), 5);
-    assertThatThrownBy(() -> order.registerPayment(NOW, AMOUNT))
-        .isInstanceOf(OrderNotConfirmableException.class);
-    assertThat(order.status()).isEqualTo(status);
-    assertThat(order.version()).isEqualTo(5);
+        Order.place(CUSTOMER, List.of(new OrderLine(A, 3), new OrderLine(B, 2)), CREATION);
+    order.confirmCheckout(NOW, AMOUNT);
+    assertThat(order.status()).isEqualTo(OrderStatus.PAID);
+    order.refund(NOW);
+    assertThat(order.status()).isEqualTo(OrderStatus.REFUNDED);
+    assertThat(order.pullEvents())
+        .containsExactly(
+            new OrderPlaced(order.id(), CUSTOMER, 1, CREATION, order.lines()),
+            new OrderConfirmed(
+                order.id(),
+                List.of(new OrderLine(A, 3), new OrderLine(B, 2)),
+                2,
+                NOW,
+                new OrderConfirmation(AMOUNT, OrderStatus.PENDING)),
+            new OrderRefunded(order.id(), order.lines(), 3, NOW, OrderStatus.PAID));
+    assertThat(order.version()).isEqualTo(3);
     assertThat(order.pullEvents()).isEmpty();
   }
 
   @Test
   @DisplayName("Confirmación conserva el importe fijado")
-  void should_preserve_fixed_amount_when_payment_is_registered() {
+  void should_preserve_fixed_amount_when_checkout_confirmation_is_registered() {
     Order order = Order.place(CUSTOMER, List.of(new OrderLine(A, 1)), CREATION);
     order.pullEvents();
-    order.confirm(NOW);
-    order.pullEvents();
-    order.registerPayment(NOW, AMOUNT);
+    order.confirmCheckout(NOW, AMOUNT);
     assertThat(order.pullEvents())
         .containsExactly(
-            new OrderConfirmed(order.id(), List.of(new OrderLine(A, 1)), 3, NOW, AMOUNT));
-  }
-
-  @Test
-  @DisplayName("Los eventos se acumulan y se extraen una sola vez")
-  void should_drain_events_when_payment_and_cancellation_are_registered() {
-    Order order =
-        Order.place(CUSTOMER, List.of(new OrderLine(A, 3), new OrderLine(B, 2)), CREATION);
-    order.confirm(NOW);
-    order.registerPayment(NOW, AMOUNT);
-    assertThat(order.status()).isEqualTo(OrderStatus.PAID);
-    order.cancel(NOW);
-    assertThat(order.status()).isEqualTo(OrderStatus.CANCELLED);
-    assertThat(order.pullEvents())
-        .containsExactly(
-            new OrderPlaced(order.id(), CUSTOMER, 1, CREATION, order.lines()),
-            new OrderPaymentStarted(order.id(), 2, NOW),
             new OrderConfirmed(
-                order.id(), List.of(new OrderLine(A, 3), new OrderLine(B, 2)), 3, NOW, AMOUNT),
-            new OrderCancelled(order.id(), order.lines(), 4, NOW, OrderStatus.PAID));
-    assertThat(order.version()).isEqualTo(4);
-    assertThat(order.pullEvents()).isEmpty();
+                order.id(),
+                List.of(new OrderLine(A, 1)),
+                2,
+                NOW,
+                new OrderConfirmation(AMOUNT, OrderStatus.PENDING)));
   }
 
   @Test
@@ -229,7 +198,7 @@ class OrderTest {
   void should_return_cancelled_order_when_cancel_from_pending() {
     Order order = Order.place(CUSTOMER, List.of(new OrderLine(A, 3)), CREATION);
 
-    order.cancel(NOW);
+    order.cancel(NOW, false);
 
     assertThat(order.status()).isEqualTo(OrderStatus.CANCELLED);
     assertThat(order.customerId()).isEqualTo(CUSTOMER);
@@ -238,17 +207,16 @@ class OrderTest {
   }
 
   @Test
-  void should_return_cancelled_order_when_cancel_from_paid() {
+  void should_reject_cancellation_when_status_is_paid() {
     Order order =
         Order.restore(
             UUID.randomUUID(), CUSTOMER, OrderStatus.PAID, List.of(new OrderLine(A, 3)), 3);
 
-    order.cancel(NOW);
-
-    assertThat(order.status()).isEqualTo(OrderStatus.CANCELLED);
-    assertThat(order.version()).isEqualTo(4);
-    assertThat(order.pullEvents())
-        .containsExactly(new OrderCancelled(order.id(), order.lines(), 4, NOW, OrderStatus.PAID));
+    assertThatThrownBy(() -> order.cancel(NOW, false))
+        .isInstanceOf(OrderNotCancellableException.class);
+    assertThat(order.status()).isEqualTo(OrderStatus.PAID);
+    assertThat(order.version()).isEqualTo(3);
+    assertThat(order.pullEvents()).isEmpty();
   }
 
   @Test
@@ -257,7 +225,8 @@ class OrderTest {
         Order.restore(
             UUID.randomUUID(), CUSTOMER, OrderStatus.SHIPPED, List.of(new OrderLine(A, 3)), 1);
 
-    assertThatThrownBy(() -> order.cancel(NOW)).isInstanceOf(OrderNotCancellableException.class);
+    assertThatThrownBy(() -> order.cancel(NOW, false))
+        .isInstanceOf(OrderNotCancellableException.class);
   }
 
   @Test
@@ -266,41 +235,18 @@ class OrderTest {
         Order.restore(
             UUID.randomUUID(), CUSTOMER, OrderStatus.CANCELLED, List.of(new OrderLine(A, 3)), 1);
 
-    assertThatThrownBy(() -> order.cancel(NOW)).isInstanceOf(OrderNotCancellableException.class);
+    assertThatThrownBy(() -> order.cancel(NOW, false))
+        .isInstanceOf(OrderNotCancellableException.class);
   }
 
   @Test
-  @DisplayName("Abandonar y reintentar conserva versiones consecutivas")
-  void should_continue_versions_when_payment_is_abandoned_and_retried() {
-    Order order = Order.place(CUSTOMER, List.of(new OrderLine(A, 1)), CREATION);
+  void should_preserve_pending_order_when_checkout_has_started() {
+    Order order = Order.place(CUSTOMER, List.of(new OrderLine(A, 3)), CREATION);
     order.pullEvents();
-    order.confirm(NOW);
-    order.abandonPayment(NOW);
-    order.confirm(NOW);
-    order.registerPayment(NOW, AMOUNT);
-    assertThat(order.version()).isEqualTo(5);
-    assertThat(order.status()).isEqualTo(OrderStatus.PAID);
-    var events = order.pullEvents();
-    assertThat(events)
-        .containsExactly(
-            new OrderPaymentStarted(order.id(), 2, NOW),
-            new OrderPaymentAbandoned(order.id(), 3, NOW),
-            new OrderPaymentStarted(order.id(), 4, NOW),
-            new OrderConfirmed(order.id(), List.of(new OrderLine(A, 1)), 5, NOW, AMOUNT));
-    assertThatThrownBy(events::clear).isInstanceOf(UnsupportedOperationException.class);
-    assertThat(order.pullEvents()).isEmpty();
-  }
-
-  @ParameterizedTest
-  @EnumSource(
-      value = OrderStatus.class,
-      names = {"PENDING", "PAID", "SHIPPED", "CANCELLED", "REFUNDED"})
-  void should_preserve_version_when_abandonment_is_invalid(OrderStatus status) {
-    Order order = Order.restore(UUID.randomUUID(), CUSTOMER, status, List.of(), 7);
-    assertThatThrownBy(() -> order.abandonPayment(NOW))
-        .isInstanceOf(OrderNotConfirmableException.class);
-    assertThat(order.status()).isEqualTo(status);
-    assertThat(order.version()).isEqualTo(7);
+    assertThatThrownBy(() -> order.cancel(NOW, true))
+        .isInstanceOf(OrderNotCancellableException.class);
+    assertThat(order.status()).isEqualTo(OrderStatus.PENDING);
+    assertThat(order.version()).isEqualTo(1);
     assertThat(order.pullEvents()).isEmpty();
   }
 
@@ -309,7 +255,8 @@ class OrderTest {
     Order order =
         Order.restore(
             UUID.randomUUID(), CUSTOMER, OrderStatus.PENDING, List.of(), Integer.MAX_VALUE);
-    assertThatThrownBy(() -> order.confirm(NOW)).isInstanceOf(ArithmeticException.class);
+    assertThatThrownBy(() -> order.confirmCheckout(NOW, AMOUNT))
+        .isInstanceOf(ArithmeticException.class);
     assertThat(order.status()).isEqualTo(OrderStatus.PENDING);
     assertThat(order.version()).isEqualTo(Integer.MAX_VALUE);
     assertThat(order.pullEvents()).isEmpty();
@@ -335,5 +282,67 @@ class OrderTest {
         .isInstanceOf(UnsupportedOperationException.class);
     assertThatThrownBy(() -> placed.lines().clear())
         .isInstanceOf(UnsupportedOperationException.class);
+  }
+
+  @Test
+  @DisplayName("Confirmación orquestada conserva origen e importe")
+  void should_confirm_from_pending_with_pending_origin_when_checkout_succeeds() {
+    Order order = Order.place(CUSTOMER, List.of(new OrderLine(A, 2)), CREATION);
+    order.pullEvents();
+    order.confirmCheckout(NOW, AMOUNT);
+    assertThat(order.status()).isEqualTo(OrderStatus.PAID);
+    assertThat(order.version()).isEqualTo(2);
+    assertThat(order.pullEvents())
+        .containsExactly(
+            new OrderConfirmed(
+                order.id(),
+                List.of(new OrderLine(A, 2)),
+                2,
+                NOW,
+                new OrderConfirmation(AMOUNT, OrderStatus.PENDING)));
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = OrderStatus.class,
+      names = {"PAYING", "PAID", "SHIPPED", "CANCELLED", "REFUNDED", "REJECTED"})
+  void should_reject_checkout_confirmation_when_status_is_not_pending(OrderStatus status) {
+    Order order =
+        Order.restore(UUID.randomUUID(), CUSTOMER, status, List.of(new OrderLine(A, 3)), 5);
+    assertThatThrownBy(() -> order.confirmCheckout(NOW, AMOUNT))
+        .isInstanceOf(OrderNotConfirmableException.class);
+    assertThat(order.status()).isEqualTo(status);
+    assertThat(order.version()).isEqualTo(5);
+    assertThat(order.pullEvents()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("Rechazo desde PENDING conserva identidad, líneas y motivo")
+  void should_reject_from_pending_preserving_lines_and_reason_when_checkout_fails() {
+    Order order = Order.place(CUSTOMER, List.of(new OrderLine(A, 2)), CREATION);
+    order.pullEvents();
+    OrderRejection rejection = new OrderRejection(SAGA, CheckoutFailureReason.INSUFFICIENT_STOCK);
+    order.rejectCheckout(NOW, rejection);
+    assertThat(order.status()).isEqualTo(OrderStatus.REJECTED);
+    assertThat(order.version()).isEqualTo(2);
+    assertThat(order.lines()).containsExactly(new OrderLine(A, 2));
+    assertThat(order.pullEvents())
+        .containsExactly(
+            new OrderRejected(order.id(), List.of(new OrderLine(A, 2)), 2, NOW, rejection));
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = OrderStatus.class,
+      names = {"PAYING", "PAID", "SHIPPED", "CANCELLED", "REFUNDED", "REJECTED"})
+  void should_reject_rejection_when_status_is_not_pending(OrderStatus status) {
+    Order order =
+        Order.restore(UUID.randomUUID(), CUSTOMER, status, List.of(new OrderLine(A, 3)), 5);
+    OrderRejection rejection = new OrderRejection(SAGA, CheckoutFailureReason.PAYMENT_DECLINED);
+    assertThatThrownBy(() -> order.rejectCheckout(NOW, rejection))
+        .isInstanceOf(OrderNotRejectableException.class);
+    assertThat(order.status()).isEqualTo(status);
+    assertThat(order.version()).isEqualTo(5);
+    assertThat(order.pullEvents()).isEmpty();
   }
 }

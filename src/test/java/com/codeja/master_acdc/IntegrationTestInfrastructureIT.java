@@ -84,6 +84,9 @@ class IntegrationTestInfrastructureIT extends IntegrationTest {
     assertThat(jdbc.queryForObject("select count(*) from stock", Long.class)).isZero();
     assertThat(mongo.getCollection("cleanup_probe").countDocuments()).isZero();
     assertThat(jdbc.queryForObject("select count(*) from outbox_event", Integer.class)).isZero();
+    assertThat(jdbc.queryForObject("select count(*) from checkout_saga", Integer.class)).isZero();
+    assertThat(jdbc.queryForObject("select count(*) from checkout_command_outbox", Integer.class))
+        .isZero();
     assertThat(redis.hasKey("integration-cleanup")).isFalse();
     assertThat(wiremock().getServeEvents()).isEmpty();
     assertThat(wiremock().allStubMappings().getMappings()).isEmpty();

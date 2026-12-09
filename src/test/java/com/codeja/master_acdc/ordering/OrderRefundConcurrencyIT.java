@@ -38,17 +38,17 @@ class OrderRefundConcurrencyIT extends OrderRefundSupport {
 
   @Test
   @DisplayName("Cancelación y reembolso concurrentes")
-  void should_apply_only_winner_effects_when_cancellation_and_refund_compete() throws Exception {
+  void should_keep_refund_effects_when_cancellation_competes() throws Exception {
     seed("PAID");
     doAnswer(this::synchronizeRead)
         .when(spiedOrders)
         .findVisibleById(eq(order), eq(OrderReadScope.Global.INSTANCE));
     doAnswer(this::synchronizeRead).when(spiedOrders).findByIdAndCustomerId(order, customer);
     List<MvcResult> results = race(true);
-    boolean cancelled = results.get(1).getResponse().getStatus() == 200;
-    assertRace(results, cancelled ? "order-not-refundable" : "order-not-cancellable");
-    assertThat(statusOfOrder()).isEqualTo(cancelled ? "CANCELLED" : "REFUNDED");
-    assertThat(stock()).isEqualTo(cancelled ? 10 : 7);
+    assertRace(results, "order-not-cancellable");
+    assertThat(results.getFirst().getResponse().getStatus()).as("el reembolso gana").isEqualTo(200);
+    assertThat(statusOfOrder()).isEqualTo("REFUNDED");
+    assertThat(stock()).isEqualTo(7);
   }
 
   private Object synchronizeRead(InvocationOnMock invocation) throws Throwable {

@@ -9,19 +9,20 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 
 /** Traduce el contrato de integración a la entrada de los proyectores (docs/events.md). */
 final class OrderProjectionEventMapper {
   private static final int SUPPORTED_VERSION = 1;
   private static final int CREATION_VERSION = 1;
   private static final int MIN_TRANSITION_VERSION = 2;
+  private static final JsonMapper JSON = JsonMapper.builder().build();
 
   private OrderProjectionEventMapper() {}
 
   static Optional<OrderProjectionEvent> toEvent(OrderEventMessage message) {
-    if (message.version() != SUPPORTED_VERSION) {
-      throw new OrderProjectionRejectedException("unsupported-contract-version");
-    }
+    requireSupportedVersion(message);
     return switch (message.type()) {
       case "OrderPlaced" -> Optional.of(placed(message));
       case "OrderPaymentStarted" ->
@@ -33,8 +34,18 @@ final class OrderProjectionEventMapper {
           Optional.of(transition(message, "order.cancelled.v1", OrderStatus.CANCELLED));
       case "OrderRefunded" ->
           Optional.of(transition(message, "order.refunded.v1", OrderStatus.REFUNDED));
+      case "OrderRejected" ->
+          Optional.of(transition(message, "order.rejected.v1", OrderStatus.REJECTED));
       default -> Optional.empty();
     };
+  }
+
+  private static void requireSupportedVersion(OrderEventMessage message) {
+    boolean supportedProgress =
+        "OrderCheckoutProgressed".equals(message.type()) && message.version() == 2;
+    if (message.version() != SUPPORTED_VERSION && !supportedProgress) {
+      throw new OrderProjectionRejectedException("unsupported-contract-version");
+    }
   }
 
   private static OrderProjectionEvent placed(OrderEventMessage message) {
@@ -106,10 +117,14 @@ final class OrderProjectionEventMapper {
   }
 
   private static OrderEventMessage.Payload requirePayload(OrderEventMessage message) {
-    OrderEventMessage.Payload payload = message.payload();
-    if (payload == null) {
+    var payload = message.payload();
+    if (payload == null || payload.isNull()) {
       throw new OrderProjectionRejectedException("missing-event-payload");
     }
-    return payload;
+    try {
+      return JSON.treeToValue(payload, OrderEventMessage.Payload.class);
+    } catch (JacksonException invalid) {
+      throw new OrderProjectionRejectedException("invalid-event-payload", invalid);
+    }
   }
 }

@@ -16,7 +16,6 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.DisplayName;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
@@ -24,7 +23,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import tools.jackson.databind.ObjectMapper;
 
 // Lab S14: sin @Import propio; el directorio de exports temporal viene de IdentityTestBeans.
-abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
+abstract class SecurityMatrixSupport extends SecurityMatrixCheckoutSupport {
   // Lab S13 (H2): recuperación y exports en la matriz.
   static final String RECOVERED_PASSWORD = "Unique!67890Z";
   static final byte[] EXPORT_BYTES = "id,total\n1,2\n".getBytes(StandardCharsets.UTF_8);
@@ -58,6 +57,7 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
     OrderBearer.issue(jdbc, issuer, foreignCustomer, "CUSTOMER");
     product = UUID.randomUUID();
     jdbc.update("insert into stock(product_id,available) values (?,10)", product);
+    stubCatalogPrice();
     own = seedOrder(customer, "PENDING");
     foreign = seedOrder(foreignCustomer, "PENDING");
     paid = seedOrder(customer, "PAID");
@@ -119,6 +119,28 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
         Map.of("lines", List.of(Map.of("productId", product, "quantity", 2))));
   }
 
+  static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments>
+      checkoutOperationsMatrix() {
+    return SecurityMatrixCheckoutOperations.matrix();
+  }
+
+  static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments>
+      deniedCheckoutOperationsMatrix() {
+    return SecurityMatrixCheckoutOperations.deniedMatrix();
+  }
+
+  void exerciseCheckoutOperation(String operation, String target, String role, int code)
+      throws Exception {
+    org.mockito.Mockito.doReturn(java.time.Instant.parse("2026-12-07T10:15:30Z"))
+        .when(spiedClock)
+        .instant();
+    org.mockito.Mockito.clearInvocations(spiedOrders, spiedCheckoutSagas);
+    new SecurityMatrixCheckoutOperations(this, spiedClock).exercise(operation, target, role, code);
+    if (code == 401 || code == 403 || "READ".equals(operation)) {
+      org.mockito.Mockito.verifyNoInteractions(spiedOrders, spiedCheckoutSagas);
+    }
+  }
+
   Snapshot snapshot() {
     return new Snapshot(
         jdbc.queryForList("select * from orders order by id"),
@@ -130,7 +152,8 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
                 select id,email,password_hash,roles::text as roles,enabled,session_version,customer_id
                 from user_account order by id
                 """),
-            jdbc.queryForList("select * from refresh_token order by id")));
+            jdbc.queryForList("select * from refresh_token order by id")),
+        checkoutSnapshot());
   }
 
   private void seedManagementTargets() {
@@ -169,6 +192,7 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
 
   @AfterEach
   void clean_independent_resources() throws IOException {
+    clearCheckoutFixtures(customer, foreignCustomer);
     jdbc.update("delete from password_reset_token where user_id=?", recoveryTarget);
     jdbc.update("delete from refresh_token where user_id=?", recoveryTarget);
     jdbc.update("delete from user_account where id=?", recoveryTarget);
@@ -206,6 +230,7 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
           case 401 -> "unauthorized";
           case 403 -> "forbidden";
           case 404 -> "order-not-found";
+          case 409 -> "order-not-cancellable";
           case 400 -> "invalid-order-min-version";
           case 503 -> "order-projection-pending";
           default -> throw new IllegalArgumentException("Unexpected rejection: " + code);
@@ -222,69 +247,6 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
                 .value("https://api.master-acdc.dev/problems/" + type));
   }
 
-  static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> confirmationMatrix() {
-    return java.util.stream.Stream.of(
-        org.junit.jupiter.params.provider.Arguments.of("Anónimo", false, 401),
-        org.junit.jupiter.params.provider.Arguments.of("CUSTOMER", false, 200),
-        org.junit.jupiter.params.provider.Arguments.of("CUSTOMER", true, 404),
-        org.junit.jupiter.params.provider.Arguments.of("CATALOG_MANAGER", false, 403),
-        org.junit.jupiter.params.provider.Arguments.of("SUPPORT", false, 403),
-        org.junit.jupiter.params.provider.Arguments.of("ADMIN", false, 403));
-  }
-
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.MethodSource("confirmationMatrix")
-  @DisplayName("Matriz de confirmación")
-  void should_enforce_confirmation_matrix_when_identity_and_ownership_vary(
-      String role, boolean other, int code) throws Exception {
-    var request = post("/api/orders/{id}/confirmation", other ? foreign : own).secure(true);
-    if (!"Anónimo".equals(role)) {
-      request.header("Authorization", bearer(role));
-    }
-    stubAuthorization();
-    stubCatalogPrice();
-    var before = snapshot();
-    var result = mvc.perform(request).andExpect(status().is(code));
-    if (code != 200) {
-      assertProblem(result, code);
-      before.assertSame(snapshot());
-      assertPaymentRequests(0);
-    } else {
-      assertThat(jdbc.queryForObject("select status from orders where id=?", String.class, own))
-          .isEqualTo("PAID");
-      assertThat(
-              jdbc.queryForObject(
-                  "select available from stock where product_id=?", Integer.class, product))
-          .isEqualTo(10);
-      assertPaymentRequests(1);
-    }
-  }
-
-  @org.junit.jupiter.api.Test
-  @DisplayName("Lectura global no permite confirmar un pedido ajeno")
-  void should_hide_foreign_order_when_customer_also_has_global_read() throws Exception {
-    String authorization = bearer("CUSTOMER", "SUPPORT");
-    stubAuthorization();
-    stubCatalogPrice();
-    var before = snapshot();
-    var result =
-        mvc.perform(
-                post("/api/orders/{id}/confirmation", foreign)
-                    .header("Authorization", authorization))
-            .andExpect(status().isNotFound());
-    assertProblem(result, 404);
-    before.assertSame(snapshot());
-    assertPaymentRequests(0);
-  }
-
-  private void assertPaymentRequests(int count) {
-    wiremock()
-        .verifyThat(
-            count,
-            com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor(
-                com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/authorizations")));
-  }
-
   // Lab S23 (ADR 0017): el precio ya no se lee en proceso; catalog-service lo sirve por HTTP.
   // Mismo producto y precio que crea la preparación (A01, 100).
   private void stubCatalogPrice() {
@@ -298,23 +260,12 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
                         "[{\"id\":\"" + product + "\",\"sku\":\"A01\",\"amount\":100}]")));
   }
 
-  private void stubAuthorization() {
-    wiremock()
-        .register(
-            com.github.tomakehurst.wiremock.client.WireMock.post(
-                    com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo("/authorizations"))
-                .willReturn(
-                    com.github.tomakehurst.wiremock.client.WireMock.aResponse()
-                        .withStatus(200)
-                        .withHeader("Content-Type", "application/json")
-                        .withBody("{\"status\":\"AUTHORIZED\"}")));
-  }
-
   record Snapshot(
       List<Map<String, Object>> orders,
       List<Map<String, Object>> lines,
       List<Map<String, Object>> stock,
-      IdentitySnapshot identity) {
+      IdentitySnapshot identity,
+      CheckoutSnapshot checkout) {
     Snapshot copy() {
       return new Snapshot(
           new java.util.ArrayList<>(orders),
@@ -322,7 +273,8 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
           new java.util.ArrayList<>(stock),
           new IdentitySnapshot(
               new java.util.ArrayList<>(identity.accounts()),
-              new java.util.ArrayList<>(identity.families())));
+              new java.util.ArrayList<>(identity.families())),
+          checkout.copy());
     }
 
     void assertSame(Snapshot other) {
@@ -333,6 +285,7 @@ abstract class SecurityMatrixSupport extends IdentityIntegrationSupport {
           .containsExactlyInAnyOrderElementsOf(identity.accounts());
       assertThat(other.identity.families())
           .containsExactlyInAnyOrderElementsOf(identity.families());
+      checkout.assertSame(other.checkout);
     }
   }
 

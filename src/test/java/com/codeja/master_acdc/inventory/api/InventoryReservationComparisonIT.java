@@ -4,10 +4,9 @@ import static com.codeja.master_acdc.AuthorizedCalls.withAuthorities;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.codeja.master_acdc.IntegrationTest;
+import com.codeja.master_acdc.inventory.InventoryReservationTestSupport;
 import com.codeja.master_acdc.inventory.application.port.ReserveProductStockUseCase;
 import com.codeja.master_acdc.inventory.domain.exception.InsufficientStockException;
-import com.codeja.master_acdc.inventory.domain.model.ReservationResult;
 import com.codeja.master_acdc.inventory.domain.model.StockLine;
 import java.util.ArrayList;
 import java.util.List;
@@ -26,14 +25,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-class InventoryReservationComparisonIT extends IntegrationTest {
+class InventoryReservationComparisonIT extends InventoryReservationTestSupport {
 
   private static final Logger LOG = LoggerFactory.getLogger(InventoryReservationComparisonIT.class);
   private static final UUID PRODUCT_ID = UUID.fromString("11111111-1111-1111-1111-111111111111");
   private static final StockLine LINE = new StockLine(PRODUCT_ID, 1);
 
   @Autowired ReserveProductStockUseCase reserveProductStockUseCase;
-  @Autowired InventoryFacade inventoryFacade;
   @Autowired JdbcTemplate jdbcTemplate;
 
   @Test
@@ -100,9 +98,7 @@ class InventoryReservationComparisonIT extends IntegrationTest {
   }
 
   private Outcome reserveAtomically() {
-    return inventoryFacade.reserve(List.of(LINE)) == ReservationResult.RESERVED
-        ? Outcome.RESERVED
-        : Outcome.INSUFFICIENT;
+    return reserved(reserve(List.of(LINE))) ? Outcome.RESERVED : Outcome.INSUFFICIENT;
   }
 
   private void assertRound(Round round) {
@@ -123,6 +119,8 @@ class InventoryReservationComparisonIT extends IntegrationTest {
   }
 
   private void resetStock() {
+    jdbcTemplate.update("delete from inventory_checkout_outbox");
+    jdbcTemplate.update("delete from stock_reservation");
     jdbcTemplate.update("delete from inventory_stock_outbox");
     jdbcTemplate.update("delete from stock");
     jdbcTemplate.update("insert into stock (product_id, available) values (?, ?)", PRODUCT_ID, 30);

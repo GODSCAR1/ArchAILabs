@@ -6,16 +6,17 @@ Publicar de forma durable y recuperable los eventos de Pedidos hacia el topic de
 ## Requirements
 
 ### Requirement: Publicación atómica del evento de integración
-El sistema SHALL registrar, en la misma transacción que confirma cada transición del pedido, un evento durable con identidad estable y mensaje de integración completo para los seis tipos del contrato, incluido el reembolso. El mensaje SHALL validar contra su esquema y la identidad SHALL no cambiar entre reintentos. Una confirmación sin importe, o un reembolso sin líneas, SHALL revertir la transacción sin confirmar el pedido.
+
+El sistema SHALL registrar, en la misma transacción que confirma cada transición del pedido, un evento durable con identidad estable y mensaje de integración completo para los siete tipos del contrato, incluido el reembolso y el rechazo. El mensaje SHALL validar contra su esquema y la identidad SHALL no cambiar entre reintentos. Una confirmación sin importe, o un reembolso sin líneas, SHALL revertir la transacción sin confirmar el pedido.
 
 #### Scenario: Confirmación publica un registro válido contra el esquema
 - **WHEN** un propietario confirma un pedido PENDING y la pasarela autoriza
-- **THEN** queda exactamente un evento durable de confirmación con clave igual al pedido y un mensaje de integración que valida contra su esquema
+- **THEN** responde HTTP 200 y queda exactamente un evento durable de confirmación con clave igual al pedido y un mensaje de integración que valida contra su esquema
 - **AND** el stock reservado no cambia
 
 #### Scenario: Reembolso publica un registro válido contra el esquema
 - **WHEN** un usuario autorizado reembolsa un pedido PAID o SHIPPED
-- **THEN** queda exactamente un evento durable de reembolso con clave igual al pedido y un mensaje de integración que valida contra su esquema
+- **THEN** responde HTTP 200 y queda exactamente un evento durable de reembolso con clave igual al pedido y un mensaje de integración que valida contra su esquema
 - **AND** el stock no cambia
 
 #### Scenario: Fallo al registrar el evento revierte el pedido
@@ -33,17 +34,29 @@ El sistema SHALL registrar, en la misma transacción que confirma cada transici�
 - **THEN** la transacción se revierte sin registrar un evento de integración
 - **AND** el pedido permanece en el estado anterior y el stock no cambia
 
+#### Scenario: Rechazo local publica el contrato v1 existente
+- **WHEN** la compra termina FAILED y se aplica el rechazo local del pedido PENDING
+- **THEN** se confirma REJECTED con un solo evento OrderRejected v1, clave orderId y versión consecutiva
+- **AND** payload contiene sagaId, motivo original, líneas, origen PENDING y destino REJECTED, sin datos personales
+- **AND** el pedido conserva identidad y líneas y el stock no cambia por el efecto local
+
 ### Requirement: Orden por pedido
 
-El relé SHALL publicar los eventos pendientes de un pedido en orden de versión y SHALL no publicar una versión posterior mientras una anterior siga pendiente. Un evento SHALL considerarse pendiente solo si tiene mensaje de integración y aún no ha sido publicado. La clave de partición SHALL ser el pedido, de modo que todas las versiones del mismo pedido vayan a la misma partición en orden.
+El publicador SHALL conservar el orden de versiones de transición del pedido y el orden durable entre registros de igual versión observada. SHALL no publicar un registro posterior mientras uno anterior del mismo pedido siga pendiente. Pendiente SHALL significar mensaje de integración existente y publicación no confirmada. La clave SHALL seguir siendo orderId. SHALL no reutilizar la versión de SAGA como versión del pedido.
 
 #### Scenario: Eventos del mismo pedido en la misma partición y en orden
-- **WHEN** un pedido produce varios eventos en versiones consecutivas y el relé los publica
+- **WHEN** un pedido produce varios eventos en versiones consecutivas y el publicador los publica
 - **THEN** todos terminan en la misma partición, ordenados por versión del pedido
 
 #### Scenario: Una versión posterior no adelanta a una anterior pendiente
-- **WHEN** quedan pendientes dos versiones del mismo pedido y el relé reclama trabajo
+- **WHEN** quedan pendientes dos versiones del mismo pedido y el publicador reclama trabajo
 - **THEN** no se publica la versión posterior antes de que la anterior quede publicada
+
+#### Scenario: Pasos con igual versión no se adelantan entre publicadores
+- **GIVEN** dos pasos con igual versión observada de pedido y otro evento posterior del mismo pedido
+- **WHEN** dos publicadores compiten y el primero mantiene reclamado el paso anterior
+- **THEN** el segundo no publica ninguno de los posteriores de ese pedido, aunque pueda publicar otro pedido
+- **AND** los tres se entregan en orden durable, sin cambiar pedido ni stock
 
 ### Requirement: Entrega recuperable al menos una vez
 
@@ -81,3 +94,27 @@ La serialización de cada evento de integración real SHALL validar contra su es
 - **WHEN** se serializan los cinco eventos de integración reales con su identidad, orden e importe
 - **THEN** cada uno valida contra su esquema y conserva los campos obligatorios
 - **AND** todos los ejemplos existentes siguen validando
+
+### Requirement: Confirmación orquestada conserva importe fijado
+
+La confirmación orquestada SHALL publicar origen PENDING y destino PAID con el importe fijado de la compra, sin recalcular ni redondear. SHALL conservar el contrato v1 y los demás datos de la confirmación, aumentar la versión una sola vez y no fabricar un paso de pago iniciado. Los eventos históricos con origen PAYING SHALL seguir siendo compatibles.
+
+#### Scenario: Confirmación orquestada conserva origen e importe
+- **WHEN** se acepta el cobro de una compra orquestada con pedido PENDING
+- **THEN** se registra un solo OrderConfirmed con fromStatus PENDING, toStatus PAID y fixedAmount igual al total de la compra
+- **AND** la versión del pedido aumenta una sola vez y no se añade un evento de entrada en PAYING
+- **AND** el stock reservado permanece sin cambios
+
+### Requirement: Progreso publicable sin transición ficticia del pedido
+
+Los pasos aceptados SHALL publicarse como OrderCheckoutProgressed desde el historial durable en la transacción del avance. La identidad y fecha SHALL fijarse una vez y conservarse en reenvíos. Registrar un paso SHALL no incrementar la versión del pedido. Un fallo de registro SHALL revertir el avance completo y dejarlo repetible.
+
+#### Scenario: Paso confirmado se publica con identidad estable
+- **WHEN** se registra un avance y el envío se confirma pero su marcado falla
+- **THEN** el siguiente intento puede reenviar el mismo eventId, fecha y contenido, con orderId como clave
+- **AND** no crea otro avance de SAGA ni cambia la versión del pedido o el stock
+
+#### Scenario: Fallo de historia revierte avance y comandos
+- **WHEN** falla el registro de uno de los pasos de una operación antes del commit
+- **THEN** no queda ninguno de sus pasos, avances ni comandos confirmados
+- **AND** pedido, historial previo y stock conservan el estado anterior y el reintento puede confirmar una sola operación completa

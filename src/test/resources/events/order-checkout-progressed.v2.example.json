@@ -1,0 +1,17 @@
+{
+  "eventId": "46df9b35-477a-4c45-8a5f-26884bba9bf1",
+  "type": "OrderCheckoutProgressed",
+  "version": 2,
+  "occurredAt": "2026-12-08T10:01:30Z",
+  "orderId": "f976ec18-a1b1-4a67-a17d-e7dd87deca40",
+  "aggregateVersion": 2,
+  "payload": {
+    "sagaId": "b637b342-3b56-4f29-a345-72fd7909d901",
+    "sagaVersion": 7,
+    "stepIndex": 0,
+    "step": "INVOICE_RETRY_WARNING",
+    "state": "ISSUING_INVOICE",
+    "retries": 3,
+    "deadline": "2026-12-08T10:02:00Z"
+  }
+}

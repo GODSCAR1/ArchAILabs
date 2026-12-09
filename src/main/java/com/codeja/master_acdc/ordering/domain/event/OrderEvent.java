@@ -6,4 +6,5 @@ public sealed interface OrderEvent
         OrderPaymentAbandoned,
         OrderCancelled,
         OrderConfirmed,
-        OrderRefunded {}
+        OrderRefunded,
+        OrderRejected {}

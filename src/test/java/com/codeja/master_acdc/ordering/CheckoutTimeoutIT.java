@@ -1,108 +1,180 @@
 package com.codeja.master_acdc.ordering;
 
-import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
-import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
-import static com.github.tomakehurst.wiremock.client.WireMock.post;
-import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
-import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.codeja.master_acdc.IntegrationTest;
-import com.codeja.master_acdc.OrderBearer;
-import com.codeja.master_acdc.identity.domain.port.AccessTokenIssuer;
+import com.codeja.master_acdc.ordering.domain.checkout.CheckoutFailure;
+import com.codeja.master_acdc.ordering.domain.checkout.CheckoutFailureReason;
+import com.codeja.master_acdc.ordering.domain.checkout.CheckoutProgress;
+import com.codeja.master_acdc.ordering.domain.checkout.CheckoutState;
+import com.codeja.master_acdc.ordering.domain.checkout.CompensationStep;
+import com.codeja.master_acdc.ordering.domain.model.Order;
+import com.codeja.master_acdc.ordering.domain.model.OrderLine;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.web.servlet.MockMvc;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
-class CheckoutTimeoutIT extends IntegrationTest {
-  @Autowired private MockMvc mvc;
-  @Autowired private JdbcTemplate jdbc;
-  @Autowired private AccessTokenIssuer issuer;
+class CheckoutTimeoutIT extends CheckoutTimeoutSupport {
+  private static final UUID PRODUCT = UUID.fromString("11111111-1111-1111-1111-111111111111");
+  private static final Instant AT = Instant.parse("2026-12-01T10:00:00Z");
 
   @Test
-  @DisplayName("Timeout de pasarela conserva reserva")
-  void should_preserve_reservation_and_key_when_gateway_times_out() throws Exception {
-    UUID customer = UUID.randomUUID();
-    UUID order = UUID.randomUUID();
-    UUID product = UUID.randomUUID();
-    String bearer = OrderBearer.issue(jdbc, issuer, customer, "CUSTOMER");
-    prepareOrder(customer, order, product);
-    registerSlowPayment();
-    long start = System.nanoTime();
-    mvc.perform(
-            post("/api/orders/{id}/confirmation", order)
-                .header("Authorization", "Bearer " + bearer))
-        .andExpect(status().isGatewayTimeout())
-        .andExpect(
-            jsonPath("$.type").value("https://api.master-acdc.dev/problems/payment-timeout"));
-    assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)).isLessThan(3000);
-    assertPending(order, product);
-    retry(order, bearer);
+  @DisplayName("Reserva sin respuesta termina rechazada tras liberar")
+  void should_reject_after_release_when_inventory_reply_is_missing() throws Exception {
+    UUID sagaId = accepted(2);
+    advanceToDeadline(sagaId);
+
+    checkoutTimeoutJob.runOnce();
+
+    assertThat(sagaState(sagaId)).isEqualTo("RELEASING_STOCK");
+    assertThat(sagaReason(sagaId)).isEqualTo("INVENTORY_TIMEOUT");
+    assertThat(orderStatus(orderId(sagaId))).isEqualTo("PENDING");
+    assertThat(available(product)).isEqualTo(10);
+    assertThat(commands(CheckoutKafka.INVENTORY_COMMANDS, sagaId)).isEqualTo(2);
+    assertThat(commands(CheckoutKafka.PAYMENTS_COMMANDS, sagaId)).isZero();
+
+    settleCheckout();
+
+    assertThat(sagaState(sagaId)).isEqualTo("FAILED");
+    assertThat(sagaReason(sagaId)).isEqualTo("INVENTORY_TIMEOUT");
+    assertThat(orderStatus(orderId(sagaId))).isEqualTo("REJECTED");
+    assertThat(available(product)).isEqualTo(10);
+    assertThat(events(orderId(sagaId))).containsExactly("order.placed.v1", "order.rejected.v1");
   }
 
-  private void prepareOrder(UUID customer, UUID order, UUID product) {
-    jdbc.update(
-        "insert into orders (id, customer_id, status, payment_amount) values (?, ?, 'PENDING',"
-            + " 500)",
-        order,
-        customer);
-    jdbc.update(
-        "insert into order_lines (order_id, product_id, quantity) values (?, ?, 2)",
-        order,
-        product);
-    jdbc.update("insert into stock (product_id, available) values (?, 8)", product);
+  @Test
+  @DisplayName("Cobro incierto se anula antes de liberar y rechazar")
+  void should_refund_before_release_when_capture_reply_is_missing() {
+    UUID sagaId = capturing();
+    advanceToDeadline(sagaId);
+
+    checkoutTimeoutJob.runOnce();
+
+    assertThat(sagaState(sagaId)).isEqualTo("REFUNDING_PAYMENT");
+    assertThat(sagaReason(sagaId)).isEqualTo("PAYMENT_TIMEOUT");
+    assertThat(orderStatus(orderId(sagaId))).isEqualTo("PENDING");
+    assertThat(available(PRODUCT)).isEqualTo(8);
+    assertThat(commands(CheckoutKafka.PAYMENTS_COMMANDS, sagaId)).isEqualTo(2);
+    assertThat(commands(CheckoutKafka.INVENTORY_COMMANDS, sagaId))
+        .as("aún no se libera antes de confirmar la anulación")
+        .isEqualTo(1);
+
+    sendReply(CheckoutKafka.paymentRefunded(sagaId), sagaId);
+    settleCheckout();
+
+    assertThat(sagaState(sagaId)).isEqualTo("FAILED");
+    assertThat(sagaReason(sagaId)).isEqualTo("PAYMENT_TIMEOUT");
+    assertThat(orderStatus(orderId(sagaId))).isEqualTo("REJECTED");
+    assertThat(available(PRODUCT)).isEqualTo(10);
+    assertThat(events(orderId(sagaId))).containsExactly("order.rejected.v1");
   }
 
-  private void registerSlowPayment() {
-    wiremock()
-        .register(
-            post(urlEqualTo("/authorizations"))
-                .willReturn(
-                    aResponse()
-                        .withFixedDelay(4000)
-                        .withStatus(200)
-                        .withHeader("Content-Type", "application/json")
-                        .withBody("{\"status\":\"AUTHORIZED\"}")));
+  @Test
+  @DisplayName("Cobro tardío durante la anulación mantiene la compensación pendiente")
+  void should_keep_pending_refund_when_capture_reply_arrives_during_refund() {
+    UUID sagaId = refunding();
+    int version = sagaVersion(sagaId);
+    int refunds = commands(CheckoutKafka.PAYMENTS_COMMANDS, sagaId);
+    Instant deadline = deadline(sagaId);
+
+    sendReply(CheckoutKafka.paymentCaptured(sagaId), sagaId);
+    settleCheckout();
+
+    assertThat(sagaState(sagaId)).isEqualTo("REFUNDING_PAYMENT");
+    assertThat(sagaReason(sagaId)).isEqualTo("PAYMENT_TIMEOUT");
+    assertThat(sagaVersion(sagaId)).isEqualTo(version);
+    assertThat(deadline(sagaId)).isEqualTo(deadline);
+    assertThat(commands(CheckoutKafka.PAYMENTS_COMMANDS, sagaId)).isEqualTo(refunds);
+    assertThat(commands(CheckoutKafka.INVENTORY_COMMANDS, sagaId)).isEqualTo(1);
+    assertThat(orderStatus(orderId(sagaId))).isEqualTo("PENDING");
+    assertThat(available(PRODUCT)).isEqualTo(8);
   }
 
-  private void assertPending(UUID order, UUID product) {
-    assertThat(jdbc.queryForObject("select status from orders where id = ?", String.class, order))
-        .isEqualTo("PENDING");
-    assertThat(
-            jdbc.queryForObject(
-                "select available from stock where product_id = ?", Integer.class, product))
-        .isEqualTo(8);
-    assertThat(
-            jdbc.queryForObject(
-                "select payment_attempt from orders where id = ?", Integer.class, order))
-        .isZero();
+  @ParameterizedTest
+  @EnumSource(AfterTimeout.class)
+  @DisplayName("Cobro tardío después del timeout reitera la anulación")
+  void should_reiterate_refund_when_capture_reply_arrives_after_timeout(AfterTimeout state) {
+    UUID sagaId = capturing();
+    replaceProgress(sagaId, progressFor(state));
+    Instant deadline = deadlineOrNull(sagaId);
+    int refunds = commands(CheckoutKafka.PAYMENTS_COMMANDS, sagaId);
+    int rejections = events(orderId(sagaId)).size();
+
+    sendReply(CheckoutKafka.paymentCaptured(sagaId), sagaId);
+    settleCheckout();
+
+    assertThat(sagaState(sagaId)).isEqualTo(state.name());
+    assertThat(sagaReason(sagaId)).isEqualTo(state.reason().name());
+    assertThat(commands(CheckoutKafka.PAYMENTS_COMMANDS, sagaId)).isEqualTo(refunds + 1);
+    assertThat(events(orderId(sagaId))).hasSize(rejections);
+    assertThat(orderStatus(orderId(sagaId))).isEqualTo("PENDING");
+    assertThat(available(PRODUCT)).isEqualTo(8);
+    assertThat(deadlineOrNull(sagaId)).isEqualTo(deadline);
   }
 
-  private void retry(UUID order, String bearer) throws Exception {
-    wiremock()
-        .register(
-            post(urlEqualTo("/authorizations"))
-                .atPriority(1)
-                .willReturn(
-                    aResponse()
-                        .withStatus(200)
-                        .withHeader("Content-Type", "application/json")
-                        .withBody("{\"status\":\"AUTHORIZED\"}")));
-    mvc.perform(
-            post("/api/orders/{id}/confirmation", order)
-                .header("Authorization", "Bearer " + bearer))
-        .andExpect(status().isOk());
-    wiremock()
-        .verifyThat(
-            2,
-            postRequestedFor(urlEqualTo("/authorizations"))
-                .withHeader("Idempotency-Key", equalTo("order-" + order + "-0")));
+  private UUID reserving() {
+    Order order = pendingOrder(List.of(new OrderLine(PRODUCT, 2)));
+    stock(PRODUCT, 10);
+    UUID sagaId = UUID.randomUUID();
+    start(sagaId, order, "25.30");
+    return sagaId;
+  }
+
+  private UUID capturing() {
+    UUID sagaId = reserving();
+    settleCheckout();
+    assertThat(sagaState(sagaId)).isEqualTo("CAPTURING_PAYMENT");
+    return sagaId;
+  }
+
+  private UUID refunding() {
+    UUID sagaId = capturing();
+    advanceToDeadline(sagaId);
+    checkoutTimeoutJob.runOnce();
+    assertThat(sagaState(sagaId)).isEqualTo("REFUNDING_PAYMENT");
+    return sagaId;
+  }
+
+  private Instant deadlineOrNull(UUID sagaId) {
+    return jdbc.queryForObject(
+                "select deadline from checkout_saga where id = ?", java.sql.Timestamp.class, sagaId)
+            == null
+        ? null
+        : deadline(sagaId);
+  }
+
+  private static CheckoutProgress progressFor(AfterTimeout state) {
+    return switch (state) {
+      case RELEASING_STOCK ->
+          new CheckoutProgress(
+              CheckoutState.RELEASING_STOCK,
+              Optional.of(AT.plusSeconds(10)),
+              0,
+              CheckoutFailure.compensating(
+                  CheckoutFailureReason.PAYMENT_TIMEOUT, CompensationStep.RELEASE_STOCK),
+              true);
+      case FAILED -> failed(CheckoutFailureReason.PAYMENT_TIMEOUT);
+      case COMPENSATION_STUCK -> stuck();
+    };
+  }
+
+  private enum AfterTimeout {
+    RELEASING_STOCK(CheckoutFailureReason.PAYMENT_TIMEOUT),
+    FAILED(CheckoutFailureReason.PAYMENT_TIMEOUT),
+    COMPENSATION_STUCK(CheckoutFailureReason.PAYMENT_TIMEOUT);
+
+    private final CheckoutFailureReason reason;
+
+    AfterTimeout(CheckoutFailureReason reason) {
+      this.reason = reason;
+    }
+
+    CheckoutFailureReason reason() {
+      return reason;
+    }
   }
 }

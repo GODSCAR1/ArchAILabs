@@ -24,7 +24,7 @@ class MongoOrderDetailsIT extends OrderProjectionTestSupport {
               assertThat(line.productName()).isEqualTo("Producto");
               assertThat(line.quantity()).isEqualTo(3);
             });
-    assertThat(own.catalogAvailable()).isTrue();
+    assertThat(own.metadata().catalogAvailable()).isTrue();
     assertThat(query.findVisibleById(id, OrderReadScope.Global.INSTANCE)).contains(own);
     assertThat(query.findVisibleById(id, OrderReadScope.None.INSTANCE)).isEmpty();
     assertThat(query.findVisibleById(id, new OrderReadScope.Own(java.util.UUID.randomUUID())))

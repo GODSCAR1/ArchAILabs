@@ -1,12 +1,10 @@
 package com.codeja.master_acdc.ordering;
 
-import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
-import com.codeja.master_acdc.IntegrationTest;
 import com.codeja.master_acdc.OrderBearer;
 import com.codeja.master_acdc.identity.domain.port.AccessTokenIssuer;
 import java.util.UUID;
@@ -19,19 +17,18 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.skyscreamer.jsonassert.JSONCompareMode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.json.JsonAssert;
+import org.springframework.test.json.JsonContent;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-class OrderApiCharacterizationIT extends IntegrationTest {
+class OrderApiCharacterizationIT extends CheckoutSupport {
   private final UUID customer = UUID.randomUUID();
   private final UUID order = UUID.randomUUID();
   private final UUID product = UUID.randomUUID();
   @Autowired private MockMvc mvc;
-  @Autowired private JdbcTemplate jdbc;
   @Autowired private AccessTokenIssuer issuer;
   private MockMvcTester tester;
   private String customerToken;
@@ -54,17 +51,23 @@ class OrderApiCharacterizationIT extends IntegrationTest {
         order,
         product);
     jdbc.update("insert into stock (product_id, available) values (?, 7)", product);
+    stubPrices(
+        """
+        [{"id":"%s","sku":"SKU","amount":100}]
+        """
+            .formatted(product));
   }
 
   @Test
-  @DisplayName("Creación devuelve el pedido completo")
-  void should_return_created_order_when_stock_is_available() throws Exception {
+  @DisplayName("Creación aceptada devuelve PENDING y Location")
+  void should_return_pending_and_location_when_order_is_accepted() throws Exception {
     MvcTestResult result = perform(post("/api/orders"), customerToken, lines(2));
-    UUID created =
-        UUID.fromString(
-            jdbc.queryForObject("select id from orders where id <> ?", UUID.class, order)
-                .toString());
-    assertJson(result, 201, orderJson(created, "PENDING", 2));
+    UUID created = jdbc.queryForObject("select id from orders where id <> ?", UUID.class, order);
+    assertJson(result, 202, orderJson(created, "PENDING", 2));
+    assertThat(result.getResponse().getHeader("Location")).isEqualTo("/api/orders/" + created);
+    assertThat(result.getResponse().getHeader("ETag")).isEqualTo("\"1\"");
+    assertThat(available(product)).isEqualTo(7);
+    assertStartedCheckout(created);
   }
 
   @Test
@@ -147,8 +150,8 @@ class OrderApiCharacterizationIT extends IntegrationTest {
   }
 
   @Test
-  @DisplayName("Cancelación devuelve el pedido cancelado")
-  void should_return_cancelled_order_when_owner_cancels() {
+  @DisplayName("Cancelación legada devuelve el pedido cancelado")
+  void should_return_cancelled_order_when_legacy_owner_cancels() {
     assertJson(
         perform(post("/api/orders/{id}/cancellation", order), customerToken, null),
         200,
@@ -156,41 +159,50 @@ class OrderApiCharacterizationIT extends IntegrationTest {
   }
 
   @Test
-  @DisplayName("Confirmación escribe la fila completa del outbox")
-  void should_return_paid_order_and_write_outbox_when_gateway_authorizes() {
+  @DisplayName("La respuesta de cobro escribe la confirmación completa en el outbox")
+  void should_write_confirmation_event_when_checkout_reply_is_accepted() throws Exception {
     UUID second = UUID.randomUUID();
-    jdbc.update(
-        """
-        insert into order_lines (order_id, product_id, quantity) values (?, ?, 2)
-        """,
-        order,
-        second);
     jdbc.update("insert into stock (product_id, available) values (?, 5)", second);
-    wiremock()
-        .register(
-            com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo("/authorizations"))
-                .willReturn(
-                    aResponse()
-                        .withStatus(200)
-                        .withHeader("Content-Type", "application/json")
-                        .withBody("{\"status\":\"AUTHORIZED\"}")));
-    assertJsonIgnoringArrayOrder(
-        perform(post("/api/orders/{id}/confirmation", order), customerToken, null),
-        200,
+    stubPrices(
         """
-        {"id":"%s","status":"PAID","lines":[
+        [{"id":"%s","sku":"SKU","amount":100},{"id":"%s","sku":"SECOND","amount":100}]
+        """
+            .formatted(product, second));
+    String body =
+        """
+        {"lines":[{"productId":"%s","quantity":3},{"productId":"%s","quantity":2}]}
+        """
+            .formatted(product, second);
+    MvcTestResult accepted = perform(post("/api/orders"), customerToken, body);
+    UUID created = jdbc.queryForObject("select id from orders where id <> ?", UUID.class, order);
+    assertJsonIgnoringArrayOrder(
+        accepted,
+        202,
+        """
+        {"id":"%s","status":"PENDING","lines":[
           {"productId":"%s","quantity":3},{"productId":"%s","quantity":2}]}
         """
-            .formatted(order, product, second));
-    assertSingleOutboxRow(product, second);
+            .formatted(created, product, second));
+    settleCheckout();
+    assertThat(sagaState(created)).isEqualTo("CAPTURING_PAYMENT");
+    assertThat(available(product)).isEqualTo(4);
+    assertThat(available(second)).isEqualTo(3);
+    sendReply(CheckoutKafka.paymentCaptured(created), created);
+    settleCheckout();
+    assertThat(orderStatus(created)).isEqualTo("PAID");
+    assertThat(
+            jdbc.queryForObject("select version from orders where id = ?", Integer.class, created))
+        .isEqualTo(2);
+    assertSingleOutboxRow(created, product, second);
+    wiremock()
+        .verifyThat(
+            0,
+            com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor(
+                urlEqualTo("/authorizations")));
   }
 
-  // Lab S24 (ADR 0020): confirmar ya no escribe order_confirmation_outbox (el stock se publica por
-  // eventos
-  // desde Inventario). La confirmación queda una sola vez en el historial de Pedidos, con su
-  // mensaje de
-  // integración, que lleva las líneas del pedido.
-  private void assertSingleOutboxRow(UUID... productIds) {
+  // ADR 0020: la confirmación escribe historial; solo Inventario publica los cambios de stock.
+  private void assertSingleOutboxRow(UUID created, UUID... productIds) {
     var rows =
         jdbc.query(
             """
@@ -202,14 +214,29 @@ class OrderApiCharacterizationIT extends IntegrationTest {
                     row.getObject("aggregate_id", UUID.class),
                     row.getString("message"),
                     row.getTimestamp("occurred_at") != null),
-            order);
+            created);
     assertThat(rows).hasSize(1);
-    assertThat(rows.getFirst().orderId()).isEqualTo(order);
+    assertThat(rows.getFirst().orderId()).isEqualTo(created);
     assertThat(rows.getFirst().message()).isNotNull();
     for (UUID productId : productIds) {
       assertThat(rows.getFirst().message()).contains(productId.toString());
     }
     assertThat(rows.getFirst().hasOccurredAt()).isTrue();
+    var message =
+        tools.jackson.databind.json.JsonMapper.builder()
+            .build()
+            .readTree(rows.getFirst().message());
+    assertThat(message.path("aggregateVersion").asInt()).isEqualTo(2);
+    assertThat(message.path("type").asString()).isEqualTo("OrderConfirmed");
+    assertThat(message.path("orderId").asString()).isEqualTo(created.toString());
+    assertThat(new JsonContent(message.path("payload").toString()))
+        .isEqualTo(
+            """
+            {"fromStatus":"PENDING","toStatus":"PAID","fixedAmount":500.00,"lines":[
+              {"productId":"%s","quantity":3},{"productId":"%s","quantity":2}]}
+            """
+                .formatted(productIds[0], productIds[1]),
+            JsonAssert.comparator(JSONCompareMode.NON_EXTENSIBLE));
   }
 
   @Test
@@ -228,7 +255,6 @@ class OrderApiCharacterizationIT extends IntegrationTest {
     "GET, /api/orders, CUSTOMER",
     "GET, /api/orders/00000000-0000-0000-0000-000000000001, CUSTOMER",
     "POST, /api/orders/00000000-0000-0000-0000-000000000001/cancellation, CUSTOMER",
-    "POST, /api/orders/00000000-0000-0000-0000-000000000001/confirmation, CUSTOMER",
     "POST, /api/orders/00000000-0000-0000-0000-000000000001/refund, SUPPORT"
   })
   @DisplayName("Cada endpoint rechaza solicitudes sin token o sin permiso")
@@ -246,7 +272,7 @@ class OrderApiCharacterizationIT extends IntegrationTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"GET, ''", "POST, /cancellation", "POST, /confirmation"})
+  @CsvSource({"GET, ''", "POST, /cancellation"})
   @DisplayName("Un pedido ajeno no revela su existencia")
   void should_hide_foreign_order_when_customer_accesses_it(String method, String suffix) {
     String path = "/api/orders/" + order + suffix;
@@ -271,8 +297,8 @@ class OrderApiCharacterizationIT extends IntegrationTest {
   }
 
   @Test
-  @DisplayName("La creación informa de cantidad, duplicados, producto y stock")
-  void should_return_specific_problem_when_creation_fails() {
+  @DisplayName("La creación rechaza cantidades y duplicados inválidos")
+  void should_return_validation_problems_when_quantity_or_products_are_invalid() {
     assertProblem(
         perform(post("/api/orders"), customerToken, lines(0)),
         422,
@@ -285,19 +311,6 @@ class OrderApiCharacterizationIT extends IntegrationTest {
         422,
         "duplicate-product",
         "product repeated: " + product,
-        "/api/orders");
-    assertProblem(
-        perform(post("/api/orders"), customerToken, lines(8)),
-        409,
-        "insufficient-stock",
-        "insufficient stock",
-        "/api/orders");
-    String unknown = "{\"lines\":[{\"productId\":\"" + UUID.randomUUID() + "\",\"quantity\":1}]}";
-    assertProblem(
-        perform(post("/api/orders"), customerToken, unknown),
-        422,
-        "unknown-product",
-        "unknown product",
         "/api/orders");
   }
 
@@ -338,13 +351,13 @@ class OrderApiCharacterizationIT extends IntegrationTest {
         "order-not-cancellable",
         "order not cancellable: " + order + " in status SHIPPED",
         cancellation);
-    String confirmation = "/api/orders/" + order + "/confirmation";
+    jdbc.update("update orders set status = 'PAID' where id = ?", order);
     assertProblem(
-        request("POST", confirmation, customerToken, null),
+        request("POST", cancellation, customerToken, null),
         409,
-        "order-not-confirmable",
-        "order not confirmable: " + order,
-        confirmation);
+        "order-not-cancellable",
+        "order not cancellable: " + order + " in status PAID",
+        cancellation);
     jdbc.update("update orders set status = 'PENDING' where id = ?", order);
     String refund = "/api/orders/" + order + "/refund";
     assertProblem(
@@ -355,46 +368,59 @@ class OrderApiCharacterizationIT extends IntegrationTest {
         refund);
   }
 
-  @ParameterizedTest
-  @CsvSource({
-    "200, DECLINED, 402, payment-declined, payment declined",
-    "500, ERROR, 502, payment-unavailable, payment gateway unavailable",
-    "200, AUTHORIZED, 504, payment-timeout, payment gateway timed out"
-  })
-  @DisplayName("Errores de pasarela mantienen el cuerpo completo")
-  void should_return_payment_problem_when_gateway_fails(
-      int gatewayStatus, String gatewayBody, int status, String slug, String detail) {
-    wiremock()
-        .register(
-            com.github.tomakehurst.wiremock.client.WireMock.post(urlEqualTo("/authorizations"))
-                .willReturn(
-                    aResponse()
-                        .withFixedDelay(status == 504 ? 4000 : 0)
-                        .withStatus(gatewayStatus)
-                        .withHeader("Content-Type", "application/json")
-                        .withBody("{\"status\":\"" + gatewayBody + "\"}")));
-    String path = "/api/orders/" + order + "/confirmation";
-    assertProblem(request("POST", path, customerToken, null), status, slug, detail, path);
+  @Test
+  @DisplayName("Precio ausente impide crear el pedido")
+  void should_reject_creation_when_product_price_is_missing() {
+    stubPrices("[]");
+    String path = "/api/orders";
+    assertProblem(
+        request("POST", path, customerToken, lines(2)),
+        422,
+        "payment-price-unavailable",
+        "payment price unavailable",
+        path);
+    assertThat(jdbc.queryForList("select id from orders", UUID.class)).containsExactly(order);
+    assertThat(orderStatus(order)).isEqualTo("PENDING");
+    assertThat(available(product)).isEqualTo(7);
+    assertThat(jdbc.queryForObject("select count(*) from checkout_saga", Integer.class)).isZero();
   }
 
-  @Test
-  @DisplayName("Precio ausente impide confirmar el pedido")
-  void should_return_price_problem_when_catalog_product_is_missing() {
-    jdbc.update("update orders set payment_amount = null where id = ?", order);
-    // Lab S23 (ADR 0017): el precio viene de catalog-service; un producto que no conoce no aparece.
+  private void stubPrices(String prices) {
     wiremock()
         .register(
             com.github.tomakehurst.wiremock.client.WireMock.get(
                     com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo(
                         "/internal/catalog/prices"))
-                .willReturn(com.github.tomakehurst.wiremock.client.WireMock.okJson("[]")));
-    String path = "/api/orders/" + order + "/confirmation";
-    assertProblem(
-        request("POST", path, customerToken, null),
-        422,
-        "payment-price-unavailable",
-        "payment price unavailable",
-        path);
+                .willReturn(com.github.tomakehurst.wiremock.client.WireMock.okJson(prices)));
+  }
+
+  private void assertStartedCheckout(UUID created) throws Exception {
+    var stored = spiedCheckoutSagas.loadByOrderId(created).orElseThrow();
+    assertThat(stored.version()).isEqualTo(1);
+    assertThat(stored.saga().sagaId()).isEqualTo(created);
+    assertThat(stored.saga().orderId()).isEqualTo(created);
+    assertThat(stored.saga().total()).isEqualByComparingTo("200.00");
+    assertThat(stored.saga().currency().getCurrencyCode()).isEqualTo("COP");
+    assertThat(stored.saga().lines())
+        .containsExactly(new com.codeja.master_acdc.ordering.domain.model.OrderLine(product, 2));
+    assertThat(sagaState(created)).isEqualTo("RESERVING_STOCK");
+    var commands =
+        jdbc.queryForList(
+            """
+            select topic, message::text as message from checkout_command_outbox where saga_id = ?
+            """,
+            created);
+    assertThat(commands).hasSize(1);
+    assertThat(commands.getFirst().get("topic")).isEqualTo(CheckoutKafka.INVENTORY_COMMANDS);
+    var command =
+        tools.jackson.databind.json.JsonMapper.builder()
+            .build()
+            .readTree((String) commands.getFirst().get("message"));
+    assertThat(command.path("sagaId").asString()).isEqualTo(created.toString());
+    assertThat(command.path("orderId").asString()).isEqualTo(created.toString());
+    assertThat(command.path("type").asString()).isEqualTo("ReserveStock");
+    assertThat(new JsonContent(command.path("payload").toString()))
+        .isStrictlyEqualTo("{\"lines\":[{\"productId\":\"" + product + "\",\"quantity\":2}]}");
   }
 
   @Test

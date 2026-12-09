@@ -3,9 +3,7 @@ package com.codeja.master_acdc.inventory;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.codeja.master_acdc.IntegrationTest;
 import com.codeja.master_acdc.inventory.api.InventoryFacade;
-import com.codeja.master_acdc.inventory.domain.model.ReservationResult;
 import com.codeja.master_acdc.inventory.domain.model.StockLine;
 import java.util.List;
 import java.util.Map;
@@ -16,7 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-class StockEventAtomicityIT extends IntegrationTest {
+class StockEventAtomicityIT extends InventoryReservationTestSupport {
   private static final UUID A = UUID.fromString("11111111-1111-1111-1111-111111111111");
   private static final UUID B = UUID.fromString("22222222-2222-2222-2222-222222222222");
 
@@ -30,7 +28,7 @@ class StockEventAtomicityIT extends IntegrationTest {
     failOutbox("fail_reservation_event");
 
     try {
-      assertThatThrownBy(() -> inventory.reserve(List.of(new StockLine(A, 3))))
+      assertThatThrownBy(() -> reserve(List.of(new StockLine(A, 3))))
           .isInstanceOf(DataIntegrityViolationException.class);
       assertStock(A, 10, 4);
       assertThat(outboxCount()).isZero();
@@ -61,9 +59,9 @@ class StockEventAtomicityIT extends IntegrationTest {
     insert(A, 10, 1);
     insert(B, 1, 1);
 
-    ReservationResult result = inventory.reserve(List.of(new StockLine(A, 3), new StockLine(B, 2)));
+    var result = reserve(List.of(new StockLine(A, 3), new StockLine(B, 2)));
 
-    assertThat(result).isEqualTo(ReservationResult.INSUFFICIENT_STOCK);
+    assertThat(rejection(result)).isEqualTo("INSUFFICIENT_STOCK");
     assertStock(A, 10, 1);
     assertStock(B, 1, 1);
     assertThat(outboxCount()).isZero();

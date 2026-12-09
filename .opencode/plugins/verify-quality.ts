@@ -8,13 +8,14 @@
 //    su siguiente turno (ya no arranca solo a corregir, como en V1).
 import path from "node:path"
 import fs from "node:fs"
+import os from "node:os"
 import { alivePlugins, editedPaths, heartbeat, isShell, missingPlugins, run, runSync, subscribe } from "../lib/acdc.ts"
 
 const MAX_ATTEMPTS = 3
 // Herramientas que se permiten con el harness incompleto (no modifican nada).
 const READ_ONLY_TOOLS = new Set(["read", "glob", "grep", "list", "webfetch", "websearch", "skill", "todoread"])
 // Rutas RELATIVAS a la raíz del repo: config/ de la raíz, no infrastructure/config/
-const PROTECTED = /^(config|\.mvn|\.claude|\.opencode|\.github|scripts)\/|^pom\.xml$|^verify-quality\.sh$|^lefthook\.yml$|^openspec\/config\.yaml$|^src\/main\/resources\/application[^/]*$|^\.env(\..*)?$|^semgrep-rules\/|^\.semgrepignore$|^\.gitleaks(\.toml|ignore)$|^gitleaks-baseline\.json$|^\.acdc\/open-findings\.md$|^src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/mongo\/CatalogSchemaValidator\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/cache\/(CacheTtlPolicy|ProductDetailCache)\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/infrastructure\/config\/HttpSecurityConfiguration\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/infrastructure\/adapters\/out\/security\/(JwtTokenAdapter|JwtDecoderFactory|SessionVersionValidator)\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/domain\/model\/Role\.java$|^src\/test\/java\/com\/codeja\/master_acdc\/arch(itecture)?\/|^src\/test\/resources\/(archunit\.properties$|archunit_store\/)|^docs\/adr\/|^docs\/domain\/context-map\.md$|^[^/]+\/pom\.xml$|^[^/]+\/\.mvn\/|^[^/]+\/src\/main\/resources\/application[^/]*$|^[^/]+\/src\/test\/java\/com\/codeja\/master_acdc\/(arch(itecture)?\/|IntegrationTest(Beans)?\.java$|TestcontainersConfiguration\.java$|[^/]*SecurityMatrixIT\.java$)|^[^/]+\/src\/test\/resources\/(archunit\.properties$|archunit_store\/)|^[^/]+\/src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/(mongo\/CatalogSchemaValidator|cache\/(CacheTtlPolicy|ProductDetailCache))\.java$|^\.acdc\/protected-window\.txt$|^\.spectral\.yaml$|^gateway\/src\/main\/java\/com\/codeja\/master_acdc\/gateway\/(GatewayRoutes|GatewaySecurity|GatewayIdentityHeadersFilter)\.java$|^api\/events\/|^[^/]+\/api\/oasdiff-accepted\.txt$|^src\/main\/java\/com\/codeja\/master_acdc\/ordering\/infrastructure\/(config\/OrderProjectionsConsumerConfiguration|adapters\/out\/messaging\/OrderEventsDeadLetters)\.java$|^[^/]+\/src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/config\/OrderEventsConsumerConfiguration\.java$/
+const PROTECTED = /^(config|\.mvn|\.claude|\.opencode|\.github|scripts)\/|^pom\.xml$|^verify-quality\.sh$|^lefthook\.yml$|^openspec\/config\.yaml$|^src\/main\/resources\/application[^/]*$|^\.env(\..*)?$|^semgrep-rules\/|^\.semgrepignore$|^\.gitleaks(\.toml|ignore)$|^gitleaks-baseline\.json$|^\.acdc\/open-findings\.md$|^src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/mongo\/CatalogSchemaValidator\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/cache\/(CacheTtlPolicy|ProductDetailCache)\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/infrastructure\/config\/HttpSecurityConfiguration\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/infrastructure\/adapters\/out\/security\/(JwtTokenAdapter|JwtDecoderFactory|SessionVersionValidator)\.java$|^src\/main\/java\/com\/codeja\/master_acdc\/identity\/domain\/model\/Role\.java$|^src\/test\/java\/com\/codeja\/master_acdc\/arch(itecture)?\/|^src\/test\/resources\/(archunit\.properties$|archunit_store\/)|^docs\/adr\/|^docs\/domain\/context-map\.md$|^openspec\/specs\/checkout-saga\/spec\.md$|^[^/]+\/pom\.xml$|^[^/]+\/\.mvn\/|^[^/]+\/src\/main\/resources\/application[^/]*$|^[^/]+\/src\/test\/java\/com\/codeja\/master_acdc\/(arch(itecture)?\/|IntegrationTest(Beans)?\.java$|TestcontainersConfiguration\.java$|[^/]*SecurityMatrixIT\.java$)|^[^/]+\/src\/test\/resources\/(archunit\.properties$|archunit_store\/)|^[^/]+\/src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/adapters\/out\/(mongo\/CatalogSchemaValidator|cache\/(CacheTtlPolicy|ProductDetailCache))\.java$|^\.acdc\/protected-window\.txt$|^\.spectral\.yaml$|^gateway\/src\/main\/java\/com\/codeja\/master_acdc\/gateway\/(GatewayRoutes|GatewaySecurity|GatewayIdentityHeadersFilter)\.java$|^api\/events\/|^[^/]+\/api\/oasdiff-accepted\.txt$|^src\/main\/java\/com\/codeja\/master_acdc\/ordering\/infrastructure\/(config\/OrderProjectionsConsumerConfiguration|adapters\/out\/messaging\/OrderEventsDeadLetters)\.java$|^[^/]+\/src\/main\/java\/com\/codeja\/master_acdc\/catalog\/infrastructure\/config\/OrderEventsConsumerConfiguration\.java$/
 
 // Tests guardianes (lab S09, paso 8): misma lista que protect-verify.sh y verify-quality.sh
 const GUARDS_FILE = "scripts/protected-tests.txt"
@@ -31,7 +32,31 @@ function guardMessage(rel: string): string {
     `No se borra, no se mueve, no se renombra ni se debilita. Si crees que sobra o es lento, explica por qué a la persona y detente.`
 }
 
+// Homelab (2026-12-05): con ACDC_REMOTE_VERIFY definido, los tests (Maven test/verify/install/package,
+// Failsafe, PIT) no corren en el PC de la persona: van al homelab con scripts/remote-run.sh, igual que el
+// Verify. Solo se mira lo que se ejecuta en local, es decir, lo que va antes de remote-run.sh.
+const LOCAL_TESTS = /(^|[\s;&|(])(\.\/|\S*[\\/])?mvnw?(\.cmd)?\s[^;&|]*?(?<![\w-])(test|verify|integration-test|install|package|failsafe:\S*|org\.pitest\S*|pitest\S*)(?![\w-])/i
+// El host sale de la variable o de ~/.acdc-remote-verify: la shell bash del agente no siempre hereda las
+// variables de Windows, y el plugin tiene que bloquear igual.
+function remoteHost(): string {
+  if (process.env.ACDC_REMOTE_VERIFY) return process.env.ACDC_REMOTE_VERIFY
+  const file = path.join(os.homedir(), ".acdc-remote-verify")
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() : ""
+}
+
+function checkRemoteTests(cmd: string): void {
+  if (!remoteHost()) return
+  const local = cmd.split(/scripts[\\/]remote-run\.sh/)[0]
+  if (LOCAL_TESTS.test(local)) throw new Error(
+    "AC/DC: en este equipo los tests se ejecutan en el homelab (ACDC_REMOTE_VERIFY), no en el PC de la persona. " +
+    "Lanza el mismo comando con: bash scripts/remote-run.sh '<comando>' " +
+    "(por ejemplo: bash scripts/remote-run.sh './mvnw -B verify -Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=MiIT'). " +
+    "Los informes quedan allí: léelos con bash scripts/remote-run.sh 'tail -100 target/failsafe-reports/<clase>-output.txt'. " +
+    "Si el homelab no responde, explícalo a la persona y detente; no ejecutes los tests en local.")
+}
+
 function checkShell(cmd: string, guards: string[]): void {
+  checkRemoteTests(cmd)
   // Lab S14: el umbral de cobertura no se sortea pasando la propiedad (-D, MAVEN_OPTS) a Maven.
   if (/acdc\.coverage/.test(cmd)) throw new Error("AC/DC: el umbral de cobertura de ramas (acdc.coverage.* en pom.xml) no se cambia ni se desactiva desde la línea de comandos. Cubre las ramas de regla con tests o explica a la persona por qué una rama no merece test y detente.")
   // Lab S15: ni el umbral de PIT ni sus mutadores por la línea de comandos; nadie antepone otro PATH a verify-quality.sh.

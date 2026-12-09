@@ -185,7 +185,8 @@ class CatalogProductNamesAdapterIT extends IntegrationTest {
               return products.findByIds(ids);
             },
             customer -> java.util.Optional.of("Ana"),
-            Clock.fixed(Instant.parse("2026-12-01T10:00:00Z"), ZoneOffset.UTC));
+            Clock.fixed(Instant.parse("2026-12-01T10:00:00Z"), ZoneOffset.UTC),
+            lines -> java.math.BigDecimal.valueOf(200));
     assertThat(
             service
                 .create(

@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shop.example/events/order-checkout-progressed.v1.schema.json",
+  "title": "OrderCheckoutProgressed v1",
+  "description": "Paso aceptado del coordinador de una compra. aggregateVersion observa el pedido; sagaVersion y stepIndex ordenan el progreso.",
+  "type": "object",
+  "required": ["eventId", "type", "version", "occurredAt", "orderId", "aggregateVersion", "payload"],
+  "properties": {
+    "eventId": {"type": "string", "format": "uuid"},
+    "type": {"const": "OrderCheckoutProgressed"},
+    "version": {"const": 1},
+    "occurredAt": {"type": "string", "format": "date-time"},
+    "orderId": {"type": "string", "format": "uuid"},
+    "aggregateVersion": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+    "payload": {
+      "type": "object",
+      "required": ["sagaId", "sagaVersion", "stepIndex", "step", "state", "retries"],
+      "properties": {
+        "sagaId": {"type": "string", "format": "uuid"},
+        "sagaVersion": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "stepIndex": {"type": "integer", "minimum": 0, "maximum": 1},
+        "step": {
+          "type": "string",
+          "enum": [
+            "CHECKOUT_STARTED",
+            "STOCK_RESERVED",
+            "STOCK_REJECTED",
+            "PAYMENT_CAPTURED",
+            "PAYMENT_DECLINED",
+            "INVENTORY_TIMEOUT",
+            "PAYMENT_TIMEOUT",
+            "REFUND_STARTED",
+            "RELEASE_STARTED",
+            "PAYMENT_REFUNDED",
+            "STOCK_RELEASED",
+            "COMPENSATION_RETRIED",
+            "COMPENSATION_STUCK",
+            "COMPENSATION_RELAUNCHED"
+          ]
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "RESERVING_STOCK",
+            "CAPTURING_PAYMENT",
+            "COMPLETED",
+            "REFUNDING_PAYMENT",
+            "RELEASING_STOCK",
+            "COMPENSATION_STUCK",
+            "FAILED"
+          ]
+        },
+        "retries": {"type": "integer", "minimum": 0, "maximum": 3},
+        "reason": {
+          "type": "string",
+          "enum": [
+            "INSUFFICIENT_STOCK",
+            "UNKNOWN_PRODUCT",
+            "PAYMENT_DECLINED",
+            "INVENTORY_TIMEOUT",
+            "PAYMENT_TIMEOUT"
+          ]
+        },
+        "compensationStep": {"type": "string", "enum": ["REFUND_PAYMENT", "RELEASE_STOCK"]},
+        "deadline": {"type": "string", "format": "date-time"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"state": {"enum": ["REFUNDING_PAYMENT", "RELEASING_STOCK", "COMPENSATION_STUCK", "FAILED"]}}},
+          "then": {"required": ["reason"]},
+          "else": {"not": {"required": ["reason"]}}
+        },
+        {
+          "if": {"properties": {"state": {"enum": ["REFUNDING_PAYMENT", "RELEASING_STOCK", "COMPENSATION_STUCK"]}}},
+          "then": {"required": ["compensationStep"]},
+          "else": {"not": {"required": ["compensationStep"]}}
+        },
+        {
+          "if": {"properties": {"state": {"enum": ["RESERVING_STOCK", "CAPTURING_PAYMENT", "REFUNDING_PAYMENT", "RELEASING_STOCK"]}}},
+          "then": {"required": ["deadline"]},
+          "else": {"not": {"required": ["deadline"]}}
+        },
+        {
+          "if": {"properties": {"state": {"const": "REFUNDING_PAYMENT"}}},
+          "then": {"properties": {"compensationStep": {"const": "REFUND_PAYMENT"}, "reason": {"const": "PAYMENT_TIMEOUT"}}}
+        },
+        {
+          "if": {"properties": {"state": {"const": "RELEASING_STOCK"}}},
+          "then": {"properties": {"compensationStep": {"const": "RELEASE_STOCK"}}}
+        },
+        {
+          "if": {"properties": {"state": {"const": "COMPENSATION_STUCK"}}},
+          "then": {"properties": {"retries": {"const": 3}}}
+        },
+        {
+          "if": {"properties": {"state": {"enum": ["RESERVING_STOCK", "CAPTURING_PAYMENT", "COMPLETED", "FAILED"]}}},
+          "then": {"properties": {"retries": {"const": 0}}}
+        }
+      ]
+    }
+  }
+}

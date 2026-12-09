@@ -3,6 +3,8 @@ package com.codeja.master_acdc.ordering.infrastructure.adapters.out.events;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.codeja.master_acdc.ordering.domain.checkout.CheckoutFailureReason;
+import com.codeja.master_acdc.ordering.domain.checkout.OrderRejection;
 import com.codeja.master_acdc.ordering.domain.event.OrderCancelled;
 import com.codeja.master_acdc.ordering.domain.event.OrderConfirmed;
 import com.codeja.master_acdc.ordering.domain.event.OrderEvent;
@@ -10,6 +12,8 @@ import com.codeja.master_acdc.ordering.domain.event.OrderPaymentAbandoned;
 import com.codeja.master_acdc.ordering.domain.event.OrderPaymentStarted;
 import com.codeja.master_acdc.ordering.domain.event.OrderPlaced;
 import com.codeja.master_acdc.ordering.domain.event.OrderRefunded;
+import com.codeja.master_acdc.ordering.domain.event.OrderRejected;
+import com.codeja.master_acdc.ordering.domain.model.OrderConfirmation;
 import com.codeja.master_acdc.ordering.domain.model.OrderCreation;
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
 import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
@@ -39,7 +43,13 @@ class OrderIntegrationEventMapperTest {
             LINES);
     var started = new OrderPaymentStarted(ORDER, 2, NOW);
     var abandoned = new OrderPaymentAbandoned(ORDER, 3, NOW);
-    var confirmed = new OrderConfirmed(ORDER, LINES, 4, NOW, new BigDecimal("25.30"));
+    var confirmed =
+        new OrderConfirmed(
+            ORDER,
+            LINES,
+            4,
+            NOW,
+            new OrderConfirmation(new BigDecimal("25.30"), OrderStatus.PAYING));
     var cancelled = new OrderCancelled(ORDER, LINES, 5, NOW, OrderStatus.PAID);
     var refunded = new OrderRefunded(ORDER, LINES, 6, NOW, OrderStatus.PAID);
     assertMessage(placed, "OrderPlaced", 1);
@@ -54,7 +64,13 @@ class OrderIntegrationEventMapperTest {
   void should_write_decimal_amount_and_integer_quantity_when_mapping_confirmation() {
     var message =
         OrderIntegrationEventMapper.message(
-            new OrderConfirmed(ORDER, LINES, 4, NOW, new BigDecimal("25.30")), UUID.randomUUID());
+            new OrderConfirmed(
+                ORDER,
+                LINES,
+                4,
+                NOW,
+                new OrderConfirmation(new BigDecimal("25.30"), OrderStatus.PAYING)),
+            UUID.randomUUID());
     assertThat(message).isNotNull();
     var payload = message.path("payload");
     assertThat(payload.path("fixedAmount").isNumber()).isTrue();
@@ -93,6 +109,30 @@ class OrderIntegrationEventMapperTest {
     var event = new OrderRefunded(ORDER, List.of(), 6, NOW, OrderStatus.PAID);
     assertThatThrownBy(() -> OrderIntegrationEventMapper.message(event, UUID.randomUUID()))
         .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  @DisplayName("Rechazo local publica el contrato v1 existente")
+  void should_write_rejection_envelope_when_event_is_a_rejection() {
+    var saga = UUID.randomUUID();
+    var event =
+        new OrderRejected(
+            ORDER,
+            LINES,
+            2,
+            NOW,
+            new OrderRejection(saga, CheckoutFailureReason.INSUFFICIENT_STOCK));
+    var message = OrderIntegrationEventMapper.message(event, UUID.randomUUID());
+    assertThat(message).isNotNull();
+    assertThat(message.path("type").asText()).isEqualTo("OrderRejected");
+    assertThat(message.path("aggregateVersion").asInt()).isEqualTo(2);
+    var payload = message.path("payload");
+    assertThat(payload.path("fromStatus").asText()).isEqualTo("PENDING");
+    assertThat(payload.path("toStatus").asText()).isEqualTo("REJECTED");
+    assertThat(payload.path("sagaId").asText()).isEqualTo(saga.toString());
+    assertThat(payload.path("reason").asText()).isEqualTo("INSUFFICIENT_STOCK");
+    assertThat(payload.path("lines").get(0).path("productId").asText())
+        .isEqualTo(PRODUCT.toString());
   }
 
   private void assertMessage(OrderEvent event, String type, int aggregateVersion) {

@@ -2,11 +2,11 @@ package com.codeja.master_acdc.ordering;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.argThat;
-import static org.mockito.Mockito.doAnswer;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.codeja.master_acdc.ordering.domain.event.OrderConfirmed;
+import com.codeja.master_acdc.ordering.domain.checkout.CheckoutReply;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.OutboxKafkaRelay;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
@@ -33,7 +33,6 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.ProducerFactory;
 import org.springframework.kafka.support.serializer.JacksonJsonSerializer;
@@ -57,12 +56,11 @@ class OrderEventsKafkaPublicationIT extends OrderEventSupport {
   @Test
   @DisplayName("Confirmación publica un registro válido contra el esquema")
   void should_publish_valid_record_when_order_is_confirmed() throws Exception {
-    UUID id = create();
-    command(id, "confirmation").andExpect(status().isOk());
+    UUID id = paid(create());
 
     publishAll();
 
-    var records = recordsFor(id, 3);
+    var records = recordsFor(id, 2);
     var confirmation = only(records, "OrderConfirmed");
     assertThat(confirmation.key()).isEqualTo(id.toString());
     assertThat(schemaErrors("order-confirmed", confirmation.value())).isEmpty();
@@ -73,35 +71,31 @@ class OrderEventsKafkaPublicationIT extends OrderEventSupport {
   @DisplayName("Fallo al registrar el evento revierte el pedido")
   void should_not_publish_confirmation_when_event_write_fails() throws Exception {
     UUID id = create();
-    doAnswer(
-            call -> {
-              call.callRealMethod();
-              throw new DataIntegrityViolationException("failure after durable append");
-            })
-        .when(spiedOrderEvents)
-        .publish(argThat(events -> events.stream().anyMatch(OrderConfirmed.class::isInstance)));
+    settleCheckout();
+    assertThat(sagaState(id)).isEqualTo("CAPTURING_PAYMENT");
+    doThrow(new IllegalStateException("publish failed")).when(spiedOrderEvents).publish(anyList());
 
-    assertThatThrownBy(() -> command(id, "confirmation"))
-        .hasRootCauseInstanceOf(DataIntegrityViolationException.class);
+    assertThatThrownBy(() -> handleReply.handle(new CheckoutReply.PaymentCaptured(id)))
+        .isInstanceOf(IllegalStateException.class);
 
+    assertThat(orderStatus(id)).isEqualTo("PENDING");
+    assertThat(history(id)).noneMatch(row -> "order.confirmed.v1".equals(row.type()));
     publishAll();
-    var records = recordsFor(id, 2);
-    assertThat(records).noneMatch(record -> "OrderConfirmed".equals(type(record)));
+    assertThat(recordsFor(id, 1)).noneMatch(record -> "OrderConfirmed".equals(type(record)));
   }
 
   @Test
   @DisplayName("Eventos del mismo pedido en la misma partición y en orden")
   void should_publish_in_one_partition_and_version_order_when_events_share_order()
       throws Exception {
-    UUID id = create();
-    command(id, "confirmation").andExpect(status().isOk());
+    UUID id = paid(create());
 
     publishAll();
 
-    var records = recordsFor(id, 3);
+    var records = recordsFor(id, 2);
     assertThat(records)
         .extracting(record -> JSON.readTree(record.value()).path("aggregateVersion").asInt())
-        .containsExactly(1, 2, 3);
+        .containsExactly(1, 2);
     assertThat(records)
         .extracting(ConsumerRecord::partition)
         .containsOnly(records.getFirst().partition());
@@ -140,29 +134,27 @@ class OrderEventsKafkaPublicationIT extends OrderEventSupport {
   @Test
   @DisplayName("Broker no disponible deja el evento pendiente")
   void should_keep_event_pending_when_broker_is_unavailable() throws Exception {
-    UUID id = create();
-    command(id, "confirmation").andExpect(status().isOk());
+    UUID id = paid(create());
     String eventId = confirmationEventId(id);
     var unreachable =
         new OutboxKafkaRelay(
             jdbc, new TransactionTemplate(transactions), producerFactory("localhost:1"), TOPIC);
 
     assertThatThrownBy(unreachable::publishPending).isInstanceOf(RuntimeException.class);
-    assertThat(pendingCount(id)).isEqualTo(3);
+    assertThat(pendingCount(id)).isEqualTo(2);
 
     publishAll();
 
-    var confirmation = only(recordsFor(id, 3), "OrderConfirmed");
+    var confirmation = only(recordsFor(id, 2), "OrderConfirmed");
     assertThat(JSON.readTree(confirmation.value()).path("eventId").asText()).isEqualTo(eventId);
   }
 
   @Test
   @DisplayName("Fallo al marcar publicado permite reenviar")
   void should_resend_with_same_identity_when_marking_published_fails() throws Exception {
-    UUID id = create();
-    command(id, "confirmation").andExpect(status().isOk());
+    UUID id = paid(create());
     publishAll();
-    recordsFor(id, 3);
+    recordsFor(id, 2);
     String eventId = confirmationEventId(id);
     jdbc.update(
         """
@@ -174,7 +166,7 @@ class OrderEventsKafkaPublicationIT extends OrderEventSupport {
     publishAll();
 
     var confirmations =
-        recordsFor(id, 4).stream().filter(record -> "OrderConfirmed".equals(type(record))).toList();
+        recordsFor(id, 3).stream().filter(record -> "OrderConfirmed".equals(type(record))).toList();
     assertThat(confirmations).hasSize(2);
     assertThat(confirmations)
         .allSatisfy(
@@ -186,8 +178,7 @@ class OrderEventsKafkaPublicationIT extends OrderEventSupport {
   @Test
   @DisplayName("Reembolso publica un registro válido contra el esquema")
   void should_publish_refund_record_when_order_is_refunded() throws Exception {
-    UUID id = create();
-    command(id, "confirmation").andExpect(status().isOk());
+    UUID id = paid(create());
     command(id, "refund").andExpect(status().isOk());
     assertThat(
             jdbc.queryForObject(
@@ -201,14 +192,14 @@ class OrderEventsKafkaPublicationIT extends OrderEventSupport {
 
     publishAll();
 
-    var records = recordsFor(id, 4);
+    var records = recordsFor(id, 3);
     var refunded = only(records, "OrderRefunded");
     assertThat(refunded.key()).isEqualTo(id.toString());
-    assertThat(JSON.readTree(refunded.value()).path("aggregateVersion").asInt()).isEqualTo(4);
+    assertThat(JSON.readTree(refunded.value()).path("aggregateVersion").asInt()).isEqualTo(3);
     assertThat(schemaErrors("order-refunded", refunded.value())).isEmpty();
     assertThat(records)
         .extracting(record -> JSON.readTree(record.value()).path("aggregateVersion").asInt())
-        .containsExactly(1, 2, 3, 4);
+        .containsExactly(1, 2, 3);
   }
 
   private void publishAll() {
@@ -312,7 +303,8 @@ class OrderEventsKafkaPublicationIT extends OrderEventSupport {
                     .poll(Duration.ofMillis(500))
                     .forEach(
                         record -> {
-                          if (id.toString().equals(record.key())) {
+                          if (id.toString().equals(record.key())
+                              && !"OrderCheckoutProgressed".equals(type(record))) {
                             found.add(record);
                           }
                         });
@@ -346,9 +338,9 @@ class OrderEventsKafkaPublicationIT extends OrderEventSupport {
         """
         select count(*) from outbox_event
         where aggregate_id = ? and message is not null and published_at is null
+          and event_type not like 'order.checkout-progressed.%'
         """,
-        Integer.class,
-        id);
+        Integer.class, id);
   }
 
   private List<String> schemaErrors(String file, String json) {

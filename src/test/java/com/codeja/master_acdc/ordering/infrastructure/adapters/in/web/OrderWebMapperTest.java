@@ -27,14 +27,29 @@ class OrderWebMapperTest {
                     id,
                     OrderStatus.PENDING,
                     List.of(new OrderDetailWithNames.Line(product, 2, "Actual")),
-                    1,
-                    true)))
+                    new OrderDetailWithNames.Metadata(1, true, java.util.Optional.empty()))))
         .isEqualTo(
             new OrderDetailResponse(
                 id,
                 OrderStatus.PENDING,
                 List.of(new OrderDetailResponse.DetailLine(product, 2, "Actual")),
-                true));
+                true,
+                null));
+  }
+
+  @Test
+  @DisplayName("Detalle incluye el motivo del rechazo cuando está registrado")
+  void should_map_rejection_reason_when_detail_is_rejected() {
+    UUID id = UUID.randomUUID();
+    var detail =
+        new OrderDetailWithNames(
+            id,
+            OrderStatus.REJECTED,
+            List.of(new OrderDetailWithNames.Line(UUID.randomUUID(), 1, "Producto")),
+            new OrderDetailWithNames.Metadata(
+                2, true, java.util.Optional.of("INSUFFICIENT_STOCK")));
+    assertThat(OrderWebMapper.detail(detail).rejectionReason()).isEqualTo("INSUFFICIENT_STOCK");
+    assertThat(OrderWebMapper.detail(detail).status()).isEqualTo(OrderStatus.REJECTED);
   }
 
   @Test

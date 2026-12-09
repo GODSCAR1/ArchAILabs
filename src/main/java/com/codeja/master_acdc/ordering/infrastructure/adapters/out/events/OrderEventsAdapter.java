@@ -7,6 +7,7 @@ import com.codeja.master_acdc.ordering.domain.event.OrderPaymentAbandoned;
 import com.codeja.master_acdc.ordering.domain.event.OrderPaymentStarted;
 import com.codeja.master_acdc.ordering.domain.event.OrderPlaced;
 import com.codeja.master_acdc.ordering.domain.event.OrderRefunded;
+import com.codeja.master_acdc.ordering.domain.event.OrderRejected;
 import com.codeja.master_acdc.ordering.domain.port.PublishOrderEvents;
 import java.sql.Timestamp;
 import java.util.List;
@@ -53,6 +54,7 @@ public final class OrderEventsAdapter implements PublishOrderEvents {
         case OrderPaymentStarted ignored -> {}
         case OrderPaymentAbandoned ignored -> {}
         case OrderRefunded ignored -> {}
+        case OrderRejected ignored -> {}
       }
     }
   }

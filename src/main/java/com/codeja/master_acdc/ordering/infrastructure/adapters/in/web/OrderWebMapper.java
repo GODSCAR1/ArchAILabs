@@ -68,7 +68,8 @@ final class OrderWebMapper {
                     new OrderDetailResponse.DetailLine(
                         line.productId(), line.quantity(), line.productName()))
             .toList(),
-        detail.catalogAvailable());
+        detail.metadata().catalogAvailable(),
+        detail.metadata().rejectionReason().orElse(null));
   }
 
   public static OrderSummaryResponse summary(OrderSummary order) {

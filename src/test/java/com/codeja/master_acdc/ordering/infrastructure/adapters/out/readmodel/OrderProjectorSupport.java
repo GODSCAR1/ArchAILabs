@@ -157,6 +157,7 @@ abstract class OrderProjectorSupport extends IntegrationTest {
           case PENDING -> "order.payment-abandoned.v1";
           case CANCELLED -> "order.cancelled.v1";
           case REFUNDED -> "order.refunded.v1";
+          case REJECTED -> "order.rejected.v1";
           case SHIPPED -> throw new IllegalArgumentException("No shipped event");
         };
     return new OrderProjectionEvent(

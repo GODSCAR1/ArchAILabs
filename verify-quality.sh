@@ -5,6 +5,17 @@ case "${1:---fast}" in
   --fast|--full) ;;
   *) echo "uso: verify-quality.sh --fast | --full" >&2; exit 64 ;;
 esac
+# Homelab (2026-12-05): con ACDC_REMOTE_VERIFY=<host ssh>, este Verify se ejecuta en ese host con el
+# estado exacto del worktree (scripts/remote-verify.sh). Sin la variable, se lee ~/.acdc-remote-verify
+# (una línea con el host): no todas las shells que lanza el agente heredan las variables de Windows.
+# Sin ninguna de las dos, todo sigue en local.
+if [[ -z "${ACDC_REMOTE_VERIFY:-}" && -f "$HOME/.acdc-remote-verify" ]]; then
+  ACDC_REMOTE_VERIFY=$(tr -d '\r\n[:space:]' < "$HOME/.acdc-remote-verify")
+  export ACDC_REMOTE_VERIFY
+fi
+if [[ -n "${ACDC_REMOTE_VERIFY:-}" && -z "${ACDC_ON_REMOTE:-}" && "${GITHUB_ACTIONS:-}" != "true" ]]; then
+  exec bash scripts/remote-verify.sh "$@"
+fi
 export OPENSPEC_TELEMETRY=0
 # Lab S21: marca de inicio; los gates que leen informes de target/ solo aceptan los posteriores.
 ACDC_RUN_STAMP=$(mktemp)
@@ -211,7 +222,9 @@ L1_EXTRA=$(comm -23 <(echo "$L1_SUPPRESSED") <(echo "$L1_ALLOWED") | sed '/^$/d'
 [[ -z "$L1_EXTRA" ]] \
   || { echo "AC/DC: supresión no aprobada de SpotBugs, PMD, Error Prone/NullAway o Checkstyle (@SuppressFBWarnings, @SuppressWarnings(\"PMD.…\"/\"NullAway\"/check), NOPMD). Corrige el código; las supresiones solo las añade una persona en el PR, con motivo:" >&2; echo "$L1_EXTRA" >&2; exit 1; }
 # Un solo Maven y sin -q: PMD informa como [WARNING]. Error Prone y NullAway fallan en compile.
-if ! L1=$(./mvnw -B spotless:check checkstyle:check compile spotbugs:check pmd:check 2>&1); then
+# test-compile y no compile: PMD analiza también los tests con target/test-classes en su classpath, y en
+# el homelab ese target/ persiste entre fotos; sin recompilar, un .class viejo da falsos MissingOverride.
+if ! L1=$(./mvnw -B spotless:check checkstyle:check test-compile spotbugs:check pmd:check 2>&1); then
   grep -aE '^\[ERROR\]|PMD Failure' <<<"$L1" | grep -avE 'Re-run Maven|full stack trace|\[Help 1\]|For more information|^\[ERROR\][[:space:]]*$' >&2 || true
   echo "AC/DC: la capa 1 falló. Corrige cada línea de arriba (archivo, línea, regla o patrón); no suprimas avisos ni toques config/, pom.xml o .mvn/." >&2
   exit 1
@@ -246,21 +259,32 @@ CTX_STATS=(-Dlogging.level.org.springframework.test.context.cache=DEBUG -Dmaven.
 COVERAGE_HINT='AC/DC: fallan los tests o la cobertura de ramas de identity (salida de cada IT en target/failsafe-reports/*-output.txt). Si es la cobertura ("Rule violated … branches covered ratio"), escribe tests que verifiquen las ramas de regla de negocio (target/site/jacoco/index.html). El umbral (pom.xml) no se baja y un test sin aserciones no cuenta.'
 case "${1:---fast}" in
   --fast)
-    ./mvnw -q test
-    # Lab S12: el flujo real de autenticación (Testcontainers) también corre en el loop rápido.
-    # Lab S14: el check de JaCoCo va al final de este verify. SessionVersionRedisIT entra porque la
-    # carrera de reconstrucción en Redis (SETNX) solo se prueba con Redis real; comparte el contexto
-    # de AuthFlowIT (IdentityIntegrationSupport), así que solo suma el tiempo de sus tests.
-    # Lab S16: los IT que antes se llamaban *Test (matriz, autorización por método y número de
-    # consultas) siguen aquí: aportan la cobertura de ramas de identity y comparten el mismo contexto.
-    # Lab S16: SchemaIT (todas las migraciones desde cero + validación JPA) también en el loop rápido.
-    # Lab S23 paso 8: la caracterización de la API de pedidos también, para que un cambio de respuesta se vea
-    # en el loop rápido y no solo en --full (comparte el contexto de los demás IT; unos segundos).
-    ./mvnw -q -Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=AuthFlowIT,SessionVersionRedisIT,SecurityMatrixIT,ApiSecurityIT,MethodAuthorizationIT,AdminUsersQueryCountIT,SessionVersionQueryCountIT,OrderAuthorizationQueryCountIT,SchemaIT,OrderApiCharacterizationIT "${CTX_STATS[@]}" "$COVERAGE_GATE" verify \
-      || { echo "$COVERAGE_HINT" >&2; exit 1; } ;;
-  --full) ./mvnw -q "${CTX_STATS[@]}" "$COVERAGE_GATE" verify || { echo "$COVERAGE_HINT" >&2; exit 1; } ;;
+    # Homelab (2026-12-05): la salida de cada clase va a target/surefire-reports/*-output.txt, como la
+    # de los IT. Al modelo le llega el resumen de Maven y el mensaje de AC/DC, no los logs de Spring.
+    ./mvnw -q -Dmaven.test.redirectTestOutputToFile=true test \
+      || { echo "AC/DC: fallan los tests unitarios de la raíz (salida de cada clase en target/surefire-reports/*-output.txt). Corrige la causa; no desactives ni debilites tests." >&2; exit 1; }
+    # Lab S22 (2026-12-05, opción A): el loop rápido vuelve a la regla del curso (AC/DC-2 y AC/DC-3:
+    # unitarios y arquitectura; la integración, en --full y en CI). Medido en el homelab, los IT de
+    # identity (matriz, flujo de autenticación, caracterización, conteos) sumaban ~240 s por turno.
+    # Pasan al --full con el gate de cobertura de ramas de identity, que depende de ellos.
+    # Solo queda SchemaIT: todas las migraciones desde cero + validación JPA, en segundos, y es lo
+    # que más duele descubrir tarde. Los IT del módulo que toca un change los ejecuta el agente con
+    # scripts/remote-run.sh (AGENTS.md).
+    ./mvnw -q -Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=SchemaIT -Dmaven.test.redirectTestOutputToFile=true verify \
+      || { echo "AC/DC: falla SchemaIT (migraciones desde cero + validación JPA; salida en target/failsafe-reports/*SchemaIT-output.txt). Corrige la migración o la entidad; no edites migraciones publicadas." >&2; exit 1; } ;;
+  --full)
+    # Lab S22 paso 9 (measure-checkout-failure-paths): CheckoutFailurePathsIT arranca el JAR real de
+    # payments-service como proceso hijo y mide su ledger. Se empaqueta limpio en cada --full, antes
+    # de los IT de raíz, para no medir nunca un JAR de otra ejecución. Solo prepara el artefacto: el
+    # pipeline completo de Pagos (tests, IT, matriz y cobertura) sigue corriendo más abajo.
+    (cd payments-service && ./mvnw -B -q clean package -DskipTests) \
+      || { echo "AC/DC: no se pudo empaquetar payments-service antes de los IT de raíz (lo necesita CheckoutFailurePathsIT). Corrige el build de Pagos; no reutilices un JAR anterior." >&2; exit 1; }
+    ./mvnw -q "${CTX_STATS[@]}" "$COVERAGE_GATE" verify || { echo "$COVERAGE_HINT" >&2; exit 1; } ;;
 esac
 echo "▶ Contextos de Spring en los IT (lab S16)"
+if [[ "${1:---fast}" != "--full" ]]; then
+  echo "  (modo --fast: los IT se ejecutan en --full; aquí se comprueba con la suite completa)"
+else
 # La cache de contextos publica sus estadísticas en DEBUG; la salida de cada clase va a failsafe-reports/*-output.txt.
 MAX_IT_CONTEXTS=1
 IT_CONTEXTS=$(grep -hoE 'missCount = [0-9]+' target/failsafe-reports/*-output.txt 2>/dev/null | grep -oE '[0-9]+$' | sort -n | tail -1 || true)
@@ -274,6 +298,7 @@ MATRIX_REPORT=target/failsafe-reports/TEST-com.codeja.master_acdc.identity.Secur
 MATRIX_RUN=$(grep -o 'tests="[0-9]*"' "$MATRIX_REPORT" 2>/dev/null | head -1 | tr -dc '0-9')
 (( ${MATRIX_RUN:-0} >= 90 )) \
   || { echo "AC/DC: SecurityMatrixIT no se ejecutó completo (${MATRIX_RUN:-0} casos, mínimo 90). No la excluyas ni la recortes." >&2; exit 1; }
+fi
 echo "▶ Servicios: pipeline completo de cada uno (lab S23, ADR 0017)"
 # Un servicio es cualquier carpeta de primer nivel con pom.xml y mvnw: se descubren solos, así que un
 # servicio nuevo entra en Verify sin tocar este script. Cada uno ejecuta su propio build (capa 1,
@@ -295,11 +320,18 @@ for svc_pom in */pom.xml; do
     && tr -d '\r' < "$svc_pom" | grep -q '<minimum>${acdc.coverage.branch.minimum}</minimum>' \
     || { echo "AC/DC: el umbral de ramas de JaCoCo de $svc_pom (${SVC_MIN:-ausente}) está por debajo de $COVERAGE_FLOOR o desconectado del check. No se baja." >&2; exit 1; }
   rm -f "$svc/target/jacoco.exec"
-  if ! SVC_OUT=$(cd "$svc" && ./mvnw -B "$COVERAGE_GATE" -Dmaven.test.redirectTestOutputToFile=true verify 2>&1); then
+  # Lab S22 (opción A): en --fast, capa 1 y unitarios del servicio (sin IT ni gate de cobertura, que
+  # depende de ellos); su pipeline completo, con IT, matriz y cobertura, en --full y en CI.
+  if [[ "${1:---fast}" == "--full" ]]; then SVC_ARGS=("$COVERAGE_GATE"); else SVC_ARGS=(-DskipITs); fi
+  if ! SVC_OUT=$(cd "$svc" && ./mvnw -B "${SVC_ARGS[@]}" -Dmaven.test.redirectTestOutputToFile=true verify 2>&1); then
     grep -aE '^\[ERROR\]|PMD Failure|Rule violated|Tests run:.*(Failures: [1-9]|Errors: [1-9])' <<<"$SVC_OUT" \
       | grep -avE 'Re-run Maven|full stack trace|\[Help 1\]|For more information|^\[ERROR\][[:space:]]*$' >&2 || true
     echo "AC/DC: falla el pipeline de $svc (salida de cada IT en $svc/target/failsafe-reports/*-output.txt). Corrige la causa; no toques su pom.xml, config/ ni los guardianes, y no bajes el umbral." >&2
     exit 1
+  fi
+  if [[ "${1:---fast}" != "--full" ]]; then
+    echo "  $svc en verde (capa 1 y unitarios; IT, matriz y cobertura en --full)"
+    continue
   fi
   # La matriz de seguridad del servicio (*SecurityMatrixIT) es obligatoria y debe haberse ejecutado.
   SVC_MATRIX=$(cat "$svc"/target/failsafe-reports/TEST-*SecurityMatrixIT.xml 2>/dev/null | grep -o 'tests="[0-9]*"' | head -1 | tr -dc '0-9')
@@ -385,6 +417,18 @@ elif [[ "${1:---fast}" == "--full" || -n "$PIT_TOUCHED" ]]; then
   bash scripts/mutation-gate.sh
 else
   echo "  (sin cambios en pricing respecto a origin/main: se ejecuta en --full)"
+fi
+echo "▶ Capa 3: mutation testing del coordinador de checkout (lab S22, paso 10, docs/lab-s22.md)"
+# Mismo criterio que pricing: --full siempre; --fast si la rama toca el dominio del checkout o sus tests.
+CHECKOUT_PIT_DIRS=(src/main/java/com/codeja/master_acdc/ordering/domain/checkout src/test/java/com/codeja/master_acdc/ordering/domain/checkout)
+CHECKOUT_PIT_TOUCHED=$( { git diff --name-only "$PIT_BASE" -- "${CHECKOUT_PIT_DIRS[@]}"; git ls-files -o --exclude-standard -- "${CHECKOUT_PIT_DIRS[@]}"; } 2>/dev/null)
+if [[ "${GITHUB_ACTIONS:-}" == "true" && "${ACDC_LAYER3_IN_OWN_JOB:-}" == "true" ]]; then
+  echo "  (CI: la capa 3 del checkout se ejecuta en el job mutation-testing)"
+elif [[ "${1:---fast}" == "--full" || -n "$CHECKOUT_PIT_TOUCHED" ]]; then
+  [[ -f scripts/checkout-mutation-gate.sh ]] || { echo "AC/DC: falta scripts/checkout-mutation-gate.sh (capa 3 del checkout). Restáuralo; solo una persona lo retira." >&2; exit 1; }
+  bash scripts/checkout-mutation-gate.sh
+else
+  echo "  (sin cambios en ordering/domain/checkout respecto a origin/main: se ejecuta en --full)"
 fi
 # S13: + gitleaks + semgrep (capa 2)
 # S14: + PIT (--full) → S15: capa 3 de pricing

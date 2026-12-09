@@ -239,6 +239,9 @@ Hallazgos del paso 5, usados como evidencias en los ADR 0013-0015:
 6. **El cupón no llega al checkout:** `Coupon` vive en `pricing`, pero `PlaceOrderCommand` no lo transporta.
 7. **Catálogo lee la tabla `stock` de Inventario** con SQL (`CatalogStockProjectionJob`: `select product_id, available from stock`). Es una dependencia oculta Inventario → Catálogo que no sale en los imports y que ArchUnit no ve.
 
+> **Nota posterior (lab S22, 4b, ADR 0021):** esta transcripción es histórica. El flujo actual fija
+> el precio al crear la compra y la reserva viaja por mensajes. H7 y H8 siguen abiertos.
+
 ## Revisión de incoherencias de la transcripción
 
 | Comprobación | Resultado |

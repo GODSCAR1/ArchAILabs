@@ -53,7 +53,8 @@ public final class OutboxKafkaRelay {
             where previous.aggregate_id = e.aggregate_id
               and previous.message is not null
               and previous.published_at is null
-              and previous.aggregate_version < e.aggregate_version)
+              and (previous.aggregate_version < e.aggregate_version
+                or (previous.aggregate_version = e.aggregate_version and previous.id < e.id)))
         order by e.aggregate_id, e.aggregate_version, e.id
         limit ?
         for update skip locked

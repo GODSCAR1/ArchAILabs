@@ -12,23 +12,22 @@ class OrderCommandETagIT extends OrderEventSupport {
   @Test
   @DisplayName("ETag coincide con la versión del último evento de cada comando")
   void should_return_committed_final_version_when_commands_succeed() throws Exception {
-    var creation = createRequest().andExpect(status().isCreated()).andReturn();
+    var creation = createRequest().andExpect(status().isAccepted()).andReturn();
     UUID id = id(creation);
     assertTag(creation, id, 1);
-    assertTag(command(id, "confirmation").andExpect(status().isOk()).andReturn(), id, 3);
-    assertTag(command(id, "refund").andExpect(status().isOk()).andReturn(), id, 4);
-    UUID cancelled = create();
+    paid(id);
+    assertTag(command(id, "refund").andExpect(status().isOk()).andReturn(), id, 3);
+    UUID cancelled = legacyPending();
     assertTag(
         command(cancelled, "cancellation").andExpect(status().isOk()).andReturn(), cancelled, 2);
   }
 
-  @Test
-  void should_return_version_five_when_confirmation_follows_failed_attempt() throws Exception {
-    UUID id = create();
-    paymentFailure(402);
-    command(id, "confirmation").andExpect(status().isPaymentRequired());
-    authorized();
-    assertTag(command(id, "confirmation").andExpect(status().isOk()).andReturn(), id, 5);
+  private UUID legacyPending() {
+    UUID id = UUID.randomUUID();
+    jdbc.update("insert into orders(id,customer_id,status) values (?,?,'PENDING')", id, customer);
+    jdbc.update(
+        "insert into order_lines(order_id,product_id,quantity) values (?,?,2)", id, product);
+    return id;
   }
 
   private void assertTag(MvcResult result, UUID id, int version) throws Exception {

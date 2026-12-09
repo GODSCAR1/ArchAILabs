@@ -3,11 +3,16 @@ package com.codeja.master_acdc.inventory.infrastructure.adapters.out.persistence
 import com.codeja.master_acdc.inventory.domain.exception.StockBusyException;
 import com.codeja.master_acdc.inventory.domain.exception.StockRecordNotFoundException;
 import com.codeja.master_acdc.inventory.domain.model.StockBalance;
+import com.codeja.master_acdc.inventory.domain.port.CheckoutStock;
 import com.codeja.master_acdc.inventory.domain.port.StockRepository;
 import com.codeja.master_acdc.inventory.domain.port.StockReservationRepository;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -18,7 +23,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
  * Adaptador de persistencia de Inventario. Cada cambio real del saldo incrementa la versión e
  * inserta su evento en {@code inventory_stock_outbox} dentro de la misma transacción (ADR 0020).
  */
-public final class StockRepositoryAdapter implements StockRepository, StockReservationRepository {
+public final class StockRepositoryAdapter
+    implements StockRepository, StockReservationRepository, CheckoutStock {
 
   private final StockJpaRepository stockJpaRepository;
   private final JdbcTemplate jdbc;
@@ -84,6 +90,87 @@ public final class StockRepositoryAdapter implements StockRepository, StockReser
     stockJpaRepository.saveAndFlush(entity);
     record(productId, nextAvailable, nextVersion);
   }
+
+  @Override
+  public Map<UUID, StockBalance> findForUpdate(Collection<UUID> productIds) {
+    if (productIds.isEmpty()) {
+      return Map.of();
+    }
+    Map<UUID, StockBalance> balances = new LinkedHashMap<>();
+    for (StockJpaEntity entity : findAllForUpdate(productIds)) {
+      balances.put(entity.productId(), toBalance(entity));
+    }
+    return balances;
+  }
+
+  @Override
+  public void saveAll(Collection<StockBalance> balances) {
+    if (balances.isEmpty()) {
+      return;
+    }
+    List<StockBalance> ordered =
+        balances.stream().sorted(java.util.Comparator.comparing(StockBalance::productId)).toList();
+    Map<UUID, StockJpaEntity> entities = new LinkedHashMap<>();
+    for (StockJpaEntity entity :
+        findAllForUpdate(ordered.stream().map(StockBalance::productId).toList())) {
+      entities.put(entity.productId(), entity);
+    }
+    List<PendingStockEvent> changed = new ArrayList<>();
+    for (StockBalance balance : ordered) {
+      StockJpaEntity entity = entities.get(balance.productId());
+      if (entity == null) {
+        throw new StockRecordNotFoundException(balance.productId());
+      }
+      if (entity.available() == balance.available()) {
+        continue;
+      }
+      changed.add(
+          new PendingStockEvent(
+              balance.productId(), balance.available(), entity.stockVersion() + 1));
+    }
+    recordAll(changed);
+  }
+
+  private List<StockJpaEntity> findAllForUpdate(Collection<UUID> productIds) {
+    return stockJpaRepository.findAllForUpdateByIdIn(productIds.stream().sorted().toList());
+  }
+
+  private void recordAll(List<PendingStockEvent> events) {
+    if (events.isEmpty()) {
+      return;
+    }
+    jdbc.batchUpdate(
+        "update stock set available = ?, stock_version = ? where product_id = ?",
+        events,
+        100,
+        (statement, event) -> {
+          statement.setInt(1, event.available());
+          statement.setLong(2, event.stockVersion());
+          statement.setObject(3, event.productId());
+        });
+    jdbc.batchUpdate(
+        """
+        insert into inventory_stock_outbox
+        (product_id, stock_version, event_id, occurred_at, message)
+        values (?, ?, ?, ?, cast(? as jsonb))
+        """,
+        events,
+        100,
+        (statement, event) -> {
+          UUID eventId = UUID.randomUUID();
+          Instant occurredAt = Instant.now();
+          statement.setObject(1, event.productId());
+          statement.setLong(2, event.stockVersion());
+          statement.setObject(3, eventId);
+          statement.setTimestamp(4, Timestamp.from(occurredAt));
+          statement.setString(
+              5,
+              StockEventMessageMapper.toMessage(
+                  eventId, event.productId(), event.available(), event.stockVersion(), occurredAt));
+        });
+  }
+
+  private record PendingStockEvent(UUID productId, int available, long stockVersion) {}
 
   private StockJpaEntity findForUpdate(UUID productId) {
     try {

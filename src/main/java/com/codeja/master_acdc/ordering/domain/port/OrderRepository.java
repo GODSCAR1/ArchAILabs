@@ -22,4 +22,10 @@ public interface OrderRepository {
   boolean cancelIfCancelable(UUID orderId, UUID customerId, int version);
 
   boolean refundIfRefundable(UUID orderId, int version);
+
+  /** Confirma el pedido solo si sigue PENDING en la versión anterior; no reemplaza líneas. */
+  void confirmCheckoutIfPending(UUID orderId, int version);
+
+  /** Rechaza el pedido solo si sigue PENDING en la versión anterior; no reemplaza líneas. */
+  void rejectIfPending(UUID orderId, int version);
 }

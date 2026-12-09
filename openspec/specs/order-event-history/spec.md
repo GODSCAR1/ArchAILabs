@@ -5,73 +5,6 @@ Conservar un historial durable y versionado de cada transición persistida del p
 
 ## Requirements
 
-### Requirement: Historial completo y consecutivo por pedido
-
-El sistema SHALL registrar un evento durable por creación y por cada transición de estado confirmada. La creación SHALL tener aggregateVersion 1 y cada transición posterior SHALL incrementarla en uno. Cada evento SHALL identificar el pedido, su versión, tipo estable y momento de ocurrencia. El historial SHALL conservarse sin borrar eventos.
-
-#### Scenario: Crear confirmar y reembolsar produce versiones consecutivas
-- **WHEN** un cliente crea un pedido con stock disponible, lo confirma con pago autorizado y un usuario autorizado lo reembolsa
-- **THEN** las respuestas son HTTP 201, HTTP 200 y HTTP 200 respectivamente
-- **AND** el historial contiene exactamente los eventos de creación, pago iniciado, pedido confirmado y reembolso, con versiones 1, 2, 3 y 4
-- **AND** solo la creación reserva stock; el pago y el reembolso no lo modifican
-
-#### Scenario: Cancelar un pedido pendiente registra su transición
-- **WHEN** el propietario crea un pedido y solicita su cancelación
-- **THEN** recibe HTTP 201 y HTTP 200 respectivamente y el pedido queda CANCELLED
-- **AND** conserva exactamente los eventos de creación y cancelación con versiones 1 y 2 y libera la reserva una sola vez
-
-#### Scenario: Cancelar un pedido pagado conserva su historial
-- **WHEN** el propietario crea, confirma con autorización y cancela su pedido
-- **THEN** recibe HTTP 201, HTTP 200 y HTTP 200 respectivamente
-- **AND** conserva los eventos de creación, pago iniciado, pedido confirmado y cancelación con versiones 1, 2, 3 y 4 y libera la reserva una sola vez
-
-### Requirement: Historial de intentos de pago fallidos
-
-El sistema SHALL registrar la entrada en PAYING y la vuelta a PENDING tras rechazo, timeout o indisponibilidad de pagos como transiciones independientes. Un error HTTP SHALL no eliminar eventos de transacciones ya confirmadas. SHALL conservar las reglas actuales de importe, contador de intento, clave de idempotencia y stock.
-
-#### Scenario: Pago rechazado o timeout conserva entrada y salida de PAYING
-- **GIVEN** un pedido recién creado con evento de versión 1
-- **WHEN** su propietario confirma y la pasarela rechaza, no responde a tiempo o resulta indisponible
-- **THEN** recibe respectivamente HTTP 402 con type `https://api.master-acdc.dev/problems/payment-declined`, HTTP 504 con type `https://api.master-acdc.dev/problems/payment-timeout` o HTTP 502 con type `https://api.master-acdc.dev/problems/payment-unavailable`
-- **AND** conserva el evento de entrada en PAYING con versión 2 y el de vuelta a PENDING con versión 3, sin evento de pedido confirmado
-- **AND** el pedido vuelve a PENDING, conserva el importe fijado y el stock reservado no cambia; el contador solo aumenta ante rechazo definitivo
-
-#### Scenario: Reintentar el pago continúa la secuencia
-- **GIVEN** un pedido PENDING de versión 3 después de un pago fallido
-- **WHEN** su propietario reintenta la confirmación y la pasarela autoriza
-- **THEN** recibe HTTP 200 con PAID y conserva nuevos eventos de pago iniciado y pedido confirmado con versiones 4 y 5
-- **AND** el stock y el importe fijado no cambian; la clave del intento sigue la regla vigente para el fallo previo
-
-### Requirement: Atomicidad del estado y su evento
-
-Cada transición y su evento SHALL confirmarse o revertirse juntos. Una transacción revertida SHALL no dejar eventos ni consumir una versión del pedido. SHALL no eliminar eventos de transacciones anteriores, aunque pertenezcan a la misma petición. Una operación rechazada antes de persistir una transición SHALL no añadir eventos.
-
-#### Scenario: Revertir una creación no deja pedido reserva ni evento
-- **GIVEN** una creación ejecutada dentro de una transacción
-- **WHEN** ocurre un fallo antes de su commit, después de intentar registrar el evento
-- **THEN** no queda pedido creado, evento de creación ni reserva de stock de esa operación
-
-#### Scenario: Revertir una transición conserva estado versión e historial anterior
-- **GIVEN** un pedido con estado, versión e historial confirmados
-- **WHEN** se revierte la transacción de cancelación o reembolso después de intentar registrar su evento
-- **THEN** estado, versión e historial quedan como antes de esa transacción y el stock no cambia
-
-#### Scenario: Fallar la confirmación final conserva el pago iniciado previo
-- **GIVEN** un pedido recién creado y una entrada en PAYING confirmada con versión 2
-- **WHEN** el pago se autoriza pero falla la transacción que registra el pedido confirmado
-- **THEN** el pedido permanece PAYING con versión 2 y conserva los eventos 1 y 2, sin evento de versión 3
-- **AND** el stock reservado no cambia
-
-#### Scenario: Rechazo por estado no añade eventos
-- **WHEN** el propietario intenta cancelar un pedido ya CANCELLED
-- **THEN** recibe HTTP 409 con type `https://api.master-acdc.dev/problems/order-not-cancellable`
-- **AND** pedido, versión, historial y stock permanecen sin cambios
-
-#### Scenario: Concurrencia confirma una sola transición
-- **WHEN** dos cancelaciones del propietario compiten por el mismo pedido cancelable de versión N
-- **THEN** una responde HTTP 200 y la otra HTTP 409 con type `https://api.master-acdc.dev/problems/order-not-cancellable`
-- **AND** solo se añade un evento de versión N+1 y solo se libera stock una vez; la petición rechazada no altera pedido, historial ni stock
-
 ### Requirement: Versión inicial de pedidos anteriores
 
 Los pedidos existentes antes de activar el historial SHALL conservar sus datos y tener versión 1, sin fabricar eventos históricos. Su siguiente transición confirmada SHALL producir versión 2.
@@ -83,42 +16,88 @@ Los pedidos existentes antes de activar el historial SHALL conservar sus datos y
 - **AND** la cancelación responde HTTP 200, deja CANCELLED, libera su reserva y genera un único evento de versión 2
 
 ### Requirement: Datos de creación capturados en el evento
-
-El evento de creación SHALL contener customerId, customerName, placedAt y líneas con productId, quantity y productName. Los nombres SHALL ser los obtenidos al crear, y SHALL ser null cuando falten. Su ausencia SHALL no impedir crear con stock suficiente. El historial SHALL no cambiar si después cambian los nombres.
+El evento de creación SHALL conservar identificadores, cantidades, nombres y fecha capturados, sin variar con nombres posteriores. Los nombres ausentes SHALL ser null y SHALL no impedir crear si los precios están disponibles. El cuerpo HTTP existente SHALL mantenerse, con aceptación 202.
 
 #### Scenario: Creación captura nombres y momento del pedido
-- **WHEN** un cliente crea un pedido válido y existen nombres de cliente y productos
-- **THEN** recibe HTTP 201 con el mismo cuerpo de creación existente y reserva el stock solicitado
-- **AND** el evento de versión 1 contiene identificadores, cantidades, nombres y el momento de creación
-- **AND** cambios posteriores de esos nombres no reescriben el evento
+- **WHEN** CUSTOMER crea con precios y nombres disponibles
+- **THEN** recibe HTTP 202 con cuerpo existente, Location y ETag `"1"`; el evento v1 conserva nombres y fecha
+- **AND** cambios de nombres posteriores no reescriben el evento; crear no descuenta stock
 
 #### Scenario: Nombres ausentes no impiden crear
-- **GIVEN** una cuenta autorizada con identificador de cliente asociado, pero sin nombre de cliente registrado, y productos con stock
-- **WHEN** crea un pedido y no se obtienen nombres de productos por ausencia o indisponibilidad del catálogo
-- **THEN** recibe HTTP 201, reserva únicamente sus líneas y conserva el cuerpo JSON existente
-- **AND** el evento de creación contiene customerName null y productName null en las líneas sin nombre
+- **GIVEN** un cliente asociado sin nombre registrado y precios disponibles
+- **WHEN** la consulta independiente de nombres no encuentra productos o falla durante la creación
+- **THEN** recibe HTTP 202 con Location y cuerpo existente, con nombres ausentes null en el evento
+- **AND** no consulta stock para decidir ni reserva dentro de la creación
 
 ### Requirement: Versión del comando en ETag sin cambiar el cuerpo
-
-Las respuestas satisfactorias de POST `/api/orders`, `/api/orders/{id}/confirmation`, `/api/orders/{id}/cancellation` y `/api/orders/{id}/refund` SHALL incluir ETag con la versión final del agregado como entero decimal entre comillas. SHALL coincidir con aggregateVersion del último evento confirmado por ese comando, manteniendo códigos y cuerpos existentes.
+POST `/api/orders`, `/api/orders/{id}/cancellation` y `/api/orders/{id}/refund` SHALL devolver ETag fuerte con la versión de su último evento confirmado, entre comillas. Crear SHALL responder 202; cancelar legado y reembolsar SHALL responder 200. SHALL no añadir version, sagaId ni customerId al cuerpo.
 
 #### Scenario: ETag coincide con la versión del último evento de cada comando
-- **WHEN** se ejecutan creación, confirmación autorizada, cancelación y reembolso válidos sobre pedidos que admiten cada operación
-- **THEN** creación responde HTTP 201 y cada otro comando HTTP 200
-- **AND** cada respuesta incluye ETag igual a la versión de su último evento, entre comillas y sin prefijo débil
-- **AND** sus cuerpos JSON conservan exactamente los campos existentes, sin añadir version ni customerId
+- **WHEN** se crea una compra, se cancela un PENDING legado o se reembolsa un pedido válido
+- **THEN** responde respectivamente HTTP 202, HTTP 200 y HTTP 200 con ETag de su evento final
+- **AND** conserva campos del cuerpo; la aceptación usa ETag `"1"` aunque la compra progrese después
 
-### Requirement: Compatibilidad del contrato y de los efectos existentes
-El sistema SHALL conservar los cuerpos y efectos de comandos, lista y detalle existentes. Los nuevos datos de eventos de confirmación y cancelación SHALL ser aditivos y opcionales para sus consumidores, conservando los campos previos. La publicación de stock SHALL salir del cambio de saldo (reserva al crear, liberación al cancelar), no de la confirmación, y la liberación por cancelación SHALL seguir funcionando sin consumir el nuevo historial.
+### Requirement: Historial de compras y cancelaciones legadas
+El sistema SHALL conservar un evento durable por creación y transición confirmada, identificador, versión consecutiva y fecha. Las compras nuevas SHALL pasar de PENDING a PAID o REJECTED sin fabricar transiciones PAYING. SHALL no borrar ni reescribir historial anterior.
+
+#### Scenario: Crear confirmar y reembolsar produce versiones consecutivas
+- **WHEN** CUSTOMER crea, se confirma la compra por respuesta aceptada del cobro y SUPPORT reembolsa
+- **THEN** creación responde HTTP 202 y reembolso HTTP 200
+- **AND** el historial contiene creación, confirmación y reembolso con versiones 1, 2 y 3; no hay confirmación HTTP ni evento nuevo de pago iniciado
+- **AND** solo el participante reserva stock; confirmación y reembolso no lo modifican
+
+#### Scenario: Cancelar un pedido pendiente registra su transición
+- **GIVEN** un pedido legado PENDING sin compra asociada y evento de creación v1
+- **WHEN** su propietario cancela
+- **THEN** responde HTTP 200 y queda CANCELLED; conserva creación y cancelación v1/v2 y libera una sola vez
+
+#### Scenario: Cancelación rechazada de PAID conserva el historial
+- **GIVEN** pedido PAID tras compra completada, con creación v1 y confirmación v2
+- **WHEN** el propietario intenta cancelar
+- **THEN** responde HTTP 409, type `https://api.master-acdc.dev/problems/order-not-cancellable`
+- **AND** conserva pedido, ambas versiones de historial, compra y stock; no añade cancelación ni libera
+
+#### Scenario: Pago rechazado registra rechazo sin transiciones PAYING
+- **WHEN** una compra aceptada con HTTP 202 recibe rechazo de cobro y completa su liberación
+- **THEN** conserva creación v1 y añade rechazo v2, sin entrada ni salida PAYING
+- **AND** el stock vuelve al inicial; no se borra pedido ni historial ni se solicita otra captura
+
+### Requirement: Atomicidad del pedido y su compra
+Cada transición y su evento SHALL confirmarse o revertirse juntos sin consumir versión al fallar. El inicio de compra SHALL incluir pedido, evento inicial, progreso y primer comando en una sola transacción. Procesar cobro SHALL confirmar conjuntamente PAID, evento y progreso, conservando el último estado anterior si falla.
+
+#### Scenario: Revertir una creación no deja pedido reserva ni evento
+- **WHEN** falla la transacción de creación antes del commit
+- **THEN** no queda pedido, evento, compra ni comando inicial y el stock no cambia
+
+#### Scenario: Revertir una transición conserva estado versión e historial anterior
+- **GIVEN** un PENDING legado cancelable o un PAID reembolsable
+- **WHEN** falla el registro del evento de su transición
+- **THEN** conserva estado, versión e historial anteriores; stock sin cambios
+
+#### Scenario: Fallo al confirmar por respuesta conserva PENDING y el progreso anterior
+- **GIVEN** pedido PENDING v1 y compra CAPTURING_PAYMENT
+- **WHEN** falla el registro del evento al procesar la aceptación de cobro
+- **THEN** conserva PENDING v1, evento inicial, progreso anterior y stock reservado; la respuesta puede reentregarse
+- **AND** no fabrica PAYING ni borra eventos anteriores
+
+#### Scenario: Rechazo por estado no añade eventos
+- **WHEN** el propietario cancela un pedido CANCELLED
+- **THEN** responde HTTP 409, type `https://api.master-acdc.dev/problems/order-not-cancellable`; pedido, versión, historial y stock no cambian
+
+#### Scenario: Concurrencia confirma una sola transición
+- **WHEN** compiten dos cancelaciones de un PENDING legado cancelable de versión N
+- **THEN** una responde HTTP 200 y otra HTTP 409 con type `https://api.master-acdc.dev/problems/order-not-cancellable`
+- **AND** solo añade un evento N+1 y libera una vez; el rechazo no cambia pedido, historial ni stock
+
+### Requirement: Compatibilidad de lecturas y liberación legada
+Las lecturas y los campos de comandos/eventos existentes SHALL conservarse. La confirmación nueva SHALL usar origen PENDING e importe fijado. La publicación de stock SHALL proceder del cambio de saldo en Inventario. La cancelación legada SHALL liberar sin consumir el historial remoto; las compras nuevas SHALL no usar esa liberación por cancelación.
 
 #### Scenario: Caracterización de lista y detalle en cuatro estados no cambia
-- **GIVEN** pedidos visibles en PENDING, PAID, CANCELLED y REFUNDED con fixtures y respuestas esperadas fijados antes del cambio
-- **WHEN** se consulta GET `/api/orders?status=<estado>` y GET `/api/orders/{id}` para cada estado
-- **THEN** cada respuesta es HTTP 200 y coincide con el JSON caracterizado, sin campos añadidos o eliminados
-- **AND** el detalle conserva los nombres actuales y catalogAvailable; pedidos, historial y stock no cambian por las lecturas
+- **GIVEN** vistas completas caracterizadas de PENDING, PAID, CANCELLED y REFUNDED
+- **WHEN** se consulta lista por estado y detalle
+- **THEN** responde HTTP 200 con el JSON caracterizado y nombres capturados/catalogAvailable; no cambia pedido, historial ni stock
 
-#### Scenario: Confirmación y cancelación conservan sus efectos anteriores
-- **WHEN** se confirma con autorización un pedido y después su propietario lo cancela
-- **THEN** ambos comandos responden HTTP 200 con sus cuerpos existentes
-- **AND** la confirmación conserva sus efectos (PAID y evento) sin publicar stock y la cancelación libera su reserva una sola vez
-- **AND** sus consumidores siguen disponiendo de los campos previos aunque no conozcan los datos opcionales nuevos
+#### Scenario: Confirmación por SAGA y cancelación legada mantienen sus efectos separados
+- **WHEN** se confirma por respuesta de cobro una compra nueva y se cancela otro PENDING legado sin compra
+- **THEN** la primera queda PAID con evento de origen PENDING e importe fijado y la segunda responde HTTP 200 y libera una vez
+- **AND** la confirmación no altera stock ni el historial anterior; no se permite cancelar el PAID

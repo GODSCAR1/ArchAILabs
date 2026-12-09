@@ -18,10 +18,8 @@ import com.codeja.master_acdc.ordering.application.port.ListOrdersByStatusUseCas
 import com.codeja.master_acdc.ordering.application.port.OrderDetail;
 import com.codeja.master_acdc.ordering.domain.exception.DuplicateProductException;
 import com.codeja.master_acdc.ordering.domain.exception.EmptyOrderException;
-import com.codeja.master_acdc.ordering.domain.exception.InsufficientStockException;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotCancellableException;
 import com.codeja.master_acdc.ordering.domain.exception.OrderNotFoundException;
-import com.codeja.master_acdc.ordering.domain.exception.UnknownProductException;
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
 import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
 import com.codeja.master_acdc.ordering.domain.model.OrderSummary;
@@ -82,19 +80,17 @@ class OrderControllerTest {
   com.codeja.master_acdc.ordering.application.port.GetOrderDetailUseCase getOrderUseCase;
 
   @Test
-  void should_respond_201_when_request_valid() throws Exception {
+  void should_respond_202_when_request_valid() throws Exception {
+    UUID id = UUID.randomUUID();
     given(createOrderUseCase.create(any()))
         .willReturn(
             new OrderDetail(
-                UUID.randomUUID(),
-                OrderStatus.PENDING,
-                List.of(new OrderLine(UUID.fromString(A), 3)),
-                1));
+                id, OrderStatus.PENDING, List.of(new OrderLine(UUID.fromString(A), 3)), 1));
 
     perform(CUSTOMER, lines(line(A, "3")))
-        .andExpect(status().isCreated())
+        .andExpect(status().isAccepted())
         .andExpect(header().string(HttpHeaders.ETAG, "\"1\""))
-        .andExpect(header().doesNotExist(HttpHeaders.LOCATION))
+        .andExpect(header().string(HttpHeaders.LOCATION, "/api/orders/" + id))
         .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
         .andExpect(jsonPath("$.id").isNotEmpty())
         .andExpect(jsonPath("$.customerId").doesNotExist())
@@ -115,11 +111,14 @@ class OrderControllerTest {
 
   @Test
   void should_ignore_legacy_header_when_delegating_creation() throws Exception {
-    given(createOrderUseCase.create(any())).willThrow(new UnknownProductException());
+    given(createOrderUseCase.create(any()))
+        .willThrow(
+            new com.codeja.master_acdc.ordering.domain.exception
+                .PaymentPriceUnavailableException());
     perform("no-es-uuid", lines(line(A, "3")))
         .andExpect(status().isUnprocessableEntity())
         .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-        .andExpect(jsonPath("$.type").value(TYPE_BASE + "unknown-product"));
+        .andExpect(jsonPath("$.type").value(TYPE_BASE + "payment-price-unavailable"));
   }
 
   @Test
@@ -151,26 +150,6 @@ class OrderControllerTest {
         .andExpect(status().isUnprocessableEntity())
         .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
         .andExpect(jsonPath("$.type").value(TYPE_BASE + "invalid-quantity"));
-  }
-
-  @Test
-  void should_respond_422_unknown_product_when_inventory_lacks_record() throws Exception {
-    given(createOrderUseCase.create(any())).willThrow(new UnknownProductException());
-
-    perform(CUSTOMER, lines(line(A, "3")))
-        .andExpect(status().isUnprocessableEntity())
-        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-        .andExpect(jsonPath("$.type").value(TYPE_BASE + "unknown-product"));
-  }
-
-  @Test
-  void should_respond_409_insufficient_stock_when_stock_lacking() throws Exception {
-    given(createOrderUseCase.create(any())).willThrow(new InsufficientStockException());
-
-    perform(CUSTOMER, lines(line(A, "3")))
-        .andExpect(status().isConflict())
-        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-        .andExpect(jsonPath("$.type").value(TYPE_BASE + "insufficient-stock"));
   }
 
   @Test

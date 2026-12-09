@@ -1,0 +1,11 @@
+{
+  "eventId": "184a50f8-8a36-401d-b10b-420fed73571e",
+  "type": "InvoiceIssued",
+  "version": 1,
+  "occurredAt": "2026-12-08T10:00:01Z",
+  "sagaId": "b637b342-3b56-4f29-a345-72fd7909d901",
+  "payload": {
+    "invoiceId": "b637b342-3b56-4f29-a345-72fd7909d901",
+    "issuedAt": "2026-12-08T10:00:01Z"
+  }
+}

@@ -5,138 +5,101 @@ Permitir el pago idempotente de pedidos propios y propagar de forma recuperable 
 
 ## Requirements
 
-### Requirement: Confirmación y autorización del pago
-El sistema SHALL permitir POST `/api/orders/{id}/confirmation` para un pedido propio PENDING con `order:confirm-own`, reservando el estado PAYING antes de solicitar autorización. Una autorización aceptada SHALL finalizar en PAID y registrar un evento de confirmación en la misma transacción. Confirmar SHALL no modificar el saldo de Inventario: el saldo se descontó al crear el pedido y su publicación sale del cambio de saldo, no de la confirmación.
-
-#### Scenario: Pago autorizado confirma pedido y proyecta stock
-- **WHEN** el propietario confirma un pedido PENDING y la pasarela autoriza
-- **THEN** responde HTTP 200 con id, status PAID y líneas, sin customerId; existe exactamente un evento de confirmación y el stock reservado no cambia
-
-#### Scenario: Pedido no pendiente no inicia pago
-- **WHEN** el propietario confirma un pedido PAYING, PAID o CANCELLED
-- **THEN** responde HTTP 409 con type `https://api.master-acdc.dev/problems/order-not-confirmable`; pedido y stock no cambian y no se solicita autorización
-
-#### Scenario: Pedido ajeno o inexistente no inicia pago
-- **WHEN** un cliente confirma un pedido ajeno o inexistente
-- **THEN** responde HTTP 404 con type `https://api.master-acdc.dev/problems/order-not-found`; pedido y stock no cambian y no se solicita autorización
-
-#### Scenario: Fallo al registrar confirmación revierte ambos cambios
-- **WHEN** la pasarela autoriza pero falla el registro del evento de confirmación, mediante un spy del puerto de outbox compartido en `IntegrationTest`
-- **THEN** no se confirma la transición a PAID ni se registra evento; el stock no cambia y el pedido permanece PAYING
-
-### Requirement: Importe fijado
-El sistema SHALL calcular el importe con precios actuales sin cache al primer intento, fijarlo junto con PAYING y reutilizarlo en todos los intentos.
-
-#### Scenario: Precio cambia antes del primer intento
-- **WHEN** cambia el precio después de crear el pedido y su propietario lo confirma por primera vez
-- **THEN** responde HTTP 200 si se autoriza y el importe corresponde al precio actual; el stock reservado no cambia
-
-### Requirement: Idempotencia por intento
-El sistema SHALL usar `order-<uuid>-<intento>` como clave, con un contador persistido en `orders` inicializado a 0. SHALL incrementar el contador solo al registrar un `DECLINED` definitivo; tras 5xx o timeout SHALL conservar contador y clave. La pasarela SHALL garantizar como máximo un cobro por clave y devolver el resultado de una autorización previa.
-
-#### Scenario: Reintento tras error conserva importe y clave
-- **WHEN** una autorización devuelve 500, cambia el precio y el propietario reintenta
-- **THEN** la primera respuesta es HTTP 502 con type `https://api.master-acdc.dev/problems/payment-unavailable`, conserva PENDING y stock; ambas solicitudes de pago usan la misma clave y el mismo importe y existe como máximo un cobro
-
-#### Scenario: Nuevo intento tras rechazo usa otra clave
-- **GIVEN** la pasarela devuelve `DECLINED` para el primer intento y el precio cambia después
-- **WHEN** el propietario vuelve a confirmar y la pasarela autoriza
-- **THEN** la nueva solicitud usa una clave distinta y el importe fijado en el primer intento; el pedido termina PAID
-
-#### Scenario: Falta precio de un producto
-- **WHEN** no existe precio actual para una línea al primer intento de confirmación
-- **THEN** responde HTTP 422 con type `https://api.master-acdc.dev/problems/payment-price-unavailable`; el pedido sigue PENDING, el stock no cambia y no se solicita autorización
-
-### Requirement: Fallos de autorización controlados
-El sistema SHALL devolver el pedido PAYING a PENDING tras rechazo, error 5xx o timeout de la pasarela, sin reintento automático y sin modificar el stock ni emitir confirmación.
-
-#### Scenario: Pago rechazado conserva reserva
-- **WHEN** la pasarela rechaza el pago
-- **THEN** responde HTTP 402 con type `https://api.master-acdc.dev/problems/payment-declined`; el pedido sigue PENDING y el stock no cambia
-
-#### Scenario: Error de pasarela conserva reserva
-- **WHEN** la pasarela responde 500
-- **THEN** responde HTTP 502 con type `https://api.master-acdc.dev/problems/payment-unavailable`; el pedido sigue PENDING y el stock no cambia
-
-#### Scenario: Timeout de pasarela conserva reserva
-- **WHEN** la pasarela tarda claramente más que el timeout corto configurado para la prueba
-- **THEN** responde HTTP 504 con type `https://api.master-acdc.dev/problems/payment-timeout` antes del timeout más un margen; el pedido sigue PENDING y el stock no cambia
-
 ### Requirement: Indisponibilidad de precios del catálogo
-Si el servicio de precios falla o no responde a tiempo antes de fijar el importe, el sistema SHALL responder 503 con `Retry-After` y un problema propio de Pedidos, sin iniciar el intento de cobro ni modificar pedido o stock.
+Si los precios fallan antes de crear, el sistema SHALL responder HTTP 503 con Retry-After `1` y type `https://api.master-acdc.dev/problems/catalog-unavailable`. SHALL no crear pedido ni compra ni modificar stock ni solicitar cobro.
 
 #### Scenario: Catálogo falla al consultar precios
-- **WHEN** la consulta inicial de precios recibe un error 5xx o una conexión reiniciada
-- **THEN** responde HTTP 503 con type `https://api.master-acdc.dev/problems/catalog-unavailable` y `Retry-After`; el pedido sigue PENDING, el stock no cambia y no se inicia el cobro
+- **WHEN** POST `/api/orders` encuentra 5xx o conexión reiniciada al consultar precios
+- **THEN** responde HTTP 503, type `https://api.master-acdc.dev/problems/catalog-unavailable`, Retry-After `1`; no crea pedido, compra o comandos y stock no cambia
 
 #### Scenario: Catálogo tarda demasiado en responder
-- **WHEN** la consulta inicial de precios tarda 3 segundos
-- **THEN** responde antes de 2,5 segundos con HTTP 503, type `https://api.master-acdc.dev/problems/catalog-unavailable` y `Retry-After`; el pedido sigue PENDING, el stock no cambia y no se inicia el cobro
+- **WHEN** los precios retrasan su respuesta 3 segundos durante POST `/api/orders`
+- **THEN** responde antes de 2,5 segundos con HTTP 503, type `https://api.master-acdc.dev/problems/catalog-unavailable`, Retry-After `1`; no crea pedido ni compra ni cambia stock
 
 #### Scenario: Falta precio en la respuesta del catálogo
-- **WHEN** la respuesta de precios no incluye una línea del pedido
-- **THEN** responde HTTP 422 con type `https://api.master-acdc.dev/problems/payment-price-unavailable`; el pedido sigue PENDING, el stock no cambia y no se inicia el cobro
+- **WHEN** los precios no incluyen una línea de POST `/api/orders`
+- **THEN** responde HTTP 422, type `https://api.master-acdc.dev/problems/payment-price-unavailable`; no crea pedido ni compra ni modifica stock ni solicita cobro
 
-### Requirement: Traducción de fallos de precios por estado y tipo
-El sistema SHALL distinguir producto desconocido, fallo de integración e indisponibilidad del catálogo usando el estado HTTP y el `type` del problema, nunca su `detail`. Un 404 solo SHALL significar producto desconocido si contiene el type `https://api.master-acdc.dev/problems/product-not-found`. El rechazo SHALL conservar pedido, contador y stock, sin fijar importe ni iniciar autorización.
+### Requirement: Importe fijado al crear la compra
+El sistema SHALL fijar el importe al crear con precios actuales, sin cache, descuentos por volumen existentes y COP. La compra SHALL conservarlo aunque cambien precios después, sin introducir cupones, impuestos ni promociones nuevas. Sin precio de alguna línea SHALL rechazar antes de crear.
 
-#### Scenario: Precios disponibles permiten confirmar
-- **WHEN** el catálogo devuelve HTTP 200 con todos los precios solicitados y la pasarela autoriza
-- **THEN** la confirmación responde HTTP 200 con el pedido PAID y el importe calculado con esos precios; conserva el stock reservado
+#### Scenario: El precio queda fijado al crear aunque cambie antes del cobro
+- **GIVEN** un precio que cambió antes de crear y vuelve a cambiar tras la aceptación
+- **WHEN** CUSTOMER crea y después progresa el cobro por mensajes
+- **THEN** POST `/api/orders` responde HTTP 202 con Location y la captura usa el importe fijado al crear y COP, no el precio posterior
+- **AND** crear no modifica stock; reserva y cobro siguen el flujo asíncrono
+
+#### Scenario: Precio ausente impide crear el pedido
+- **WHEN** CUSTOMER solicita POST `/api/orders` y falta el precio de una línea
+- **THEN** responde HTTP 422, type `https://api.master-acdc.dev/problems/payment-price-unavailable`
+- **AND** no crea pedido, compra ni comandos y conserva todos los pedidos y stocks anteriores
+
+### Requirement: Traducción de fallos de precios durante la creación
+El sistema SHALL distinguir producto desconocido, integración e indisponibilidad por estado HTTP y type, nunca por detail. Solo 404 con type `https://api.master-acdc.dev/problems/product-not-found` SHALL traducirse como precio ausente. Un rechazo SHALL no crear pedido, compra ni comandos y SHALL conservar stock.
+
+#### Scenario: Precios disponibles permiten crear la compra
+- **WHEN** Catálogo devuelve todos los precios durante POST `/api/orders`
+- **THEN** responde HTTP 202 con Location y PENDING, fijando el importe; no reserva ni cobra síncronamente
 
 #### Scenario: Producto omitido conserva el rechazo de precio existente
-- **WHEN** el catálogo omite una línea solicitada en su respuesta HTTP 200 al primer intento de confirmación
-- **THEN** la confirmación conserva HTTP 422 con type `https://api.master-acdc.dev/problems/payment-price-unavailable`, el resultado «UnknownProduct» de la tabla del lab; pedido PENDING, contador y stock no cambian, no fija importe ni solicita autorización
+- **WHEN** Catálogo omite un producto solicitado en HTTP 200 durante la creación
+- **THEN** POST `/api/orders` responde HTTP 422, type `https://api.master-acdc.dev/problems/payment-price-unavailable`; no crea pedido ni compra ni cambia stock
 
 #### Scenario: Producto desconocido comunicado por catálogo
-- **WHEN** el catálogo devuelve HTTP 404 con type `https://api.master-acdc.dev/problems/product-not-found` al obtener los precios del primer intento
-- **THEN** la confirmación responde HTTP 422 con type `https://api.master-acdc.dev/problems/payment-price-unavailable`; pedido PENDING, contador y stock no cambian, no fija importe ni solicita autorización
+- **WHEN** Catálogo responde HTTP 404 con type `https://api.master-acdc.dev/problems/product-not-found` al crear
+- **THEN** POST `/api/orders` responde HTTP 422, type `https://api.master-acdc.dev/problems/payment-price-unavailable`; no crea pedido ni compra ni cambia stock
 
 #### Scenario: Error de cliente inesperado no es indisponibilidad
-- **WHEN** el catálogo devuelve un 4xx distinto del 404 de producto conocido, incluido un 404 con type desconocido, ausente o ilegible
-- **THEN** la confirmación responde HTTP 500 con type `https://api.master-acdc.dev/problems/catalog-call-failed` y sin `Retry-After`; registra un error seguro y conserva pedido PENDING, contador y stock, sin fijar importe ni solicitar autorización
+- **WHEN** los precios devuelven otro 4xx, incluido 404 con type desconocido, ausente o ilegible
+- **THEN** POST `/api/orders` responde HTTP 500, type `https://api.master-acdc.dev/problems/catalog-call-failed`, sin Retry-After; no crea pedido ni compra ni cambia stock
+- **AND** el diagnóstico no contiene cuerpos remotos ni datos privados
 
 #### Scenario: El detalle remoto no decide la traducción
-- **WHEN** cambia únicamente el `detail` de un 404 de producto conocido o de un 4xx inesperado
-- **THEN** la confirmación mantiene respectivamente HTTP 422 con type `https://api.master-acdc.dev/problems/payment-price-unavailable` o HTTP 500 con type `https://api.master-acdc.dev/problems/catalog-call-failed`; pedido PENDING, contador y stock siguen sin cambios, sin fijar importe ni autorizar
+- **WHEN** solo cambia detail en 404 de producto conocido o en otro 4xx inesperado
+- **THEN** POST `/api/orders` conserva respectivamente HTTP 422/type `https://api.master-acdc.dev/problems/payment-price-unavailable` o HTTP 500/type `https://api.master-acdc.dev/problems/catalog-call-failed`
+- **AND** no crea pedido ni compra ni cambia stock; no expone ni registra detail remoto
 
-### Requirement: Indisponibilidad acotada del catálogo
-El sistema SHALL responder HTTP 503 con type `https://api.master-acdc.dev/problems/catalog-unavailable` y `Retry-After: 1` ante 5xx, timeout o conexión reiniciada al consultar precios. SHALL no iniciar autorización ni fijar importe y SHALL conservar pedido PENDING, contador y stock. Un retraso remoto de 3 segundos SHALL terminar en menos de 2,5 segundos.
+### Requirement: Fallos de precios sin compras parciales
+Los 5xx, timeouts y conexiones reiniciadas de precios SHALL producir HTTP 503 con type `https://api.master-acdc.dev/problems/catalog-unavailable` y Retry-After `1`, sin pedido, compra, comandos ni cambios de stock. Un retraso remoto de 3 segundos SHALL cortarse antes de 2,5 segundos.
 
-#### Scenario: Error de servidor del catálogo conserva reserva
-- **WHEN** el catálogo devuelve HTTP 500 o 503 al consultar precios
-- **THEN** la confirmación responde HTTP 503 con type `https://api.master-acdc.dev/problems/catalog-unavailable` y `Retry-After: 1`; pedido PENDING, contador y stock no cambian, sin importe fijado ni autorización
+#### Scenario: Error de servidor de Catálogo no crea pedido ni SAGA
+- **WHEN** los precios devuelven HTTP 500 o 503 durante la creación
+- **THEN** POST `/api/orders` responde HTTP 503, type `https://api.master-acdc.dev/problems/catalog-unavailable`, Retry-After `1`; los pedidos y reservas anteriores se conservan, sin pedido ni compra nuevos ni cambios de stock
 
 #### Scenario: Retraso de catálogo se corta antes de dos segundos y medio
-- **WHEN** el catálogo retrasa 3 segundos su respuesta de precios
-- **THEN** la confirmación responde en menos de 2,5 segundos con HTTP 503, type `https://api.master-acdc.dev/problems/catalog-unavailable` y `Retry-After: 1`; conserva pedido PENDING, contador y stock, sin fijar importe ni autorizar
+- **WHEN** los precios retrasan 3 segundos su respuesta
+- **THEN** POST `/api/orders` responde en menos de 2,5 segundos con HTTP 503, type `https://api.master-acdc.dev/problems/catalog-unavailable`, Retry-After `1`; no crea pedido ni compra ni cambia stock
 
-#### Scenario: Conexión reiniciada de catálogo conserva reserva
-- **WHEN** se reinicia la conexión al consultar precios
-- **THEN** la confirmación responde HTTP 503 con type `https://api.master-acdc.dev/problems/catalog-unavailable` y `Retry-After: 1`; conserva pedido PENDING, contador y stock, sin fijar importe ni autorizar
+#### Scenario: Conexión reiniciada de Catálogo no crea pedido ni SAGA
+- **WHEN** la conexión de precios se reinicia al crear
+- **THEN** POST `/api/orders` responde HTTP 503, type `https://api.master-acdc.dev/problems/catalog-unavailable`, Retry-After `1`; conserva pedidos y reservas anteriores, sin compra nueva ni cambios de stock
 
-### Requirement: Motivo de rechazo restringido a diagnóstico seguro
-El sistema SHALL conservar internamente el motivo conocido de los rechazos HTTP 402 y 409 de pagos mediante el estado HTTP y un conjunto cerrado de types en logs seguros. SHALL no exponer motivos remotos ni reglas de riesgo en la respuesta pública ni registrar `detail`, cuerpos, cabeceras o credenciales. El rechazo público SHALL seguir siendo HTTP 402 con type `https://api.master-acdc.dev/problems/payment-declined`.
+### Requirement: Lecturas de preparación fuera de transacción
+El sistema SHALL consultar precios y nombres antes de abrir la transacción de creación. SHALL confirmar atómicamente pedido, evento, compra y comando inicial. SHALL no solicitar autorización HTTP a Pagos.
 
-#### Scenario: Rechazos de pagos conservan diagnóstico sin exponerlo
-- **WHEN** pagos devuelve HTTP 402 con type `https://api.master-acdc.dev/problems/payment-declined` o HTTP 409 con type `https://api.master-acdc.dev/problems/idempotency-conflict`
-- **THEN** se registra solo el estado y type permitido, sin contenido privado; la confirmación responde HTTP 402 con type `https://api.master-acdc.dev/problems/payment-declined`, vuelve a PENDING, conserva importe y stock y solo incrementa el contador según la regla de rechazo definitivo
+#### Scenario: Precios y nombres se consultan antes de la transacción de creación
+- **WHEN** CUSTOMER crea con precios y nombres accesibles
+- **THEN** POST `/api/orders` responde HTTP 202 con Location; las consultas remotas ocurren sin transacción abierta y las escrituras se confirman juntas
+- **AND** no llama a autorización HTTP ni modifica stock en esa transacción
 
-#### Scenario: Conexión reiniciada de pagos permite reintentar
-- **WHEN** se reinicia la conexión durante la autorización
-- **THEN** la confirmación responde HTTP 502 con type `https://api.master-acdc.dev/problems/payment-unavailable`, sin reintento automático; vuelve a PENDING, conserva importe, clave, contador y stock y no emite confirmación
-
-### Requirement: Llamadas remotas sin transacción de base de datos
-El sistema SHALL consultar precios y autorizar pagos sin mantener activa una transacción de base de datos durante la llamada remota. SHALL conservar el registro atómico de pedido confirmado y evento.
-
-#### Scenario: Confirmación libera transacciones antes de solicitar precios y pago
-- **WHEN** el propietario confirma un pedido y los servicios remotos responden correctamente
-- **THEN** las consultas remotas ocurren sin transacción de base de datos activa; responde HTTP 200 con pedido PAID, registra confirmación e identifica un único intento, sin cambiar el stock reservado
-
-### Requirement: Recuperación de confirmación tras caída de catálogo
-El sistema SHALL permitir reintentar por el gateway la confirmación que falló por catálogo caído cuando este se recupere, sin reiniciar Pedidos ni reservar stock otra vez.
+### Requirement: Recuperación de creación tras caída de Catálogo
+Una creación rechazada por precios indisponibles SHALL poder repetirse por el gateway tras la recuperación sin reiniciar Pedidos. El intento rechazado SHALL no dejar pedido, compra, reserva ni cobro.
 
 #### Scenario: Catálogo caído se recupera sin reiniciar pedidos
-- **WHEN** el catálogo está parado y el propietario confirma por el gateway un pedido sin importe fijado
-- **THEN** recibe HTTP 503 con type `https://api.master-acdc.dev/problems/catalog-unavailable` y `Retry-After: 1`; el pedido sigue PENDING y stock, contador e importe permanecen sin cambios
-- **AND** tras arrancar catálogo, reintentar responde HTTP 200 con PAID y una autorización efectiva; el stock no se reserva de nuevo
+- **WHEN** CUSTOMER crea por el gateway con Catálogo caído y repite tras recuperarlo
+- **THEN** recibe primero HTTP 503 con type `https://api.master-acdc.dev/problems/catalog-unavailable` y Retry-After `1`, sin pedido, compra ni cambios de stock
+- **AND** la repetición responde HTTP 202 con Location e inicia una sola compra, sin llamada de autorización HTTP
+
+### Requirement: Identidad económica y privacidad del pago orquestado
+La captura de una compra aceptada SHALL usar sagaId como clave, pedido, importe fijado y COP, sin JWT, email ni datos personales. El procesamiento de un rechazo SHALL no registrar esos datos ni el cuerpo remoto; SHALL aplicar la compensación existente sin inventar un diagnóstico obligatorio nuevo.
+
+#### Scenario: La captura usa sagaId e importe fijado en COP sin datos privados
+- **WHEN** un cliente crea con POST `/api/orders` y se acepta la reserva por mensajes
+- **THEN** la creación responde HTTP 202 con Location y se publica una única captura con clave sagaId, pedido, importe fijado y COP
+- **AND** el mensaje y sus cabeceras no contienen JWT, email ni datos personales; no hay autorización HTTP ni segunda reserva
+
+#### Scenario: El rechazo de cobro no filtra datos privados al log
+- **GIVEN** una compra creada con HTTP 202 y un rechazo contractual con campos adicionales que contienen marcadores privados
+- **WHEN** se procesa el rechazo y termina la liberación de la reserva
+- **THEN** el pedido queda REJECTED y la compra FAILED con motivo PAYMENT_DECLINED; el stock vuelve al inicial
+- **AND** los logs no contienen los marcadores, JWT, email ni cuerpo del mensaje, ni se solicita otra captura

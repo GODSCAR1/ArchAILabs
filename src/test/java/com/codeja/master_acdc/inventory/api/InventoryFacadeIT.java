@@ -2,8 +2,7 @@ package com.codeja.master_acdc.inventory.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.codeja.master_acdc.IntegrationTest;
-import com.codeja.master_acdc.inventory.domain.model.ReservationResult;
+import com.codeja.master_acdc.inventory.InventoryReservationTestSupport;
 import com.codeja.master_acdc.inventory.domain.model.StockLine;
 import java.util.List;
 import java.util.UUID;
@@ -12,7 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-class InventoryFacadeIT extends IntegrationTest {
+class InventoryFacadeIT extends InventoryReservationTestSupport {
 
   private static final String A_TEXT = "11111111-1111-1111-1111-111111111111";
   private static final String B_TEXT = "22222222-2222-2222-2222-222222222222";
@@ -26,9 +25,9 @@ class InventoryFacadeIT extends IntegrationTest {
   void should_apply_reservation_when_all_lines_have_stock() {
     insertStock(A_TEXT, 10);
     insertStock(B_TEXT, 5);
-    ReservationResult result = facade.reserve(List.of(line(A_TEXT, 3), line(B_TEXT, 2)));
+    var result = reserve(List.of(line(A_TEXT, 3), line(B_TEXT, 2)));
 
-    assertThat(result).isEqualTo(ReservationResult.RESERVED);
+    assertThat(reserved(result)).isTrue();
     assertThat(availableOf(A_TEXT)).isEqualTo(7);
     assertThat(availableOf(B_TEXT)).isEqualTo(3);
   }
@@ -38,9 +37,9 @@ class InventoryFacadeIT extends IntegrationTest {
   void should_report_insufficient_and_keep_stock_when_any_line_lacks() {
     insertStock(A_TEXT, 10);
     insertStock(B_TEXT, 1);
-    ReservationResult result = facade.reserve(List.of(line(A_TEXT, 3), line(B_TEXT, 2)));
+    var result = reserve(List.of(line(A_TEXT, 3), line(B_TEXT, 2)));
 
-    assertThat(result).isEqualTo(ReservationResult.INSUFFICIENT_STOCK);
+    assertThat(rejection(result)).isEqualTo("INSUFFICIENT_STOCK");
     assertThat(availableOf(A_TEXT)).isEqualTo(10);
     assertThat(availableOf(B_TEXT)).isEqualTo(1);
   }
@@ -49,9 +48,9 @@ class InventoryFacadeIT extends IntegrationTest {
   @DisplayName("Reserva en la frontera: cantidad igual al stock disponible")
   void should_leave_zero_stock_when_quantity_equals_available() {
     insertStock(A_TEXT, 10);
-    ReservationResult result = facade.reserve(List.of(line(A_TEXT, 10)));
+    var result = reserve(List.of(line(A_TEXT, 10)));
 
-    assertThat(result).isEqualTo(ReservationResult.RESERVED);
+    assertThat(reserved(result)).isTrue();
     assertThat(availableOf(A_TEXT)).isZero();
   }
 
@@ -59,9 +58,9 @@ class InventoryFacadeIT extends IntegrationTest {
   @DisplayName("Reserva en la frontera: cantidad una unidad por encima del stock")
   void should_reject_and_keep_stock_when_quantity_exceeds_by_one() {
     insertStock(A_TEXT, 10);
-    ReservationResult result = facade.reserve(List.of(line(A_TEXT, 11)));
+    var result = reserve(List.of(line(A_TEXT, 11)));
 
-    assertThat(result).isEqualTo(ReservationResult.INSUFFICIENT_STOCK);
+    assertThat(rejection(result)).isEqualTo("INSUFFICIENT_STOCK");
     assertThat(availableOf(A_TEXT)).isEqualTo(10);
   }
 
@@ -69,9 +68,9 @@ class InventoryFacadeIT extends IntegrationTest {
   @DisplayName("Reserva con producto sin registro de stock")
   void should_report_unknown_product_when_stock_record_missing() {
     insertStock(A_TEXT, 10);
-    ReservationResult result = facade.reserve(List.of(line(A_TEXT, 3), line(X_TEXT, 1)));
+    var result = reserve(List.of(line(A_TEXT, 3), line(X_TEXT, 1)));
 
-    assertThat(result).isEqualTo(ReservationResult.UNKNOWN_PRODUCT);
+    assertThat(rejection(result)).isEqualTo("UNKNOWN_PRODUCT");
     assertThat(availableOf(A_TEXT)).isEqualTo(10);
   }
 
@@ -79,9 +78,9 @@ class InventoryFacadeIT extends IntegrationTest {
   @DisplayName("Reserva con producto desconocido y otro sin stock")
   void should_report_unknown_product_before_insufficient_when_both_present() {
     insertStock(B_TEXT, 1);
-    ReservationResult result = facade.reserve(List.of(line(B_TEXT, 2), line(X_TEXT, 1)));
+    var result = reserve(List.of(line(B_TEXT, 2), line(X_TEXT, 1)));
 
-    assertThat(result).isEqualTo(ReservationResult.UNKNOWN_PRODUCT);
+    assertThat(rejection(result)).isEqualTo("UNKNOWN_PRODUCT");
     assertThat(availableOf(B_TEXT)).isEqualTo(1);
   }
 
@@ -91,9 +90,9 @@ class InventoryFacadeIT extends IntegrationTest {
     insertStock(A_TEXT, 7);
     facade.release(List.of(line(A_TEXT, 3)));
 
-    ReservationResult result = facade.reserve(List.of(line(A_TEXT, 10)));
+    var result = reserve(List.of(line(A_TEXT, 10)));
 
-    assertThat(result).isEqualTo(ReservationResult.RESERVED);
+    assertThat(reserved(result)).isTrue();
     assertThat(availableOf(A_TEXT)).isZero();
   }
 
