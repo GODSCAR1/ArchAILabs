@@ -756,3 +756,55 @@ factura cada una, ninguna en FAILED, 20 facturas que suman 2000.00 con semilla 2
 **Límite conocido: reembolso con factura pendiente.** Un reembolso de un pedido PAID con la factura
 todavía pendiente no se bloquea: la factura se emite igualmente y la rectificativa sigue siendo
 futura. No se cambia ningún flujo de reembolso en esta entrega.
+
+## Protecciones del harness (paso 10)
+
+Tabla del enunciado y dónde quedó cada capa. Las rutas son zona protegida: las escribió una persona.
+
+| Capa | Qué se añadió | Dónde |
+|---|---|---|
+| Guide | Spec con la tabla de pasos y diagramas exportados; ADR 0021 (orquestar por mensajes) y ADR 0022 (factura); reglas de compensación | `openspec/specs/checkout-saga`, `docs/architecture/diagrams/`, `docs/adr/`, sección «Compensaciones del checkout» de `AGENTS.md` |
+| Verify (rápido) | Unitarios de `CheckoutSaga` y PIT sobre `ordering.domain.checkout` | `pit-checkout` en `pom.xml` (umbral 99) y `scripts/checkout-mutation-gate.sh` (mismo suelo, no se baja por entorno); en `--fast` si la rama toca el dominio del checkout, siempre en `--full` y en el job `mutation-testing` de CI |
+| Verify (completo) | Compensaciones, timeouts, reinicio e invariantes | IT del checkout en `--full`, con `CheckoutFailurePathsIT` (cien compras: stock, dinero y factura) |
+| Verify (arquitectura) | `domain.checkout` sin Spring ni Kafka; ningún código transaccional con clientes HTTP; Facturación aislada | `CheckoutArchitectureTest` (`checkout_domain_has_no_spring_or_kafka`, `transactional_code_does_not_call_other_services_over_http`) y `ContextMapTest` (`billing_depends_on_no_other_context`, `no_context_depends_on_billing`) |
+| Verify (zona protegida) | La spec del checkout y el test de invariantes con su oráculo | `openspec/specs/checkout-saga/spec.md` en `protect-verify.sh` y `verify-quality.ts`; `CheckoutFailurePathsIT`, `CheckoutFailurePathsSupport`, `CheckoutPaymentsLedger` y `CheckoutWorkload` en `scripts/protected-tests.txt` |
+
+La regla transaccional cubre `@Transactional` (de clase o de método) y también el uso de
+`TransactionTemplate` fuera de `@Configuration`, que es como abre transacciones este repo. No sigue
+dependencias transitivas: que un servicio transaccional llame a un puerto implementado por HTTP lo
+siguen vigilando los IT de frontera (`OrderPreparationTransactionBoundaryIT`).
+
+### Capa 3 del checkout: medida y bucle con el agente
+
+Primera medida (homelab, 2026-12-08): **263 mutantes, 247 muertos (94 %)**, 2 vivos y 14 sin cubrir,
+todos reglas sin test:
+
+- `CheckoutSaga.on(InvoiceIssued)`: quitar la comprobación de correlación no rompía ningún test (hueco
+  del change de la factura; las demás respuestas sí la tenían probada).
+- `CheckoutCoherence.refundingIsCoherent`: ningún progreso incoherente de REFUNDING_PAYMENT con más
+  reintentos que el presupuesto de compensación.
+- `CompensationStuck`, `OrderRejection` e `InvoiceRetryWarning`: ningún test de dominio comprobaba su
+  rechazo de datos nulos.
+
+Se fijó el umbral en 99 (con 263 mutantes admite dos vivos, no tres) y se dejó que el gate fallara en
+`--fast`. El agente recibió solo la lista de mutantes y escribió los tests de esas reglas
+(«Factura emitida con otra SAGA se rechaza», el progreso incoherente con `retries=4` y
+`CheckoutRecordsValidationTest`), sin tocar umbral, gate ni zona protegida. Medida final:
+**263/263 (100 %)**, sin mutantes equivalentes que clasificar; `verify-quality.sh --fast` en verde.
+
+### Verificación PERSONA de las protecciones y deuda observada
+
+`./verify-quality.sh --full` (homelab, 2026-12-08): el primer intento falló en tres IT de
+reconstrucción (`OrderProjectionRebuildIT` ×2 y `CheckoutProgressRebuildIT`), todos por agotar a los
+61,8 s la espera de 60 s de `awaitProjectionConsumers`, sin cambios de producción desde el `--full`
+verde anterior. Causa: el Kafka de tests se reutiliza en el homelab (`withReuse`) y
+`ordering.order-events` tiene retención infinita, así que el topic acumula los eventos de todas las
+ejecuciones (4059 mensajes medidos) y estos IT lo releen entero con los tres grupos de proyección.
+Tras `bash scripts/clean-test-containers.sh --all`, el `--full` terminó en **exit 0**, con la capa 3
+del checkout en 263/263 (100 %).
+
+Deuda (junto a `slim-integration-suite`): el tiempo de los IT de reconstrucción crece con cada
+ejecución en el homelab; en CI no pasa porque Kafka arranca vacío en cada job. Remedio operativo hasta
+corregirlo: `clean-test-containers.sh --all` antes del `--full` del PR. Corrección pendiente: que el
+`--full` del homelab arranque con un Kafka limpio, como CI, en lugar de reutilizarlo.
+

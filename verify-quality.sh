@@ -418,6 +418,18 @@ elif [[ "${1:---fast}" == "--full" || -n "$PIT_TOUCHED" ]]; then
 else
   echo "  (sin cambios en pricing respecto a origin/main: se ejecuta en --full)"
 fi
+echo "▶ Capa 3: mutation testing del coordinador de checkout (lab S22, paso 10, docs/lab-s22.md)"
+# Mismo criterio que pricing: --full siempre; --fast si la rama toca el dominio del checkout o sus tests.
+CHECKOUT_PIT_DIRS=(src/main/java/com/codeja/master_acdc/ordering/domain/checkout src/test/java/com/codeja/master_acdc/ordering/domain/checkout)
+CHECKOUT_PIT_TOUCHED=$( { git diff --name-only "$PIT_BASE" -- "${CHECKOUT_PIT_DIRS[@]}"; git ls-files -o --exclude-standard -- "${CHECKOUT_PIT_DIRS[@]}"; } 2>/dev/null)
+if [[ "${GITHUB_ACTIONS:-}" == "true" && "${ACDC_LAYER3_IN_OWN_JOB:-}" == "true" ]]; then
+  echo "  (CI: la capa 3 del checkout se ejecuta en el job mutation-testing)"
+elif [[ "${1:---fast}" == "--full" || -n "$CHECKOUT_PIT_TOUCHED" ]]; then
+  [[ -f scripts/checkout-mutation-gate.sh ]] || { echo "AC/DC: falta scripts/checkout-mutation-gate.sh (capa 3 del checkout). Restáuralo; solo una persona lo retira." >&2; exit 1; }
+  bash scripts/checkout-mutation-gate.sh
+else
+  echo "  (sin cambios en ordering/domain/checkout respecto a origin/main: se ejecuta en --full)"
+fi
 # S13: + gitleaks + semgrep (capa 2)
 # S14: + PIT (--full) → S15: capa 3 de pricing
 # S18: + ArchUnit (src/test/java/com/codeja/master_acdc/architecture/, con los tests unitarios)

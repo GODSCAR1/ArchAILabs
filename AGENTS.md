@@ -325,6 +325,36 @@ Referencia: [docs/events.md](docs/events.md).
 - Cancelar con devolución requiere otro flujo orquestado; H7 sigue abierto (Andrés, Marta y Jorge).
 - Esta sección sustituye las instrucciones anteriores de reservar al crear y confirmar por HTTP.
 
+## Compensaciones del checkout (lab S22, ADR 0021 y 0022)
+
+- Orden fijo: compensables (reservar stock) → pivote (cobrar) → reintentables (confirmar PAID, emitir
+  la factura). Un paso nuevo se coloca respecto al pivote antes de escribir código: antes es
+  compensable y necesita su deshacer; después es reintentable y NUNCA falla por negocio ni compensa.
+  (verificador: `CheckoutSagaInvoiceStepTest`)
+- Las compensaciones van en orden inverso a los pasos confirmados: primero anular el cobro, después
+  liberar la reserva. Cada una tiene plazo y 3 reintentos; agotados, la compra queda en
+  COMPENSATION_STUCK, visible en soporte y relanzable solo por ADMIN. No se inventa otro final.
+  (verificadores: `CheckoutSagaCompensationTest`, `RetryCheckoutCompensationIT`)
+- Un timeout es «no lo sé», no un rechazo: tras vencer el cobro se pide anularlo aunque quizá no se
+  cobrara, y una respuesta tardía nunca confirma una compra en compensación.
+  (verificadores: `CheckoutSagaTimeoutTest`, `CheckoutTimeoutReplyRaceIT`)
+- Los participantes son idempotentes por sagaId y responden SIEMPRE, también a comandos duplicados o
+  a compensaciones de algo que no hicieron (respuesta neutra). Duplicados, desordenados y fuera de
+  estado no cambian la SAGA. (verificadores: `CheckoutSagaRepliesTest`, `PaymentCheckoutCaptureIT`,
+  `BillingIdempotencyIT`)
+- Estado de la SAGA, efectos locales y comandos se confirman en la misma transacción; los mensajes
+  salen por el outbox con clave sagaId, nunca desde la transacción. Ninguna transacción espera a otro
+  servicio por HTTP. (verificadores: `CheckoutAtomicityIT`, `CheckoutInvoiceAtomicityIT`,
+  `transactional_code_does_not_call_other_services_over_http`)
+- `ordering.domain.checkout` es Java puro: decide transiciones y comandos con el instante recibido,
+  sin reloj del sistema, Spring ni Kafka. Los tests usan Clock inyectado y el job directo, nunca
+  `Thread.sleep`. (verificadores: `checkout_domain_has_no_spring_or_kafka`, capa 3 de
+  `scripts/checkout-mutation-gate.sh` en `verify-quality.sh`)
+- Cada transición nueva entra primero como escenario en la spec y como test de transición en rojo;
+  un mutante vivo en `ordering.domain.checkout` es una regla sin test. La spec `checkout-saga` y el
+  test de invariantes (`CheckoutFailurePathsIT`: stock, dinero y factura en cien compras) son zona
+  protegida: si una invariante no cuadra, el fallo está en el código, no en lo esperado.
+
 ## Clientes HTTP entre servicios
 
 Referencia: [ADR 0017](docs/adr/0017-separacion-en-servicios-y-llamadas-sincronas.md).

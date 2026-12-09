@@ -116,6 +116,13 @@ final class CheckoutSagaIncoherentProgresses {
             0,
             CheckoutFailure.compensating(
                 CheckoutFailureReason.PAYMENT_TIMEOUT, CompensationStep.RELEASE_STOCK),
+            true),
+        progress(
+            CheckoutState.REFUNDING_PAYMENT,
+            NOW.plus(REFUND_TIMEOUT),
+            4,
+            CheckoutFailure.compensating(
+                CheckoutFailureReason.PAYMENT_TIMEOUT, CompensationStep.REFUND_PAYMENT),
             true));
   }
 

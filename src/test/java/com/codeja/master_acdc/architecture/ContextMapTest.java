@@ -55,6 +55,35 @@ class ContextMapTest {
                   + MAP);
 
   @ArchTest
+  static final ArchRule billing_depends_on_no_other_context =
+      noClasses()
+          .that()
+          .resideInAPackage(ROOT + "billing..")
+          .should()
+          .dependOnClassesThat()
+          .resideInAnyPackage(
+              modules("ordering", "catalog", "inventory", "pricing", "identity", "exports"))
+          .because(
+              "Facturación es un participante de la SAGA: se integra solo por sus contratos"
+                  + " Kafka (IssueInvoice/InvoiceIssued), sin API Java ni tablas de otro contexto"
+                  + " (ADR 0022)"
+                  + MAP);
+
+  @ArchTest
+  static final ArchRule no_context_depends_on_billing =
+      noClasses()
+          .that()
+          .resideOutsideOfPackage(ROOT + "billing..")
+          .should()
+          .dependOnClassesThat()
+          .resideInAPackage(ROOT + "billing..")
+          .because(
+              "Facturación no publica API Java: el orquestador le habla por"
+                  + " billing.checkout-commands y la escucha en ordering.checkout-replies"
+                  + " (ADR 0022)"
+                  + MAP);
+
+  @ArchTest
   static final ArchRule pricing_depends_on_no_other_context =
       noClasses()
           .that()

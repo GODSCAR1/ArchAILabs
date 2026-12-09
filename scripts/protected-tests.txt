@@ -72,3 +72,9 @@ payments-service/src/test/java/com/codeja/master_acdc/PaymentRestartIT.java
 gateway/src/test/java/com/codeja/master_acdc/GatewayProxyIT.java
 gateway/src/test/java/com/codeja/master_acdc/gateway/GatewayRateLimitTest.java
 gateway/src/test/java/com/codeja/master_acdc/gateway/GatewayIdentityHeadersFilterTest.java
+# Lab S22 paso 10: aceptación integrada de la SAGA (invariantes de stock, dinero y factura con cien compras)
+# y su oráculo monetario. Si un agente pudiera editarlos, podría "cuadrar" las cuentas cambiando lo esperado.
+src/test/java/com/codeja/master_acdc/ordering/CheckoutFailurePathsIT.java
+src/test/java/com/codeja/master_acdc/ordering/CheckoutFailurePathsSupport.java
+src/test/java/com/codeja/master_acdc/ordering/CheckoutPaymentsLedger.java
+src/test/java/com/codeja/master_acdc/ordering/CheckoutWorkload.java

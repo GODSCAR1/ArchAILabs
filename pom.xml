@@ -41,6 +41,10 @@
          98 admite un superviviente sin clasificar (89/90 = 98,9 %) pero no dos (88/90 = 97,8 %). No se baja;
          el mutante del filtro de versión lo exige aparte scripts/check-order-projection-mutations.py. -->
     <pit.projections.mutationThreshold>98</pit.projections.mutationThreshold>
+    <!-- Umbral del coordinador de checkout (lab S22, paso 10, docs/lab-s22.md): primera medida 94 % (247/263,
+         2 supervivientes y 14 sin cubrir, todos reglas sin test). Con 263 mutantes, 99 admite dos vivos
+         (261/263 = 99,2 %) pero no tres. scripts/checkout-mutation-gate.sh tiene el mismo suelo: no se baja. -->
+    <pit.checkout.mutationThreshold>99</pit.checkout.mutationThreshold>
     <!-- Capa 3 (lab S15): 1.25.8 corrige los mutadores de BigDecimal en Java 25. El plugin de JUnit 5
          elige el junit-platform-launcher compatible con el JUnit del proyecto. -->
     <pitest.version>1.30.2</pitest.version>
@@ -503,6 +507,25 @@
               <mutators>
                 <mutator>STRONGER</mutator>
               </mutators>
+            </configuration>
+          </execution>
+          <!-- Lab S22 paso 10 (docs/lab-s22.md): capa 3 del coordinador de la SAGA. Solo el dominio puro
+               ordering.domain.checkout con sus tests unitarios. Se invoca con
+               org.pitest:pitest-maven:mutationCoverage@pit-checkout. Gate: scripts/checkout-mutation-gate.sh. -->
+          <execution>
+            <id>pit-checkout</id>
+            <configuration>
+              <targetClasses>
+                <param>com.codeja.master_acdc.ordering.domain.checkout.*</param>
+              </targetClasses>
+              <targetTests>
+                <param>com.codeja.master_acdc.ordering.domain.checkout.*Test</param>
+              </targetTests>
+              <reportsDirectory>${project.build.directory}/pit-reports/checkout</reportsDirectory>
+              <mutators>
+                <mutator>STRONGER</mutator>
+              </mutators>
+              <mutationThreshold>${pit.checkout.mutationThreshold}</mutationThreshold>
             </configuration>
           </execution>
           <execution>

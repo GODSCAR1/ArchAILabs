@@ -4,13 +4,16 @@ import static com.codeja.master_acdc.ordering.domain.checkout.CheckoutSagaFixtur
 import static com.codeja.master_acdc.ordering.domain.checkout.CheckoutSagaFixture.INVOICE_TIMEOUT;
 import static com.codeja.master_acdc.ordering.domain.checkout.CheckoutSagaFixture.NOW;
 import static com.codeja.master_acdc.ordering.domain.checkout.CheckoutSagaFixture.ORDER_ID;
+import static com.codeja.master_acdc.ordering.domain.checkout.CheckoutSagaFixture.OTHER_SAGA_ID;
 import static com.codeja.master_acdc.ordering.domain.checkout.CheckoutSagaFixture.SAGA_ID;
 import static com.codeja.master_acdc.ordering.domain.checkout.CheckoutSagaFixture.TOTAL;
 import static com.codeja.master_acdc.ordering.domain.checkout.CheckoutSagaFixture.inState;
 import static com.codeja.master_acdc.ordering.domain.checkout.CheckoutSagaFixture.issuing;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.codeja.master_acdc.ordering.domain.event.OrderCheckoutProgressed;
+import com.codeja.master_acdc.ordering.domain.exception.CheckoutCorrelationException;
 import java.time.Instant;
 import java.util.List;
 import java.util.stream.Stream;
@@ -79,6 +82,21 @@ class CheckoutSagaInvoiceStepTest {
     assertThat(saga.paymentRequested()).isTrue();
     assertThat(saga.pullCommands()).isEmpty();
     assertThat(steps(saga)).containsExactly(CheckoutStep.INVOICE_ISSUED);
+  }
+
+  @Test
+  @DisplayName("Factura emitida con otra SAGA se rechaza")
+  void should_reject_invoice_issued_when_saga_id_differs() {
+    CheckoutSaga saga = issuing(0);
+    CheckoutSnapshot before = saga.snapshot();
+
+    assertThatThrownBy(
+            () -> saga.on(new CheckoutReply.InvoiceIssued(OTHER_SAGA_ID), NOW.plusSeconds(3)))
+        .isInstanceOf(CheckoutCorrelationException.class);
+
+    assertThat(saga.snapshot()).isEqualTo(before);
+    assertThat(saga.pullCommands()).isEmpty();
+    assertThat(saga.pullEvents()).isEmpty();
   }
 
   @Test

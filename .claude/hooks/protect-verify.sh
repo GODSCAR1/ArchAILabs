@@ -141,7 +141,7 @@ case "$REL" in
   src/main/java/com/codeja/master_acdc/identity/domain/model/Role.java|\
   src/test/java/com/codeja/master_acdc/arch/*|src/test/java/com/codeja/master_acdc/architecture/*|\
   src/test/resources/archunit.properties|src/test/resources/archunit_store/*|\
-  docs/adr/*|docs/domain/context-map.md|\
+  docs/adr/*|docs/domain/context-map.md|openspec/specs/checkout-saga/spec.md|\
   config/*|.mvn/*|*/pom.xml|*/.mvn/*|.claude/*|.opencode/*|.github/*|scripts/*|pom.xml|verify-quality.sh|lefthook.yml|openspec/config.yaml|src/main/resources/application*|*/src/main/resources/application*|.env|.env.*|\
   .acdc/protected-window.txt|semgrep-rules/*|.semgrepignore|.gitleaks.toml|.gitleaksignore|gitleaks-baseline.json|.acdc/open-findings.md|.spectral.yaml|\
   gateway/src/main/java/com/codeja/master_acdc/gateway/GatewayRoutes.java|gateway/src/main/java/com/codeja/master_acdc/gateway/GatewaySecurity.java|\
