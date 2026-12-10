@@ -54,6 +54,13 @@
       <artifactId>spring-boot-starter-webmvc</artifactId>
     </dependency>
 
+    <!-- Lab S25: cliente HTTP de la pasarela externa (@ImportHttpServices). Con el starter, Boot aplica
+         spring.http.serviceclient.payment-gateway.* (base URL, timeouts) como en ordering con catalog. -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-restclient</artifactId>
+    </dependency>
+
     <!-- Lab S23 paso 7: /v3/api-docs sin Swagger UI; el contrato se exporta a api/openapi.yaml -->
     <dependency>
       <groupId>org.springdoc</groupId>

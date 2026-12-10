@@ -1,0 +1,30 @@
+{
+  "priority": 1,
+  "request": {
+    "method": "POST",
+    "urlPath": "/payments",
+    "headers": {
+      "Idempotency-Key": {
+        "matches": "^capture-.+$"
+      }
+    },
+    "bodyPatterns": [
+      {
+        "matchesJsonPath": {
+          "expression": "$.amount",
+          "equalTo": "20.00"
+        }
+      }
+    ]
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "type": "https://api.master-acdc.dev/problems/card-declined",
+      "title": "Card declined"
+    }
+  }
+}

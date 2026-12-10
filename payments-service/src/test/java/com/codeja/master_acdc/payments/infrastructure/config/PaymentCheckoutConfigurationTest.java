@@ -112,25 +112,13 @@ class PaymentCheckoutConfigurationTest {
   }
 
   @Test
-  @DisplayName("El relay y la pasarela simulada tienen sus valores iniciales")
-  void should_keep_relay_and_fake_gateway_defaults_when_application_properties_are_loaded() {
+  @DisplayName("El relay y el importe máximo tienen sus valores iniciales")
+  void should_keep_relay_and_max_amount_defaults_when_application_properties_are_loaded() {
     assertThat(properties)
         .containsEntry("payments.checkout.relay.enabled", "${PAYMENTS_CHECKOUT_RELAY_ENABLED:true}")
         .containsEntry(
             "payments.checkout.relay.fixed-delay-ms",
             "${PAYMENTS_CHECKOUT_RELAY_FIXED_DELAY_MS:1000}")
-        .containsEntry(
-            "payments.fake-gateway.approved-amount",
-            "${PAYMENTS_FAKE_GATEWAY_APPROVED_AMOUNT:10.00}")
-        .containsEntry(
-            "payments.fake-gateway.declined-amount",
-            "${PAYMENTS_FAKE_GATEWAY_DECLINED_AMOUNT:20.00}")
-        .containsEntry(
-            "payments.fake-gateway.no-response-amount",
-            "${PAYMENTS_FAKE_GATEWAY_NO_RESPONSE_AMOUNT:30.00}")
-        .containsEntry(
-            "payments.fake-gateway.captured-no-response-amount",
-            "${PAYMENTS_FAKE_GATEWAY_CAPTURED_NO_RESPONSE_AMOUNT:40.00}")
         .containsEntry("payments.max-amount", "${PAYMENTS_MAX_AMOUNT:5000000}");
   }
 

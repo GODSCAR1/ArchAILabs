@@ -1,17 +1,34 @@
 package com.codeja.master_acdc.ordering;
 
+import com.github.tomakehurst.wiremock.client.WireMock;
+import com.github.tomakehurst.wiremock.stubbing.ServeEvent;
 import java.math.BigDecimal;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Observador monetario del participante real de Pagos: lee su ledger con el rol propietario y
- * comprueba que es dueño del esquema. Vive solo en {@code src/test}.
+ * Observador monetario del participante real de Pagos: el estado lo lee con el rol propietario
+ * (comprobando que es dueño del esquema) y el dinero, del journal de la pasarela externa simulada
+ * (lab S25, ADR 0023). Vive solo en {@code src/test}.
+ *
+ * <p>Regla del oráculo: como mucho un cargo por clave {@code capture-{sagaId}} y una devolución por
+ * {@code refund-{sagaId}}, como haría una pasarela real con Idempotency-Key. Hay cargo si la
+ * captura respondió 200 o si la pasarela cobró sin responder (fault, importe 40.00). Un 400
+ * (rechazo), un 503 (no procesada) o una petición sin stub no mueven dinero.
  */
 final class CheckoutPaymentsLedger {
+  private static final JsonMapper JSON = JsonMapper.builder().build();
+  private static final String CAPTURE_PREFIX = "capture-";
+  private static final String REFUND_PREFIX = "refund-";
+
   record Money(BigDecimal amount, long count) {
     static final Money NONE = new Money(new BigDecimal("0.00"), 0);
   }
@@ -79,34 +96,78 @@ final class CheckoutPaymentsLedger {
 
   private record Movement(UUID saga, String operation, BigDecimal amount, long count) {}
 
+  private record Operation(UUID saga, String operation) {
+    Movement withAmount(BigDecimal amount) {
+      return new Movement(saga, operation, amount, 1);
+    }
+  }
+
   private final JdbcTemplate observer;
   private final String owner;
+  private final WireMock gateway;
 
-  CheckoutPaymentsLedger(JdbcTemplate observer, String owner) {
+  CheckoutPaymentsLedger(JdbcTemplate observer, String owner, WireMock gateway) {
     this.observer = observer;
     this.owner = owner;
+    this.gateway = gateway;
   }
 
   Ledger ledger(List<UUID> sagas) {
     requireOwner();
-    List<Movement> movements =
-        observer.query(
-            """
-            select payment_id, operation, coalesce(sum(amount), 0) as amount, count(*) as moves
-            from payments.fake_gateway_operation
-            where payment_id = any(?) and currency = 'COP'
-            group by payment_id, operation
-            """,
-            statement ->
-                statement.setArray(
-                    1, statement.getConnection().createArrayOf("uuid", sagas.toArray())),
-            (row, index) ->
-                new Movement(
-                    row.getObject("payment_id", UUID.class),
-                    row.getString("operation"),
-                    row.getBigDecimal("amount"),
-                    row.getLong("moves")));
-    return Ledger.of(movements);
+    Set<UUID> wanted = Set.copyOf(sagas);
+    Map<String, Movement> movements = new LinkedHashMap<>();
+    for (ServeEvent event : gateway.getServeEvents()) {
+      // Idempotencia de la pasarela: la clave repetida no es un segundo movimiento.
+      Optional<Movement> move = movement(event, wanted);
+      move.ifPresent(found -> movements.putIfAbsent(idempotencyKey(event), found));
+    }
+    return Ledger.of(List.copyOf(movements.values()));
+  }
+
+  private static Optional<Movement> movement(ServeEvent event, Set<UUID> wanted) {
+    if (!isMovingPost(event)) {
+      return Optional.empty();
+    }
+    return operation(idempotencyKey(event))
+        .filter(operation -> wanted.contains(operation.saga()))
+        .flatMap(operation -> amountInCop(event).map(operation::withAmount));
+  }
+
+  private static boolean isMovingPost(ServeEvent event) {
+    return event.getWasMatched()
+        && "POST".equals(event.getRequest().getMethod().value())
+        && idempotencyKey(event) != null
+        && movedMoney(event);
+  }
+
+  private static String idempotencyKey(ServeEvent event) {
+    return event.getRequest().getHeader("Idempotency-Key");
+  }
+
+  private static Optional<Operation> operation(String key) {
+    if (key.startsWith(CAPTURE_PREFIX)) {
+      return Optional.of(new Operation(saga(key, CAPTURE_PREFIX), "CAPTURE"));
+    }
+    if (key.startsWith(REFUND_PREFIX)) {
+      return Optional.of(new Operation(saga(key, REFUND_PREFIX), "REFUND"));
+    }
+    return Optional.empty();
+  }
+
+  private static UUID saga(String key, String prefix) {
+    return UUID.fromString(key.substring(prefix.length()));
+  }
+
+  private static Optional<BigDecimal> amountInCop(ServeEvent event) {
+    JsonNode body = JSON.readTree(event.getRequest().getBodyAsString());
+    if (!"COP".equals(body.path("currency").asText(""))) {
+      return Optional.empty();
+    }
+    return Optional.of(new BigDecimal(body.path("amount").asText()));
+  }
+
+  private static boolean movedMoney(ServeEvent event) {
+    return event.getResponse().getStatus() == 200 || event.getResponse().getFault() != null;
   }
 
   String paymentStatus(UUID saga) {

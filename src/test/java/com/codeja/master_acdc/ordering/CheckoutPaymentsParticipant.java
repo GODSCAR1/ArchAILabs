@@ -1,6 +1,7 @@
 package com.codeja.master_acdc.ordering;
 
 import com.codeja.master_acdc.ordering.CheckoutPaymentsLedger.Ledger;
+import com.github.tomakehurst.wiremock.client.WireMock;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -40,7 +41,8 @@ final class CheckoutPaymentsParticipant implements AutoCloseable {
 
   record Database(String adminUrl, String adminUser, String adminPassword, String urlForOwner) {}
 
-  record Connections(Database database, String bootstrapServers, String orderingUrl) {}
+  record Connections(
+      Database database, String bootstrapServers, String orderingUrl, String paymentGatewayUrl) {}
 
   private final Path repositoryRoot;
   private final Connections connections;
@@ -63,7 +65,7 @@ final class CheckoutPaymentsParticipant implements AutoCloseable {
     process = launch(CheckoutPaymentsJar.validated(repositoryRoot));
     awaitHealth();
     awaitAssignments();
-    ledger = new CheckoutPaymentsLedger(observer(), OWNER);
+    ledger = new CheckoutPaymentsLedger(observer(), OWNER, gateway());
   }
 
   String paymentStatus(UUID saga) {
@@ -114,6 +116,7 @@ final class CheckoutPaymentsParticipant implements AutoCloseable {
     environment.put("PAYMENTS_DB_PASSWORD", connections.database().adminPassword());
     environment.put("SPRING_KAFKA_BOOTSTRAP_SERVERS", connections.bootstrapServers());
     environment.put("SHOP_SERVICES_ORDERING", connections.orderingUrl());
+    environment.put("PAYMENTS_GATEWAY_URL", connections.paymentGatewayUrl());
     environment.put("SERVER_ADDRESS", LOOPBACK);
     environment.put("SERVER_PORT", Integer.toString(port));
     environment.put("PAYMENTS_CHECKOUT_RELAY_ENABLED", "true");
@@ -223,6 +226,11 @@ final class CheckoutPaymentsParticipant implements AutoCloseable {
     if (process.isAlive()) {
       throw new IllegalStateException("El proceso de Pagos sigue vivo tras cerrarse; log: " + log);
     }
+  }
+
+  private WireMock gateway() {
+    URI url = URI.create(connections.paymentGatewayUrl());
+    return new WireMock(url.getHost(), url.getPort());
   }
 
   private JdbcTemplate observer() {

@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.testcontainers.containers.GenericContainer;
@@ -23,6 +24,11 @@ abstract class CheckoutPaymentsSupport extends CheckoutTimeoutSupport {
   @Qualifier("wiremock") GenericContainer<?> wiremockContainer;
 
   CheckoutPaymentsParticipant participant;
+
+  @BeforeEach
+  void load_payment_gateway_stubs() {
+    wiremock().loadMappingsFrom(Path.of("docker", "payment-gateway-mock").toFile());
+  }
 
   @AfterEach
   void close_payments_participant() {
@@ -61,9 +67,9 @@ abstract class CheckoutPaymentsSupport extends CheckoutTimeoutSupport {
                 + postgres.getMappedPort(5432)
                 + "/"
                 + CheckoutPaymentsParticipant.DATABASE);
+    String wireMockUrl =
+        "http://" + wiremockContainer.getHost() + ":" + wiremockContainer.getMappedPort(8080);
     return new CheckoutPaymentsParticipant.Connections(
-        database,
-        kafka.getBootstrapServers(),
-        "http://" + wiremockContainer.getHost() + ":" + wiremockContainer.getMappedPort(8080));
+        database, kafka.getBootstrapServers(), wireMockUrl, wireMockUrl);
   }
 }

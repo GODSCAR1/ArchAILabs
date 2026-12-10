@@ -197,4 +197,14 @@ public class TestcontainersConfiguration {
             "shop.services.ordering",
             () -> "http://" + wiremock.getHost() + ":" + wiremock.getMappedPort(8080));
   }
+
+  // Lab S25: la pasarela de pagos externa también es este WireMock. Sus stubs son los JSON de
+  // docker/payment-gateway-mock/mappings, que carga PaymentCheckoutITSupport (única fuente).
+  @Bean
+  DynamicPropertyRegistrar gatewayUrl(@Qualifier("wiremock") GenericContainer<?> wiremock) {
+    return registry ->
+        registry.add(
+            "spring.http.serviceclient.payment-gateway.base-url",
+            () -> "http://" + wiremock.getHost() + ":" + wiremock.getMappedPort(8080));
+  }
 }

@@ -156,6 +156,11 @@ class PaymentCheckoutRestartIT extends PaymentCheckoutITSupport {
         .put(
             "SHOP_SERVICES_ORDERING",
             "http://" + wiremock.getHost() + ":" + wiremock.getMappedPort(8080));
+    builder
+        .environment()
+        .put(
+            "PAYMENTS_GATEWAY_URL",
+            "http://" + wiremock.getHost() + ":" + wiremock.getMappedPort(8080));
     builder.environment().put("SPRING_KAFKA_BOOTSTRAP_SERVERS", kafka.getBootstrapServers());
     builder.environment().put("PAYMENTS_CHECKOUT_RELAY_ENABLED", "false");
     builder.redirectErrorStream(true);

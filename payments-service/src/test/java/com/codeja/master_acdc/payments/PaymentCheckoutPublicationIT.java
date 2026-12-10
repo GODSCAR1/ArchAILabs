@@ -119,7 +119,9 @@ class PaymentCheckoutPublicationIT extends PaymentCheckoutITSupport {
       assertThat(dlt).hasSize(1);
       assertThat(count("select count(*) from payments.checkout_payment where id = ?", saga))
           .isZero();
-      assertThat(count("select count(*) from payments.fake_gateway_operation")).isZero();
+      assertThat(movements(saga, "CAPTURE"))
+          .as("el cargo externo no se revierte con la transacción")
+          .isEqualTo(1);
       assertThat(count("select count(*) from payments.checkout_reply_outbox")).isZero();
     } finally {
       reset(spiedPaymentEvents);
@@ -132,7 +134,7 @@ class PaymentCheckoutPublicationIT extends PaymentCheckoutITSupport {
     UUID saga = UUID.randomUUID();
     UUID order = UUID.randomUUID();
     try (PaymentCheckoutKafkaProbe probe = probe()) {
-      sendCapture(probe, saga);
+      sendCapture(probe, saga, order);
       publishAllReplies();
       var dltStart = probe.endOffsets(PaymentCheckoutKafkaProbe.DLT);
       doThrow(new IllegalStateException("outbox down")).when(spiedPaymentEvents).publish(any());
@@ -143,7 +145,9 @@ class PaymentCheckoutPublicationIT extends PaymentCheckoutITSupport {
 
       assertThat(dlt).hasSize(1);
       assertThat(status(saga)).isEqualTo("CAPTURED");
-      assertThat(movements(saga, "REFUND")).isZero();
+      assertThat(movements(saga, "REFUND"))
+          .as("la devolución externa no se revierte con la transacción")
+          .isEqualTo(1);
       assertThat(
               count(
                   "select count(*) from payments.checkout_reply_outbox where published_at is null"))
@@ -159,8 +163,12 @@ class PaymentCheckoutPublicationIT extends PaymentCheckoutITSupport {
   }
 
   private void sendCapture(PaymentCheckoutKafkaProbe probe, UUID saga) {
+    sendCapture(probe, saga, UUID.randomUUID());
+  }
+
+  private void sendCapture(PaymentCheckoutKafkaProbe probe, UUID saga, UUID order) {
     probe.sendCommand(
-        saga.toString(), PaymentCheckoutFixtures.capture(saga, UUID.randomUUID(), "10.00", "EUR"));
+        saga.toString(), PaymentCheckoutFixtures.capture(saga, order, "10.00", "EUR"));
     awaitCheckoutCommandsConsumed();
   }
 

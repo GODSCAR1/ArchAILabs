@@ -1,0 +1,30 @@
+{
+  "priority": 2,
+  "request": {
+    "method": "POST",
+    "urlPath": "/payments",
+    "headers": {
+      "Idempotency-Key": {
+        "matches": "^capture-.+$"
+      }
+    },
+    "bodyPatterns": [
+      {
+        "matchesJsonPath": {
+          "expression": "$.amount",
+          "equalTo": "30.00"
+        }
+      }
+    ]
+  },
+  "response": {
+    "status": 503,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "type": "https://api.master-acdc.dev/problems/not-processed",
+      "title": "Payment not processed"
+    }
+  }
+}
