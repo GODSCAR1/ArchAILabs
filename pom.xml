@@ -27,6 +27,8 @@
     <url/>
   </scm>
   <properties>
+    <!-- Lab S25: versión fijada en el enunciado del lab -->
+    <resilience4j.version>2.4.0</resilience4j.version>
     <java.version>25</java.version>
     <!-- Lab S23 paso 7: contrato OpenAPI generado desde los controladores (rama 3.x = Spring Boot 4) -->
     <springdoc.version>3.2.0</springdoc.version>
@@ -114,6 +116,23 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-restclient</artifactId>
+    </dependency>
+
+    <!-- Lab S25 (ADR 0023): resiliencia en los adaptadores de salida (circuito "catalog", bulkhead del
+         informe más pesado). Las anotaciones necesitan el starter de AspectJ; Caffeine guarda el último
+         precio conocido (fallback de catálogo, 15 min). -->
+    <dependency>
+      <groupId>io.github.resilience4j</groupId>
+      <artifactId>resilience4j-spring-boot4</artifactId>
+      <version>${resilience4j.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-aspectj</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.github.ben-manes.caffeine</groupId>
+      <artifactId>caffeine</artifactId>
     </dependency>
 
     <dependency>

@@ -68,6 +68,13 @@
       <artifactId>spring-cloud-starter-gateway-server-webmvc</artifactId>
     </dependency>
 
+    <!-- Lab S25 (ADR 0023): filtro CircuitBreaker de las rutas, un circuito por servicio. Variante
+         Server MVC: starter sin "reactor". Versión gestionada por spring-cloud-dependencies. -->
+    <dependency>
+      <groupId>org.springframework.cloud</groupId>
+      <artifactId>spring-cloud-starter-circuitbreaker-resilience4j</artifactId>
+    </dependency>
+
     <dependency>
       <groupId>com.bucket4j</groupId>
       <artifactId>bucket4j_jdk17-core</artifactId>
