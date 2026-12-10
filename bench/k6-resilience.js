@@ -102,7 +102,8 @@ export function checkout() {
   let status = 'PENDING';
   const deadline = Date.now() + 45_000;
   while (Date.now() < deadline && !TERMINAL.includes(status)) {
-    sleep(1);
+    // Cada 2 s: el sondeo comparte el cupo de 60/min por sujeto con el POST (sin 429 en la medición).
+    sleep(2);
     const detail = http.get(`${BASE_URL}/api/orders/${id}`, {
       headers: auth(token),
       tags: { name: 'checkout-poll' },

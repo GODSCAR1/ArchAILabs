@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# Lab S25 paso 1: línea base sin protección. Prepara los fixtures, lanza k6 contra el gateway,
-# inyecta 30 s de latencia en la pasarela a los 30 s, la retira al terminar y falla si hay un 429.
+# Lab S25 pasos 1 y 9: misma carga y mismo fallo. Prepara los fixtures, mide el p99 de la pasarela
+# simulada sin fallo, lanza k6 contra el gateway 2 min y separa tres fases:
+#   antes   [0 s, 30 s)   sin fallo
+#   durante [30 s, 90 s)  30 s de latencia en la pasarela (Toxiproxy)
+#   después [90 s, 120 s) latencia retirada: recuperación
+# Falla si hay un 429. Deja la tabla por fases en bench/results/<fecha>/tabla.md.
 #
 # Requisitos: stack de compose arrancado (COMPOSE_DISABLE_ENV_FILE=1 docker compose up -d --build --wait),
 # docker, curl y python3 (o python). Resultados en bench/results/<fecha>/.
@@ -18,6 +22,20 @@ for tool in docker curl; do
 done
 [[ -n "$(docker compose ps -q gateway || true)" ]] || {
   echo "El stack no está arriba: COMPOSE_DISABLE_ENV_FILE=1 docker compose up -d --build --wait" >&2
+  exit 1
+}
+
+# El toxic lleva nombre fijo: toxic remove lo busca por nombre (-n), no por tipo.
+TOXIC=lab25_latency
+remove_toxic() {
+  docker compose exec -T toxiproxy /toxiproxy-cli toxic remove -n "$TOXIC" payment_gateway \
+    > /dev/null 2>&1 || true
+}
+# Una ejecución anterior interrumpida puede haber dejado la latencia puesta: se parte siempre sin fallo.
+remove_toxic
+docker compose exec -T toxiproxy /toxiproxy-cli inspect payment_gateway | grep -q latency && {
+  echo "La pasarela tiene un toxic de latencia que no es $TOXIC; quítalo antes de medir:" >&2
+  docker compose exec -T toxiproxy /toxiproxy-cli inspect payment_gateway >&2
   exit 1
 }
 
@@ -43,7 +61,8 @@ get() {
 sql() {
   local statement=$1
   shift
-  docker compose exec -T postgres psql -U acdc -d acdc -v ON_ERROR_STOP=1 -tA "$@" -c "$statement"
+  # Por stdin, no con -c: psql solo sustituye variables (:'id') en lo que lee de la entrada.
+  docker compose exec -T postgres psql -U acdc -d acdc -v ON_ERROR_STOP=1 -tA "$@" <<< "$statement"
 }
 
 SUFFIX="$(date +%s)-$RANDOM"
@@ -90,45 +109,79 @@ CHECKOUT_TOKENS="$(IFS=,; echo "${TOKENS[0]},${TOKENS[1]},${TOKENS[2]}")"
 NETWORK="$(docker compose ps -q gateway | xargs docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}')"
 [[ -n "$NETWORK" ]] || { echo "No pude resolver la red de compose" >&2; exit 1; }
 
+echo "Midiendo la pasarela simulada sin fallo (200 capturas directas por Toxiproxy)..."
+docker run --rm --network "$NETWORK" --entrypoint sh curlimages/curl -c '
+  for i in $(seq 1 200); do
+    curl -s -o /dev/null -w "%{time_total}\n" -X POST http://toxiproxy:9091/payments \
+      -H "Content-Type: application/json" -H "Idempotency-Key: capture-p99-$i" \
+      -d "{\"amount\":\"10.00\",\"currency\":\"COP\"}"
+  done' > "$RUN_DIR/gateway-latency.txt"
+
 SAMPLER_PIDS=()
-sample_pool() {
-  local service=$1 file=$2
-  echo "timestamp,active" > "$file"
+# Conexiones a PostgreSQL por servicio desde pg_stat_activity (el actuator de métricas exige
+# autenticación). "idle in transaction" = conexión retenida con una transacción abierta: la huella
+# de llamar a la pasarela dentro de la transacción.
+sample_db() {
+  local file=$1
+  echo "timestamp,payments_busy,payments_idle_in_tx,ordering_busy" > "$file"
   while kill -0 "$K6_PID" 2>/dev/null; do
-    local value=""
-    value="$(docker compose exec -T "$service" \
-      curl -fsS http://localhost:8080/actuator/metrics/hikaricp.connections.active 2>/dev/null \
-      | "$PYTHON" -c 'import json,sys; print(json.load(sys.stdin)["measurements"][0]["value"])' 2>/dev/null || true)"
-    echo "$(date +%s),$value" >> "$file"
+    local row=""
+    row="$(sql "SELECT
+        count(*) FILTER (WHERE usename = 'payments' AND state <> 'idle'),
+        count(*) FILTER (WHERE usename = 'payments' AND state = 'idle in transaction'),
+        count(*) FILTER (WHERE usename = 'ordering' AND state <> 'idle')
+      FROM pg_stat_activity WHERE datname = 'acdc';" -F , 2>/dev/null || true)"
+    echo "$(date +%s),$row" >> "$file"
+    sleep 2
+  done
+}
+
+# Lag del consumidor de pagos (CONCURRENCY = 1): con la pasarela lenta los cobros se encolan en Kafka.
+sample_lag() {
+  local file=$1
+  echo "timestamp,payments_lag" > "$file"
+  while kill -0 "$K6_PID" 2>/dev/null; do
+    local lag=""
+    lag="$(docker compose exec -T kafka /opt/kafka/bin/kafka-consumer-groups.sh \
+      --bootstrap-server kafka:19092 --describe --group payments-checkout 2>/dev/null \
+      | awk '$6 ~ /^[0-9]+$/ {sum += $6} END {print sum + 0}' || true)"
+    echo "$(date +%s),$lag" >> "$file"
     sleep 5
   done
 }
 
 cleanup() {
-  docker compose exec -T toxiproxy /toxiproxy-cli toxic remove -t latency payment_gateway > /dev/null 2>&1 || true
+  remove_toxic
   for pid in "${SAMPLER_PIDS[@]:-}"; do kill "$pid" 2>/dev/null || true; done
 }
 trap cleanup EXIT
 
 echo "Lanzando k6 (2 min) en la red de compose ($NETWORK)..."
-docker run --rm --network "$NETWORK" \
+# Con el uid del host: el usuario de la imagen de k6 no puede escribir en bench/results/.
+docker run --rm --network "$NETWORK" --user "$(id -u):$(id -g)" \
   -v "$ROOT/bench:/bench:ro" -v "$RUN_DIR:/results" \
   -e BASE_URL=http://gateway:8080 \
   -e PRODUCT_ID="$PRODUCT_ID" -e ORDER_ID="$ORDER_ID" \
   -e ORDER_TOKEN="${TOKENS[3]}" -e CHECKOUT_TOKENS="$CHECKOUT_TOKENS" \
-  grafana/k6 run --summary-export /results/summary.json \
+  grafana/k6 run --summary-export /results/summary.json --out csv=/results/raw.csv \
   /bench/k6-resilience.js > "$RUN_DIR/k6.txt" 2>&1 &
 K6_PID=$!
+echo "start=$(date +%s)" > "$RUN_DIR/phases.txt"
 
-sample_pool payments-service "$RUN_DIR/hikari-payments-service.csv" &
+sample_db "$RUN_DIR/db-connections.csv" &
 SAMPLER_PIDS+=("$!")
-sample_pool ordering-service "$RUN_DIR/hikari-ordering-service.csv" &
+sample_lag "$RUN_DIR/payments-lag.csv" &
 SAMPLER_PIDS+=("$!")
 
 sleep 30
-echo "Inyectando 30 s de latencia en la pasarela..."
+echo "Inyectando 30 s de latencia en la pasarela (fase 'durante', 60 s)..."
 docker compose exec -T toxiproxy \
-  /toxiproxy-cli toxic add -t latency -a latency=30000 payment_gateway > /dev/null
+  /toxiproxy-cli toxic add -t latency -n "$TOXIC" -a latency=30000 payment_gateway > /dev/null
+echo "fault=$(date +%s)" >> "$RUN_DIR/phases.txt"
+sleep 60
+echo "Retirando la latencia (fase 'después': recuperación)..."
+docker compose exec -T toxiproxy /toxiproxy-cli toxic remove -n "$TOXIC" payment_gateway > /dev/null
+echo "recovery=$(date +%s)" >> "$RUN_DIR/phases.txt"
 
 set +e
 wait "$K6_PID"
@@ -155,4 +208,20 @@ if [[ "$K6_RC" -ne 0 ]]; then
   exit 1
 fi
 
-echo "Línea base terminada: $RUN_DIR"
+# Resultado de cada SAGA creada durante la prueba, cuando ya se ha resuelto (k6 solo sondea 45 s;
+# un cobro con 30 s de latencia y su devolución tardan más). Hasta 3 minutos de espera.
+START_TS="$(sed -n 's/^start=//p' "$RUN_DIR/phases.txt")"
+echo "Esperando a que se resuelvan las SAGA de la prueba (máx. 3 min)..."
+for _ in $(seq 1 36); do
+  OPEN="$(sql "SELECT count(*) FROM checkout_saga WHERE created_at >= to_timestamp($START_TS)
+          AND state NOT IN ('COMPLETED', 'FAILED');")"
+  [[ "$OPEN" == "0" ]] && break
+  sleep 5
+done
+sql "SELECT extract(epoch FROM created_at)::bigint, extract(epoch FROM updated_at)::bigint,
+            state, coalesce(reason, '')
+     FROM checkout_saga WHERE created_at >= to_timestamp($START_TS) ORDER BY created_at;" -F , \
+  > "$RUN_DIR/sagas.csv"
+
+"$PYTHON" "$ROOT/bench/resilience-table.py" "$RUN_DIR" | tee "$RUN_DIR/tabla.md"
+echo "Medición terminada: $RUN_DIR"
