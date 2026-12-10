@@ -91,13 +91,12 @@ Una anulación anterior a la captura SHALL dejar una marca durable y responder P
 - **AND** el neto sigue siendo cero, y el pedido y el stock no cambian
 
 ### Requirement: Simulación configurable por importe
-
-La pasarela simulada SHALL seleccionar por importe, bajo configuración propia `payments.fake-gateway.*`, aprobación, rechazo, ausencia de respuesta o cobro sin respuesta. Los valores iniciales SHALL ser 10.00, 20.00, 30.00 y 40.00 respectivamente; los demás importes SHALL aprobarse. SHALL no alterar la configuración de autorizaciones HTTP.
+La pasarela externa simulada SHALL seleccionar por importe, mediante su contrato HTTP de captura, aprobación, rechazo, ausencia de respuesta o cobro sin respuesta. Los valores iniciales SHALL ser 10.00, 20.00, 30.00 y 40.00 respectivamente; los demás importes SHALL aprobarse. Los importes SHALL vivir en los stubs de la pasarela simulada y SHALL no alterar la configuración de autorizaciones HTTP.
 
 #### Scenario: Configuración propia selecciona los cuatro comportamientos
 - **WHEN** se usan los cuatro importes iniciales y un importe distinto
-- **THEN** se obtienen aprobación, rechazo, ausencia de respuesta, cobro sin respuesta y aprobación respectivamente
-- **AND** cambiar los importes configurados cambia la selección por igualdad numérica, no por escala decimal
+- **THEN** el participante produce aprobación, rechazo, ausencia de respuesta, cobro sin respuesta y aprobación respectivamente
+- **AND** la selección es por igualdad numérica, no por escala decimal
 
 ### Requirement: Ausencia de respuesta no bloquea la compensación
 
