@@ -118,6 +118,34 @@ services:
       retries: 18
       start_period: 90s
 
+  # Lab S25 (ADR 0023): pasarela de pagos externa simulada con WireMock. Los stubs (comportamiento por
+  # importe e idempotencia por Idempotency-Key) están en docker/payment-gateway-mock/mappings.
+  payment-gateway-mock:
+    image: wiremock/wiremock:3.13.1
+    command: ["--port", "8080", "--disable-banner", "--global-response-templating"]
+    volumes:
+      - type: bind
+        source: ./docker/payment-gateway-mock
+        target: /home/wiremock
+        read_only: true
+
+  # Lab S25 paso 1: Toxiproxy entre payments-service y la pasarela. El proxy payment_gateway se crea al
+  # arrancar (docker/toxiproxy/toxiproxy.json); los fallos se inyectan con
+  #   docker compose exec toxiproxy /toxiproxy-cli toxic add -t latency -a latency=30000 payment_gateway
+  # La API de administración solo se publica en el loopback del host.
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.13.0
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    ports:
+      - "127.0.0.1:8474:8474"
+    volumes:
+      - type: bind
+        source: ./docker/toxiproxy
+        target: /config
+        read_only: true
+    depends_on:
+      - payment-gateway-mock
+
   payments-service:
     build: ./payments-service
     environment:
@@ -128,11 +156,15 @@ services:
       SHOP_SERVICES_ORDERING: http://ordering-service:8080
       # Lab S22 (ADR 0021): participante de la SAGA; consume payments.checkout-commands y responde por Kafka
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      # Lab S25: la pasarela externa, siempre a través de Toxiproxy (nunca directo a payment-gateway-mock)
+      PAYMENTS_GATEWAY_URL: http://toxiproxy:9091
     depends_on:
       postgres:
         condition: service_healthy
       kafka:
         condition: service_healthy
+      toxiproxy:
+        condition: service_started
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://localhost:8080/actuator/health"]
       interval: 10s
