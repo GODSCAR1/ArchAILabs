@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shop.example/events/payment-unavailable.v1.schema.json",
+  "title": "PaymentUnavailable v1",
+  "description": "Respuesta de pagos: no se llamó a la pasarela (circuito abierto o límite de concurrencia lleno). Seguro que no se cobró: la SAGA libera stock sin devolución.",
+  "type": "object",
+  "required": [
+    "eventId",
+    "type",
+    "version",
+    "occurredAt",
+    "sagaId",
+    "payload"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "type": {
+      "const": "PaymentUnavailable"
+    },
+    "version": {
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "sagaId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "reason"
+      ],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": [
+            "PAYMENT_GATEWAY_UNAVAILABLE",
+            "PAYMENT_CAPACITY_EXCEEDED"
+          ]
+        }
+      }
+    }
+  }
+}

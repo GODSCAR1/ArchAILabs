@@ -12,7 +12,8 @@ public record PreparedOrder(
     List<OrderLine> lines,
     OrderCreation creation,
     BigDecimal total,
-    Currency currency) {
+    Currency currency,
+    boolean pricesFromCache) {
   public PreparedOrder {
     lines = List.copyOf(lines);
   }

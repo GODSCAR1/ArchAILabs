@@ -1,0 +1,21 @@
+{
+  "priority": 1,
+  "request": {
+    "method": "POST",
+    "urlPathPattern": "/payments/[0-9a-fA-F-]+/refunds",
+    "headers": {
+      "Idempotency-Key": {
+        "matches": "^refund-.+$"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "status": "refunded"
+    }
+  }
+}

@@ -16,6 +16,7 @@ import com.codeja.master_acdc.OrderBearer;
 import com.codeja.master_acdc.identity.domain.port.AccessTokenIssuer;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.http.Fault;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
@@ -30,6 +31,7 @@ class CatalogCheckoutScenariosIT extends IntegrationTest {
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private AccessTokenIssuer issuer;
+  @Autowired private CircuitBreakerRegistry breakers;
   private final UUID order = UUID.randomUUID();
   private final UUID product = UUID.randomUUID();
   private String bearer;
@@ -99,6 +101,9 @@ class CatalogCheckoutScenariosIT extends IntegrationTest {
   @DisplayName("Error de servidor de Catálogo no crea pedido ni SAGA")
   void should_preserve_existing_orders_when_catalog_returns_server_error() throws Exception {
     for (int code : new int[] {500, 503}) {
+      // Cada código se prueba como un fallo suelto con el circuito cerrado: con el circuito de
+      // test, el primero pudo abrirlo.
+      breakers.circuitBreaker("catalog").reset();
       stub(aResponse().withStatus(code));
       assertUnavailable();
     }

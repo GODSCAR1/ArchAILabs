@@ -4,15 +4,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.codeja.master_acdc.payments.application.port.CapturePaymentCommand;
+import com.codeja.master_acdc.payments.application.port.CaptureStart;
 import com.codeja.master_acdc.payments.application.port.PaymentDetail;
 import com.codeja.master_acdc.payments.domain.event.PaymentCaptured;
 import com.codeja.master_acdc.payments.domain.event.PaymentDeclined;
 import com.codeja.master_acdc.payments.domain.event.PaymentEvent;
+import com.codeja.master_acdc.payments.domain.event.PaymentUnavailable;
 import com.codeja.master_acdc.payments.domain.exception.PaymentConflictException;
 import com.codeja.master_acdc.payments.domain.model.CaptureOutcome;
 import com.codeja.master_acdc.payments.domain.model.Payment;
 import com.codeja.master_acdc.payments.domain.model.PaymentStatus;
-import com.codeja.master_acdc.payments.domain.port.PaymentGateway;
+import com.codeja.master_acdc.payments.domain.model.PaymentUnavailableReason;
 import com.codeja.master_acdc.payments.domain.port.PaymentRepository;
 import com.codeja.master_acdc.payments.domain.port.PublishPaymentEvents;
 import java.math.BigDecimal;
@@ -36,17 +38,27 @@ class CapturePaymentServiceTest {
   private static final BigDecimal TOTAL = new BigDecimal("10.00");
 
   private final InMemoryPayments payments = new InMemoryPayments();
-  private final FakeGateway gateway = new FakeGateway();
   private final RecordingEvents events = new RecordingEvents();
-  private final CapturePaymentService service =
-      new CapturePaymentService(payments, gateway, events, CLOCK);
+  private final CapturePaymentService service = new CapturePaymentService(payments, events, CLOCK);
+
+  @Test
+  @DisplayName("El primer tramo fija el pago en captura en curso sin publicar respuesta")
+  void should_mark_capturing_without_publishing_when_capture_starts() {
+    CaptureStart start = service.start(command(TOTAL, "EUR"));
+
+    assertThat(start.needsGateway()).isTrue();
+    assertThat(start.detail().status()).isEqualTo(PaymentStatus.CAPTURING);
+    assertThat(payments.stored.get(SAGA).status()).isEqualTo(PaymentStatus.CAPTURING);
+    assertThat(events.published).isEmpty();
+  }
 
   @Test
   @DisplayName("Captura aprobada cobra el total fijado")
   void should_capture_and_publish_captured_when_gateway_approves() {
-    PaymentDetail detail = service.capture(command(TOTAL, "EUR"));
+    service.start(command(TOTAL, "EUR"));
 
-    assertThat(gateway.captures).isEqualTo(1);
+    PaymentDetail detail = service.complete(command(TOTAL, "EUR"), CaptureOutcome.APPROVED);
+
     assertThat(detail.status()).isEqualTo(PaymentStatus.CAPTURED);
     assertThat(detail.charged()).isTrue();
     assertThat(events.published).containsExactly(new PaymentCaptured(SAGA, NOW));
@@ -55,9 +67,10 @@ class CapturePaymentServiceTest {
   @Test
   @DisplayName("Captura rechazada no cobra")
   void should_publish_declined_without_charge_when_gateway_declines() {
-    gateway.outcome = CaptureOutcome.DECLINED;
+    service.start(command(new BigDecimal("20.00"), "EUR"));
 
-    PaymentDetail detail = service.capture(command(new BigDecimal("20.00"), "EUR"));
+    PaymentDetail detail =
+        service.complete(command(new BigDecimal("20.00"), "EUR"), CaptureOutcome.DECLINED);
 
     assertThat(detail.status()).isEqualTo(PaymentStatus.DECLINED);
     assertThat(detail.charged()).isFalse();
@@ -67,9 +80,10 @@ class CapturePaymentServiceTest {
   @Test
   @DisplayName("Sin respuesta no bloquea la compensación")
   void should_publish_nothing_when_gateway_does_not_respond() {
-    gateway.outcome = CaptureOutcome.NO_RESPONSE;
+    service.start(command(new BigDecimal("30.00"), "EUR"));
 
-    PaymentDetail detail = service.capture(command(new BigDecimal("30.00"), "EUR"));
+    PaymentDetail detail =
+        service.complete(command(new BigDecimal("30.00"), "EUR"), CaptureOutcome.NO_RESPONSE);
 
     assertThat(detail.status()).isEqualTo(PaymentStatus.CAPTURE_UNCERTAIN);
     assertThat(detail.charged()).isFalse();
@@ -77,26 +91,85 @@ class CapturePaymentServiceTest {
   }
 
   @Test
-  @DisplayName("Captura duplicada conserva un solo cobro")
-  void should_not_call_gateway_again_when_capture_repeats() {
-    service.capture(command(TOTAL, "EUR"));
+  @DisplayName("Pasarela no disponible responde sin cobrar")
+  void should_publish_unavailable_when_gateway_is_unavailable() {
+    service.start(command(TOTAL, "EUR"));
 
-    service.capture(command(TOTAL, "EUR"));
+    PaymentDetail detail =
+        service.complete(command(TOTAL, "EUR"), CaptureOutcome.GATEWAY_UNAVAILABLE);
 
-    assertThat(gateway.captures).isEqualTo(1);
+    assertThat(detail.status()).isEqualTo(PaymentStatus.UNAVAILABLE);
+    assertThat(detail.charged()).isFalse();
+    assertThat(payments.stored.get(SAGA).unavailableReason())
+        .contains(PaymentUnavailableReason.PAYMENT_GATEWAY_UNAVAILABLE);
     assertThat(events.published)
-        .containsExactly(new PaymentCaptured(SAGA, NOW), new PaymentCaptured(SAGA, NOW));
+        .containsExactly(
+            new PaymentUnavailable(
+                SAGA, PaymentUnavailableReason.PAYMENT_GATEWAY_UNAVAILABLE, NOW));
+  }
+
+  @Test
+  @DisplayName("Capacidad excedida responde sin cobrar")
+  void should_publish_unavailable_when_capacity_is_exceeded() {
+    service.start(command(TOTAL, "EUR"));
+
+    service.complete(command(TOTAL, "EUR"), CaptureOutcome.CAPACITY_EXCEEDED);
+
+    assertThat(events.published)
+        .containsExactly(
+            new PaymentUnavailable(SAGA, PaymentUnavailableReason.PAYMENT_CAPACITY_EXCEEDED, NOW));
+  }
+
+  @Test
+  @DisplayName("Reenvío del comando retoma la captura en curso sin cobrar dos veces")
+  void should_resume_capturing_without_another_movement_when_command_repeats() {
+    service.start(command(TOTAL, "EUR"));
+
+    CaptureStart repeated = service.start(command(TOTAL, "EUR"));
+    service.complete(command(TOTAL, "EUR"), CaptureOutcome.APPROVED);
+
+    assertThat(repeated.needsGateway()).isTrue();
+    assertThat(events.published).containsExactly(new PaymentCaptured(SAGA, NOW));
+  }
+
+  @Test
+  @DisplayName("Captura duplicada conserva un solo cobro")
+  void should_repeat_captured_without_gateway_when_capture_repeats() {
+    service.start(command(TOTAL, "EUR"));
+    service.complete(command(TOTAL, "EUR"), CaptureOutcome.APPROVED);
+    events.published.clear();
+
+    CaptureStart repeated = service.start(command(TOTAL, "EUR"));
+
+    assertThat(repeated.needsGateway()).isFalse();
+    assertThat(events.published).containsExactly(new PaymentCaptured(SAGA, NOW));
+  }
+
+  @Test
+  @DisplayName("Captura indisponible duplicada conserva el motivo")
+  void should_repeat_unavailable_with_its_reason_when_capture_repeats() {
+    service.start(command(TOTAL, "EUR"));
+    service.complete(command(TOTAL, "EUR"), CaptureOutcome.GATEWAY_UNAVAILABLE);
+    events.published.clear();
+
+    CaptureStart repeated = service.start(command(TOTAL, "EUR"));
+
+    assertThat(repeated.needsGateway()).isFalse();
+    assertThat(events.published)
+        .containsExactly(
+            new PaymentUnavailable(
+                SAGA, PaymentUnavailableReason.PAYMENT_GATEWAY_UNAVAILABLE, NOW));
   }
 
   @Test
   @DisplayName("Captura incierta duplicada mantiene el silencio")
   void should_keep_silence_when_uncertain_capture_repeats() {
-    gateway.outcome = CaptureOutcome.CAPTURED_NO_RESPONSE;
-    service.capture(command(new BigDecimal("40.00"), "EUR"));
+    service.start(command(new BigDecimal("40.00"), "EUR"));
+    service.complete(command(new BigDecimal("40.00"), "EUR"), CaptureOutcome.CAPTURED_NO_RESPONSE);
 
-    service.capture(command(new BigDecimal("40.00"), "EUR"));
+    CaptureStart repeated = service.start(command(new BigDecimal("40.00"), "EUR"));
 
-    assertThat(gateway.captures).isEqualTo(1);
+    assertThat(repeated.needsGateway()).isFalse();
     assertThat(events.published).isEmpty();
   }
 
@@ -108,55 +181,38 @@ class CapturePaymentServiceTest {
     refunded.pullEvents();
     payments.store(refunded);
 
-    PaymentDetail detail = service.capture(command(TOTAL, "EUR"));
+    CaptureStart start = service.start(command(TOTAL, "EUR"));
 
-    assertThat(gateway.captures).isZero();
-    assertThat(detail.status()).isEqualTo(PaymentStatus.REFUNDED);
-    assertThat(detail.charged()).isFalse();
+    assertThat(start.needsGateway()).isFalse();
+    assertThat(start.detail().status()).isEqualTo(PaymentStatus.REFUNDED);
     assertThat(events.published).containsExactly(new PaymentDeclined(SAGA, NOW));
   }
 
   @Test
   @DisplayName("Saga con datos distintos conserva el pago original")
   void should_conflict_without_calling_gateway_when_stored_amount_differs() {
-    service.capture(command(TOTAL, "EUR"));
+    service.start(command(TOTAL, "EUR"));
     events.published.clear();
 
-    assertThatThrownBy(() -> service.capture(command(new BigDecimal("11.00"), "EUR")))
+    assertThatThrownBy(() -> service.start(command(new BigDecimal("11.00"), "EUR")))
         .isInstanceOf(PaymentConflictException.class);
-    assertThat(gateway.captures).isEqualTo(1);
     assertThat(events.published).isEmpty();
   }
 
   @Test
   @DisplayName("Una saga con otro pedido no se reutiliza")
   void should_conflict_without_calling_gateway_when_order_differs() {
-    service.capture(command(TOTAL, "EUR"));
+    service.start(command(TOTAL, "EUR"));
     events.published.clear();
 
     assertThatThrownBy(
-            () -> service.capture(new CapturePaymentCommand(SAGA, OTHER_ORDER, TOTAL, "EUR")))
+            () -> service.start(new CapturePaymentCommand(SAGA, OTHER_ORDER, TOTAL, "EUR")))
         .isInstanceOf(PaymentConflictException.class);
-    assertThat(gateway.captures).isEqualTo(1);
     assertThat(events.published).isEmpty();
   }
 
   private static CapturePaymentCommand command(BigDecimal total, String currency) {
     return new CapturePaymentCommand(SAGA, ORDER, total, currency);
-  }
-
-  private static final class FakeGateway implements PaymentGateway {
-    private CaptureOutcome outcome = CaptureOutcome.APPROVED;
-    private int captures;
-
-    @Override
-    public CaptureOutcome capture(UUID sagaId, BigDecimal total, String currency) {
-      captures++;
-      return outcome;
-    }
-
-    @Override
-    public void refund(UUID sagaId, BigDecimal total, String currency) {}
   }
 
   private static final class RecordingEvents implements PublishPaymentEvents {

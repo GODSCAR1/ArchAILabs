@@ -26,7 +26,7 @@ class CheckoutMessagingContractDocumentationTest {
   void should_match_contract_tables_when_reviewing_checkout_documentation() {
     var docs = readText(DOCUMENTATION);
     var types = table(docs, "| Tipo | Base |");
-    assertThat(types).hasSize(10);
+    assertThat(types).hasSize(11);
     types.forEach(row -> assertTypeRow(row));
     assertFields(docs);
   }

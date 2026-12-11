@@ -15,6 +15,7 @@ import com.codeja.master_acdc.ordering.domain.exception.PaymentPriceUnavailableE
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
 import com.codeja.master_acdc.ordering.domain.port.OrderAmountCalculator;
 import com.github.tomakehurst.wiremock.http.Fault;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
@@ -35,6 +36,7 @@ class CatalogOrderAmountCalculatorIT extends IntegrationTest {
   @Autowired private AccessTokenIssuer issuer;
   @Autowired private JwtDecoder decoder;
   @Autowired private OrderAmountCalculator calculator;
+  @Autowired private CircuitBreakerRegistry breakers;
 
   @AfterEach
   void clearAuthentication() {
@@ -46,7 +48,7 @@ class CatalogOrderAmountCalculatorIT extends IntegrationTest {
   void should_classify_catalog_errors_when_http_responses_vary() {
     UUID product = authenticatedProduct();
     stubResponse(200, "[{\"id\":\"" + product + "\",\"sku\":\"SKU\",\"amount\":100}]");
-    assertThat(calculator.calculate(List.of(new OrderLine(product, 2))))
+    assertThat(calculator.calculate(List.of(new OrderLine(product, 2))).total())
         .isEqualByComparingTo("200");
     stubResponse(200, "[]");
     assertCalculationFails(product, PaymentPriceUnavailableException.class);
@@ -61,8 +63,11 @@ class CatalogOrderAmountCalculatorIT extends IntegrationTest {
       assertCalculationFails(product, CatalogCallFailedException.class);
     }
     for (int code : List.of(500, 503)) {
+      // Un id nunca cotizado: el fallback no puede completar el importe con la cache del 200
+      // previo.
+      breakers.circuitBreaker("catalog").reset();
       stubResponse(code, "{}");
-      assertCalculationFails(product, CatalogUnavailableException.class);
+      assertCalculationFails(UUID.randomUUID(), CatalogUnavailableException.class);
     }
   }
 
@@ -76,6 +81,7 @@ class CatalogOrderAmountCalculatorIT extends IntegrationTest {
                 .atPriority(1)
                 .willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
     assertCalculationFails(product, CatalogUnavailableException.class);
+    breakers.circuitBreaker("catalog").reset();
     wiremock()
         .register(
             get(urlPathEqualTo("/internal/catalog/prices"))

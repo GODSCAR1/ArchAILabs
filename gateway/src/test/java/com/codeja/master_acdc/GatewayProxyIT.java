@@ -62,13 +62,13 @@ class GatewayProxyIT extends IntegrationTest {
   void should_timeout_when_catalog_is_slow() throws Exception {
     CATALOG.stubFor(
         any(urlPathEqualTo("/api/products/slow"))
-            .willReturn(aResponse().withFixedDelay(7000).withBody("late")));
+            .willReturn(aResponse().withFixedDelay(10000).withBody("late")));
     var start = System.nanoTime();
     var response = send("GET", "/api/products/slow", "", false);
     var elapsed = java.time.Duration.ofNanos(System.nanoTime() - start);
     assertThat(response.statusCode()).isEqualTo(504);
     assertThat(response.body()).contains("gateway-timeout");
-    assertThat(elapsed).isLessThan(java.time.Duration.ofMillis(6500));
+    assertThat(elapsed).isLessThan(java.time.Duration.ofMillis(8500));
     CATALOG.verify(1, getRequestedFor(urlPathEqualTo("/api/products/slow")));
   }
 
@@ -356,6 +356,7 @@ class GatewayProxyIT extends IntegrationTest {
     var response = sendWithToken("POST", "/api/orders", "", token);
     assertThat(response.statusCode()).isEqualTo(429);
     assertThat(response.body()).contains("too-many-requests");
+    assertThat(response.headers().firstValue("Retry-After")).hasValue("60");
     ORDERING.verify(60, postRequestedFor(urlPathEqualTo("/api/orders")));
   }
 
@@ -405,6 +406,7 @@ class GatewayProxyIT extends IntegrationTest {
         assertThat(response.statusCode()).isEqualTo(i == 10 ? 429 : 200);
         if (i == 10) {
           assertThat(response.body()).contains("too-many-requests");
+          assertThat(response.headers().firstValue("Retry-After")).hasValue("60");
         }
       }
     }

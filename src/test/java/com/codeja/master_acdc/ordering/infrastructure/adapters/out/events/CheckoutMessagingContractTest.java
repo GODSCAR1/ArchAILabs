@@ -66,7 +66,9 @@ class CheckoutMessagingContractTest {
             "StockReleased",
             "PaymentCaptured",
             "PaymentDeclined",
-            "PaymentRefunded");
+            "PaymentUnavailable",
+            "PaymentRefunded",
+            "InvoiceIssued");
     assertThat(CONTRACTS.keySet()).doesNotContainAnyElementsOf(LOCAL_COMMANDS);
     assertThat(contractFailures(EVENTS)).isEmpty();
     CONTRACTS.forEach(
@@ -81,7 +83,7 @@ class CheckoutMessagingContractTest {
   @DisplayName("Sobre distingue comandos de respuestas")
   void should_distinguish_commands_from_replies_when_validating_examples() {
     CONTRACTS.keySet().forEach(type -> assertEnvelope(type, COMMANDS.contains(type)));
-    assertThat(CONTRACTS.keySet()).hasSize(10);
+    assertThat(CONTRACTS.keySet()).hasSize(12);
     assertThat(COMMANDS).hasSize(4);
   }
 
@@ -134,6 +136,9 @@ class CheckoutMessagingContractTest {
     assertRejected("ReserveStock", event -> quantity(event, 1.5), "quantity");
     assertRejected(
         "StockRejected", event -> payload(event).put("reason", "PAYMENT_TIMEOUT"), "reason");
+    assertRejected(
+        "PaymentUnavailable", event -> payload(event).put("reason", "PAYMENT_DECLINED"), "reason");
+    assertRejected("PaymentUnavailable", event -> payload(event).remove("reason"), "reason");
 
     var duplicated = example("ReserveStock");
     var lines = (ArrayNode) payload(duplicated).path("lines");
@@ -169,6 +174,30 @@ class CheckoutMessagingContractTest {
         "CapturePayment", event -> payload(event).put("total", new BigDecimal("25.301")), "total");
     assertRejected("CapturePayment", event -> payload(event).put("currency", "eur"), "currency");
     assertRejected("CapturePayment", event -> payload(event).put("currency", "EURO"), "currency");
+  }
+
+  @Test
+  @DisplayName("Pago no disponible conserva motivo y correlación")
+  void should_keep_reason_and_correlation_when_payment_unavailable_example_is_validated() {
+    var unavailable = example("PaymentUnavailable");
+
+    assertThat(errors("PaymentUnavailable", unavailable)).isEmpty();
+    assertThat(unavailable.path("type").asText()).isEqualTo("PaymentUnavailable");
+    assertThat(unavailable.path("version").asInt()).isEqualTo(1);
+    assertThat(unavailable.path("sagaId").asText()).isNotBlank();
+    assertThat(payload(unavailable).path("reason").asText())
+        .isIn("PAYMENT_GATEWAY_UNAVAILABLE", "PAYMENT_CAPACITY_EXCEEDED");
+    assertThat(unavailable.has("orderId")).isFalse();
+    assertThat(unavailable.has("amount")).isFalse();
+    assertThat(unavailable.has("total")).isFalse();
+    assertThat(unavailable.has("customerName")).isFalse();
+    assertThat(unavailable.has("email")).isFalse();
+
+    unavailable.put("traceId", "traza-1");
+    payload(unavailable).put("canal", "web");
+    assertThat(errors("PaymentUnavailable", unavailable))
+        .as("el contrato admite campos adicionales")
+        .isEmpty();
   }
 
   @Test
@@ -316,7 +345,9 @@ class CheckoutMessagingContractTest {
     contracts.put("StockReleased", "stock-released.v1");
     contracts.put("PaymentCaptured", "payment-captured.v1");
     contracts.put("PaymentDeclined", "payment-declined.v1");
+    contracts.put("PaymentUnavailable", "payment-unavailable.v1");
     contracts.put("PaymentRefunded", "payment-refunded.v1");
+    contracts.put("InvoiceIssued", "invoice-issued.v1");
     return contracts;
   }
 }

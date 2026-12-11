@@ -129,7 +129,7 @@ Cada tipo SHALL tener esquema y ejemplo JSON. El sobre SHALL requerir `eventId` 
 
 ### Requirement: Rechazo autosuficiente con motivo y saga
 
-OrderRejected v1 SHALL conservar el sobre de Pedidos y requerir en payload `sagaId` UUID, `reason`, `fromStatus`, `toStatus` REJECTED y líneas no vacías con `productId` UUID y `quantity` entera positiva, sin productos repetidos. `reason` SHALL ser INSUFFICIENT_STOCK, UNKNOWN_PRODUCT, PAYMENT_DECLINED, INVENTORY_TIMEOUT o PAYMENT_TIMEOUT. El ejemplo SHALL no incluir importes ni datos personales.
+OrderRejected v1 SHALL conservar el sobre de Pedidos y requerir en payload `sagaId` UUID, `reason`, `fromStatus`, `toStatus` REJECTED y líneas no vacías con `productId` UUID y `quantity` entera positiva, sin productos repetidos. `reason` SHALL ser INSUFFICIENT_STOCK, UNKNOWN_PRODUCT, PAYMENT_DECLINED, PAYMENT_GATEWAY_UNAVAILABLE, PAYMENT_CAPACITY_EXCEEDED, INVENTORY_TIMEOUT o PAYMENT_TIMEOUT. El ejemplo SHALL no incluir importes ni datos personales.
 
 #### Scenario: Rechazo conserva saga motivo y líneas
 - **WHEN** se valida el ejemplo OrderRejected
@@ -232,3 +232,12 @@ El consumidor de detalle SHALL interpretar progreso v1 y v2. Resumen, ventas dia
 - **WHEN** llega progreso con version 99 o un evento de ciclo de vida con version 2
 - **THEN** los consumidores lo conservan como rechazado sin admitir genéricamente nuevas versiones
 - **AND** pedido, stock, dinero y vistas permanecen sin cambios
+
+### Requirement: Motivos de indisponibilidad en el progreso de compra
+
+El vocabulario de motivo del progreso de compra SHALL admitir, de forma aditiva, pasarela no disponible y capacidad excedida junto a los motivos existentes, sin alterar los valores previos. Los consumidores SHALL aceptar los motivos nuevos sin rechazar el progreso.
+
+#### Scenario: Progreso con motivo de indisponibilidad valida
+- **WHEN** se valida un progreso con motivo de pasarela no disponible o de capacidad excedida
+- **THEN** el contrato admite el motivo nuevo y conserva los motivos anteriores
+- **AND** pedido, stock, dinero y vistas permanecen sin cambios por validar el mensaje

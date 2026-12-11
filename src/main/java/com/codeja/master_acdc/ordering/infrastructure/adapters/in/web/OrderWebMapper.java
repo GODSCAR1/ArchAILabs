@@ -55,7 +55,8 @@ final class OrderWebMapper {
         order.status(),
         order.lines().stream()
             .map(line -> new OrderResponse.Line(line.productId(), line.quantity()))
-            .toList());
+            .toList(),
+        order.pricesFromCache());
   }
 
   public static OrderDetailResponse detail(OrderDetailWithNames detail) {

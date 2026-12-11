@@ -18,12 +18,15 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.IncorrectResultSizeDataAccessException;
 import org.springframework.dao.RecoverableDataAccessException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.kafka.support.converter.ConversionException;
 import org.springframework.kafka.support.serializer.DeserializationException;
 import org.springframework.messaging.converter.MessageConversionException;
 import org.springframework.messaging.handler.invocation.MethodArgumentResolutionException;
 import org.springframework.messaging.support.GenericMessage;
 import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.web.client.HttpClientErrorException;
 
 class KafkaConsumerFailurePolicyTest {
 
@@ -48,13 +51,15 @@ class KafkaConsumerFailurePolicyTest {
   }
 
   @Test
-  @DisplayName("Los duplicados, la integridad y las consultas son inesperadas, no infraestructura")
+  @DisplayName(
+      "Los duplicados, la integridad, las consultas y un 4xx de la pasarela son inesperados")
   void should_classify_as_unexpected_when_data_error_is_not_a_recognised_infrastructure_family() {
     assertThat(classify(new DuplicateKeyException("duplicate"))).isEqualTo(Category.UNEXPECTED);
     assertThat(classify(new DataIntegrityViolationException("integrity")))
         .isEqualTo(Category.UNEXPECTED);
     assertThat(classify(new IncorrectResultSizeDataAccessException(1)))
         .isEqualTo(Category.UNEXPECTED);
+    assertThat(classify(clientError())).isEqualTo(Category.UNEXPECTED);
     assertThat(classify(new IllegalStateException("bug"))).isEqualTo(Category.UNEXPECTED);
     assertThat(classify(new NullPointerException())).isEqualTo(Category.UNEXPECTED);
   }
@@ -283,6 +288,11 @@ class KafkaConsumerFailurePolicyTest {
 
   private static Category classify(Throwable failure) {
     return KafkaConsumerFailurePolicy.classify(failure);
+  }
+
+  private static HttpClientErrorException clientError() {
+    return HttpClientErrorException.create(
+        HttpStatus.BAD_REQUEST, "declined", HttpHeaders.EMPTY, new byte[0], null);
   }
 
   private static RetryKey key(String consumer, int partition, long offset) {

@@ -4,6 +4,7 @@ import com.codeja.master_acdc.payments.domain.event.PaymentCaptured;
 import com.codeja.master_acdc.payments.domain.event.PaymentDeclined;
 import com.codeja.master_acdc.payments.domain.event.PaymentEvent;
 import com.codeja.master_acdc.payments.domain.event.PaymentRefunded;
+import com.codeja.master_acdc.payments.domain.event.PaymentUnavailable;
 import com.codeja.master_acdc.payments.domain.exception.InvalidPaymentException;
 import com.codeja.master_acdc.payments.domain.exception.PaymentConflictException;
 import java.math.BigDecimal;
@@ -27,6 +28,7 @@ public final class Payment {
   private @Nullable BigDecimal total;
   private @Nullable String currency;
   private PaymentStatus status;
+  private @Nullable PaymentUnavailableReason reason;
   private boolean cancelledBeforeCapture;
   private boolean charged;
   private final List<PaymentEvent> events = new ArrayList<>();
@@ -35,9 +37,11 @@ public final class Payment {
     this.id = Objects.requireNonNull(snapshot.sagaId(), "sagaId is required");
     this.orderId = Objects.requireNonNull(snapshot.orderId(), "orderId is required");
     validateAmount(snapshot.total(), snapshot.currency());
+    validateReason(snapshot.status(), snapshot.reason());
     this.total = snapshot.total();
     this.currency = snapshot.currency();
     this.status = Objects.requireNonNull(snapshot.status(), "status is required");
+    this.reason = snapshot.reason();
     this.cancelledBeforeCapture = snapshot.cancelledBeforeCapture();
     this.charged = snapshot.charged();
   }
@@ -46,7 +50,8 @@ public final class Payment {
   public static Payment place(
       UUID sagaId, UUID orderId, @Nullable BigDecimal total, @Nullable String currency) {
     return new Payment(
-        new PaymentSnapshot(sagaId, orderId, total, currency, PaymentStatus.PENDING, false, false));
+        new PaymentSnapshot(
+            sagaId, orderId, total, currency, PaymentStatus.PENDING, null, false, false));
   }
 
   /** Reconstruye el pago desde persistencia. */
@@ -72,6 +77,10 @@ public final class Payment {
 
   public Optional<String> currency() {
     return Optional.ofNullable(currency);
+  }
+
+  public Optional<PaymentUnavailableReason> unavailableReason() {
+    return Optional.ofNullable(reason);
   }
 
   public boolean cancelledBeforeCapture() {
@@ -105,25 +114,41 @@ public final class Payment {
     }
   }
 
+  /** Fija el pago en captura en curso antes de salir a la pasarela; un reenvío la retoma. */
+  public boolean startCapture() {
+    if (status == PaymentStatus.PENDING) {
+      status = PaymentStatus.CAPTURING;
+    }
+    return status == PaymentStatus.CAPTURING;
+  }
+
   public boolean needsGatewayCapture() {
-    return status == PaymentStatus.PENDING;
+    return status == PaymentStatus.PENDING || status == PaymentStatus.CAPTURING;
   }
 
   public void recordCapture(CaptureOutcome outcome, Instant occurredAt) {
-    if (status != PaymentStatus.PENDING) {
-      throw new InvalidPaymentException("capture outcome requires a pending payment");
+    if (status != PaymentStatus.PENDING && status != PaymentStatus.CAPTURING) {
+      throw new InvalidPaymentException("capture outcome requires a pending or capturing payment");
     }
     Transition transition =
         switch (outcome) {
           case APPROVED ->
-              new Transition(PaymentStatus.CAPTURED, true, new PaymentCaptured(id, occurredAt));
+              new Transition(
+                  PaymentStatus.CAPTURED, true, null, new PaymentCaptured(id, occurredAt));
           case DECLINED ->
-              new Transition(PaymentStatus.DECLINED, false, new PaymentDeclined(id, occurredAt));
-          case NO_RESPONSE -> new Transition(PaymentStatus.CAPTURE_UNCERTAIN, false, null);
-          case CAPTURED_NO_RESPONSE -> new Transition(PaymentStatus.CAPTURE_UNCERTAIN, true, null);
+              new Transition(
+                  PaymentStatus.DECLINED, false, null, new PaymentDeclined(id, occurredAt));
+          case NO_RESPONSE -> new Transition(PaymentStatus.CAPTURE_UNCERTAIN, false, null, null);
+          case CAPTURED_NO_RESPONSE ->
+              new Transition(PaymentStatus.CAPTURE_UNCERTAIN, true, null, null);
+          case GATEWAY_UNAVAILABLE ->
+              unavailable(PaymentUnavailableReason.PAYMENT_GATEWAY_UNAVAILABLE, occurredAt);
+          case CAPACITY_EXCEEDED ->
+              unavailable(PaymentUnavailableReason.PAYMENT_CAPACITY_EXCEEDED, occurredAt);
         };
     status = transition.status();
     charged = transition.charged();
+    reason = transition.reason();
     if (transition.event() != null) {
       events.add(transition.event());
     }
@@ -134,18 +159,30 @@ public final class Payment {
     @Nullable PaymentEvent response =
         switch (status) {
           case CAPTURED -> new PaymentCaptured(id, occurredAt);
-          case DECLINED, REFUNDED -> new PaymentDeclined(id, occurredAt);
+          case DECLINED, REFUNDED, REFUNDING -> new PaymentDeclined(id, occurredAt);
           case CAPTURE_UNCERTAIN -> null;
-          case PENDING -> throw new InvalidPaymentException("a pending payment needs the gateway");
+          case UNAVAILABLE -> new PaymentUnavailable(id, reasonOrFail(), occurredAt);
+          case PENDING, CAPTURING ->
+              throw new InvalidPaymentException("a pending payment needs the gateway");
         };
     if (response != null) {
       events.add(response);
     }
   }
 
+  /** Fija el pago en devolución en curso si hubo un cobro que devolver. */
+  public boolean startRefund() {
+    if (needsGatewayRefund()) {
+      status = PaymentStatus.REFUNDING;
+      return true;
+    }
+    return false;
+  }
+
   /** La anulación solo llama a la pasarela si hubo un cobro que devolver. */
   public boolean needsGatewayRefund() {
     return status == PaymentStatus.CAPTURED
+        || status == PaymentStatus.REFUNDING
         || (status == PaymentStatus.CAPTURE_UNCERTAIN && charged);
   }
 
@@ -158,6 +195,7 @@ public final class Payment {
     }
     cancelledBeforeCapture = !charged;
     status = PaymentStatus.REFUNDED;
+    reason = null;
     events.add(new PaymentRefunded(id, occurredAt));
   }
 
@@ -178,6 +216,26 @@ public final class Payment {
     return id.hashCode();
   }
 
+  private PaymentUnavailableReason reasonOrFail() {
+    @Nullable PaymentUnavailableReason stored = reason;
+    if (stored == null) {
+      throw new InvalidPaymentException("an unavailable payment requires its reason");
+    }
+    return stored;
+  }
+
+  private Transition unavailable(PaymentUnavailableReason reason, Instant occurredAt) {
+    return new Transition(
+        PaymentStatus.UNAVAILABLE, false, reason, new PaymentUnavailable(id, reason, occurredAt));
+  }
+
+  private static void validateReason(
+      PaymentStatus status, @Nullable PaymentUnavailableReason reason) {
+    if ((status == PaymentStatus.UNAVAILABLE) != (reason != null)) {
+      throw new InvalidPaymentException("the unavailability reason matches its status");
+    }
+  }
+
   private static void validateAmount(@Nullable BigDecimal total, @Nullable String currency) {
     if (total == null && currency == null) {
       return;
@@ -196,5 +254,9 @@ public final class Payment {
     }
   }
 
-  private record Transition(PaymentStatus status, boolean charged, @Nullable PaymentEvent event) {}
+  private record Transition(
+      PaymentStatus status,
+      boolean charged,
+      @Nullable PaymentUnavailableReason reason,
+      @Nullable PaymentEvent event) {}
 }

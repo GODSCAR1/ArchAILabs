@@ -91,13 +91,12 @@ Una anulación anterior a la captura SHALL dejar una marca durable y responder P
 - **AND** el neto sigue siendo cero, y el pedido y el stock no cambian
 
 ### Requirement: Simulación configurable por importe
-
-La pasarela simulada SHALL seleccionar por importe, bajo configuración propia `payments.fake-gateway.*`, aprobación, rechazo, ausencia de respuesta o cobro sin respuesta. Los valores iniciales SHALL ser 10.00, 20.00, 30.00 y 40.00 respectivamente; los demás importes SHALL aprobarse. SHALL no alterar la configuración de autorizaciones HTTP.
+La pasarela externa simulada SHALL seleccionar por importe, mediante su contrato HTTP de captura, aprobación, rechazo, ausencia de respuesta o cobro sin respuesta. Los valores iniciales SHALL ser 10.00, 20.00, 30.00 y 40.00 respectivamente; los demás importes SHALL aprobarse. Los importes SHALL vivir en los stubs de la pasarela simulada y SHALL no alterar la configuración de autorizaciones HTTP.
 
 #### Scenario: Configuración propia selecciona los cuatro comportamientos
 - **WHEN** se usan los cuatro importes iniciales y un importe distinto
-- **THEN** se obtienen aprobación, rechazo, ausencia de respuesta, cobro sin respuesta y aprobación respectivamente
-- **AND** cambiar los importes configurados cambia la selección por igualdad numérica, no por escala decimal
+- **THEN** el participante produce aprobación, rechazo, ausencia de respuesta, cobro sin respuesta y aprobación respectivamente
+- **AND** la selección es por igualdad numérica, no por escala decimal
 
 ### Requirement: Ausencia de respuesta no bloquea la compensación
 
@@ -227,3 +226,86 @@ La recuperación SHALL conservar clave, contenido recuperable, cabeceras de orig
 - **WHEN** el DLT no confirma un veneno o una inesperada agotada
 - **THEN** el registro sigue pendiente y se reintenta conservarlo con espera creciente de hasta 30000 ms
 - **AND** no se reinicia el presupuesto ni se clasifica el fallo de envío como payload corrupto
+
+### Requirement: Llamada a la pasarela fuera de la transacción
+
+La captura y la devolución SHALL llamar a la pasarela fuera de cualquier transacción de base de datos: primero se fija el pago en captura en curso, después se llama a la pasarela sin retener conexión, y por último se guardan el resultado y la respuesta pendiente. Una pasarela lenta SHALL no retener una conexión en transacción.
+
+#### Scenario: La pasarela lenta no retiene la conexión
+- **WHEN** la pasarela tarda en responder a una captura
+- **THEN** la conexión de base de datos no queda retenida en transacción durante la espera
+- **AND** el pago queda marcado en captura en curso antes de llamar a la pasarela
+
+### Requirement: Captura en curso recuperable sin doble cobro
+
+Si el proceso cae entre fijar la captura en curso y guardar el resultado, un reenvío del comando SHALL retomar la llamada con la misma clave `capture-{sagaId}` y no cobrar dos veces. Un 200 posterior con la misma clave SHALL ser definitivo.
+
+#### Scenario: Reenvío del comando no cobra dos veces
+- **WHEN** el proceso cae después de fijar la captura en curso y se reenvía el comando
+- **THEN** la captura retoma la llamada con la misma clave y queda un único cargo
+- **AND** no se duplica el movimiento monetario ni la respuesta
+
+### Requirement: Respuesta de pasarela no disponible o capacidad excedida
+
+Cuando la captura no se cobra por pasarela no disponible o por capacidad excedida, Pagos SHALL conservar el resultado durable y responder con una respuesta de indisponibilidad que lleva el motivo, sin cobrar. El participante SHALL no modificar el pedido ni el stock.
+
+#### Scenario: Pasarela no disponible responde sin cobrar
+- **WHEN** la captura falla por pasarela no disponible
+- **THEN** se responde con motivo de pasarela no disponible y queda registrado que no se cobró
+- **AND** el pedido y el stock permanecen sin cambios
+
+#### Scenario: Capacidad excedida responde sin cobrar
+- **WHEN** la captura falla por capacidad excedida
+- **THEN** se responde con motivo de capacidad excedida y queda registrado que no se cobró
+- **AND** el pedido y el stock permanecen sin cambios
+
+### Requirement: Indisponibilidad repetida conserva su respuesta
+
+Una captura por indisponibilidad repetida SHALL responder igualmente con su motivo durable sin nueva llamada a la pasarela, del mismo modo que una captura aprobada o rechazada repetida.
+
+#### Scenario: Captura indisponible duplicada conserva el motivo
+- **WHEN** se repite una captura previamente respondida por pasarela no disponible
+- **THEN** se responde con el mismo motivo sin nueva llamada a la pasarela ni movimiento monetario
+- **AND** el pedido y el stock permanecen sin cambios
+
+### Requirement: Anulación de un pago no cobrado por indisponibilidad
+
+RefundPayment sobre un pago no cobrado por pasarela no disponible o capacidad excedida SHALL responder sin llamar a la pasarela, conservando que no hubo cobro.
+
+#### Scenario: Anulación de un pago no disponible no llama a la pasarela
+- **WHEN** llega una anulación para un pago no cobrado por pasarela no disponible
+- **THEN** se responde sin llamar a la pasarela ni producir movimiento monetario
+- **AND** el pedido y el stock permanecen sin cambios
+
+### Requirement: Devolución con fallo de pasarela sin reintento en el consumidor
+
+Un fallo pasajero de la pasarela al devolver (circuito abierto, límite de concurrencia lleno, timeout o 5xx) SHALL confirmar el comando sin emitir respuesta de anulación ni reintentarlo en el consumidor. El pago SHALL quedar en REFUNDING y el coordinador SHALL reenviar RefundPayment al vencer el plazo de devolución, retomando la llamada con la misma clave `refund-{sagaId}`. El fallo SHALL no ir al canal de fallos ni bloquear el consumo de otros comandos.
+
+#### Scenario: Devolución fallida queda en REFUNDING sin responder
+- **WHEN** la devolución falla por circuito abierto, límite de concurrencia lleno, timeout o 5xx
+- **THEN** el comando se confirma sin emitir respuesta de anulación y el pago queda en REFUNDING
+- **AND** no va al canal de fallos ni se reintenta en el consumidor
+
+#### Scenario: Devolución reenviada retoma la llamada con la misma clave
+- **WHEN** el pago está en REFUNDING y se reenvía RefundPayment para la misma saga
+- **THEN** retoma la llamada de devolución con la clave `refund-{sagaId}`
+- **AND** queda una sola devolución registrada en la pasarela
+
+#### Scenario: Devolución fallida no bloquea el siguiente cobro
+- **GIVEN** el circuito de la pasarela está abierto
+- **WHEN** una devolución falla y a continuación llega un CapturePayment de otra saga
+- **THEN** la captura se procesa respondiendo PaymentUnavailable en menos de un segundo, sin esperar a la devolución
+- **AND** el pedido y el stock permanecen sin cambios
+
+### Requirement: Devolución absorbida deja rastro y rechazo 4xx no se absorbe
+
+Al absorber un fallo pasajero, Payments SHALL registrar un WARN con el `sagaId` y la causa, sin cuerpo remoto ni datos personales. Un rechazo 4xx de la pasarela al devolver NO SHALL absorberse: SHALL seguir la política de fallos inesperados del consumidor.
+
+#### Scenario: Devolución absorbida registra el aviso
+- **WHEN** la devolución se absorbe y el pago queda en REFUNDING
+- **THEN** se registra un WARN con el `sagaId` y la causa del fallo
+
+#### Scenario: Devolución rechazada con 4xx no se absorbe
+- **WHEN** la pasarela rechaza la devolución con un 4xx
+- **THEN** el fallo no se trata como pasajero y sigue la política de inesperados del consumidor
+- **AND** el pago queda en REFUNDING esperando el reenvío del coordinador

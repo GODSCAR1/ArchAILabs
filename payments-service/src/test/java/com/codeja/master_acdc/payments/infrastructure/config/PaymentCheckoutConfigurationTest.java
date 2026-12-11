@@ -1,14 +1,22 @@
 package com.codeja.master_acdc.payments.infrastructure.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.codeja.master_acdc.payments.application.port.CapturePaymentCommand;
 import com.codeja.master_acdc.payments.application.port.CapturePaymentUseCase;
+import com.codeja.master_acdc.payments.application.port.PaymentDetail;
 import com.codeja.master_acdc.payments.application.port.RefundPaymentCommand;
 import com.codeja.master_acdc.payments.application.port.RefundPaymentUseCase;
 import com.codeja.master_acdc.payments.domain.model.CaptureOutcome;
@@ -24,12 +32,18 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Properties;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
 
 class PaymentCheckoutConfigurationTest {
   private static final UUID SAGA = UUID.fromString("713be12a-bf25-40d8-9297-309c3f670932");
@@ -77,7 +91,7 @@ class PaymentCheckoutConfigurationTest {
   }
 
   @Test
-  @DisplayName("Los casos de uso abren una transacción local por comando")
+  @DisplayName("Los casos de uso abren una transacción por tramo alrededor de la pasarela")
   void should_open_a_transaction_when_use_cases_run() {
     PaymentCheckoutConfiguration configuration = new PaymentCheckoutConfiguration();
     PaymentRepository payments = mock(PaymentRepository.class);
@@ -94,7 +108,7 @@ class PaymentCheckoutConfigurationTest {
 
     capture.capture(new CapturePaymentCommand(SAGA, ORDER, new BigDecimal("10.00"), "EUR"));
 
-    verify(manager).commit(status);
+    verify(manager, times(2)).commit(status);
     assertThat(captured.status()).isEqualTo(PaymentStatus.CAPTURED);
     Payment refunded = Payment.place(SAGA, ORDER, new BigDecimal("10.00"), "EUR");
     refunded.recordCapture(CaptureOutcome.APPROVED, CLOCK.instant());
@@ -105,33 +119,125 @@ class PaymentCheckoutConfigurationTest {
 
     refund.refund(new RefundPaymentCommand(SAGA, ORDER));
 
-    verify(manager, times(2)).commit(status);
+    verify(manager, times(4)).commit(status);
     assertThat(configuration.paymentCheckoutListener(capture, refund)).isNotNull();
     assertThat(configuration.scheduledPaymentRepliesRelay(mock(PaymentRepliesKafkaRelay.class)))
         .isNotNull();
   }
 
   @Test
-  @DisplayName("El relay y la pasarela simulada tienen sus valores iniciales")
-  void should_keep_relay_and_fake_gateway_defaults_when_application_properties_are_loaded() {
+  @DisplayName("El relay y el importe máximo tienen sus valores iniciales")
+  void should_keep_relay_and_max_amount_defaults_when_application_properties_are_loaded() {
     assertThat(properties)
         .containsEntry("payments.checkout.relay.enabled", "${PAYMENTS_CHECKOUT_RELAY_ENABLED:true}")
         .containsEntry(
             "payments.checkout.relay.fixed-delay-ms",
             "${PAYMENTS_CHECKOUT_RELAY_FIXED_DELAY_MS:1000}")
-        .containsEntry(
-            "payments.fake-gateway.approved-amount",
-            "${PAYMENTS_FAKE_GATEWAY_APPROVED_AMOUNT:10.00}")
-        .containsEntry(
-            "payments.fake-gateway.declined-amount",
-            "${PAYMENTS_FAKE_GATEWAY_DECLINED_AMOUNT:20.00}")
-        .containsEntry(
-            "payments.fake-gateway.no-response-amount",
-            "${PAYMENTS_FAKE_GATEWAY_NO_RESPONSE_AMOUNT:30.00}")
-        .containsEntry(
-            "payments.fake-gateway.captured-no-response-amount",
-            "${PAYMENTS_FAKE_GATEWAY_CAPTURED_NO_RESPONSE_AMOUNT:40.00}")
         .containsEntry("payments.max-amount", "${PAYMENTS_MAX_AMOUNT:5000000}");
+  }
+
+  @Test
+  @DisplayName("Devolución fallida queda en REFUNDING sin responder")
+  void should_leave_payment_refunding_without_reply_when_gateway_refund_fails() {
+    AbsorbedRefund absorbed = refundWithGatewayFailure();
+
+    assertThat(absorbed.detail().status()).isEqualTo(PaymentStatus.REFUNDING);
+    verify(absorbed.manager(), times(1)).commit(absorbed.status());
+    verify(absorbed.events(), never()).publish(any());
+  }
+
+  @Test
+  @DisplayName("Devolución absorbida registra el aviso")
+  void should_warn_with_saga_and_cause_when_gateway_refund_is_absorbed() {
+    AbsorbedRefund absorbed = refundWithGatewayFailure();
+
+    assertThat(absorbed.logs())
+        .filteredOn(event -> event.getLevel() == Level.WARN)
+        .singleElement()
+        .satisfies(
+            event -> {
+              assertThat(event.getFormattedMessage()).contains(SAGA.toString());
+              assertThat(event.getThrowableProxy().getClassName())
+                  .isEqualTo(absorbed.failure().getClass().getName());
+            });
+  }
+
+  private record AbsorbedRefund(
+      PaymentDetail detail,
+      PublishPaymentEvents events,
+      PlatformTransactionManager manager,
+      TransactionStatus status,
+      List<ILoggingEvent> logs,
+      HttpServerErrorException failure) {}
+
+  private AbsorbedRefund refundWithGatewayFailure() {
+    PaymentRepository payments = mock(PaymentRepository.class);
+    PaymentGateway gateway = mock(PaymentGateway.class);
+    PublishPaymentEvents events = mock(PublishPaymentEvents.class);
+    PlatformTransactionManager manager = mock(PlatformTransactionManager.class);
+    TransactionStatus status = mock(TransactionStatus.class);
+    when(manager.getTransaction(any())).thenReturn(status);
+    when(payments.saveWithLock(any())).thenReturn(chargedPayment());
+    HttpServerErrorException gatewayFailure = serverError();
+    doThrow(gatewayFailure).when(gateway).refund(SAGA, new BigDecimal("10.00"), "EUR");
+    RefundPaymentUseCase refund = refundUseCase(payments, gateway, events, manager);
+    Logger logger = (Logger) LoggerFactory.getLogger(TransactionalRefundPayment.class);
+    ListAppender<ILoggingEvent> capture = new ListAppender<>();
+    capture.start();
+    logger.addAppender(capture);
+    try {
+      PaymentDetail detail = refund.refund(new RefundPaymentCommand(SAGA, ORDER));
+      return new AbsorbedRefund(
+          detail, events, manager, status, List.copyOf(capture.list), gatewayFailure);
+    } finally {
+      logger.detachAppender(capture);
+    }
+  }
+
+  @Test
+  @DisplayName("Devolución rechazada con 4xx no se absorbe")
+  void should_propagate_when_gateway_refund_returns_client_error() {
+    PaymentRepository payments = mock(PaymentRepository.class);
+    PaymentGateway gateway = mock(PaymentGateway.class);
+    PublishPaymentEvents events = mock(PublishPaymentEvents.class);
+    PlatformTransactionManager manager = mock(PlatformTransactionManager.class);
+    when(manager.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
+    Payment charged = chargedPayment();
+    when(payments.saveWithLock(any())).thenReturn(charged);
+    HttpClientErrorException rejected = clientError();
+    doThrow(rejected).when(gateway).refund(SAGA, new BigDecimal("10.00"), "EUR");
+    RefundPaymentUseCase refund = refundUseCase(payments, gateway, events, manager);
+
+    assertThatThrownBy(() -> refund.refund(new RefundPaymentCommand(SAGA, ORDER)))
+        .isSameAs(rejected);
+    assertThat(charged.status()).isEqualTo(PaymentStatus.REFUNDING);
+    verify(events, never()).publish(any());
+  }
+
+  private static RefundPaymentUseCase refundUseCase(
+      PaymentRepository payments,
+      PaymentGateway gateway,
+      PublishPaymentEvents events,
+      PlatformTransactionManager manager) {
+    return new PaymentCheckoutConfiguration()
+        .refundPaymentUseCase(payments, gateway, events, CLOCK, manager);
+  }
+
+  private static Payment chargedPayment() {
+    Payment payment = Payment.place(SAGA, ORDER, new BigDecimal("10.00"), "EUR");
+    payment.recordCapture(CaptureOutcome.APPROVED, CLOCK.instant());
+    payment.pullEvents();
+    return payment;
+  }
+
+  private static HttpServerErrorException serverError() {
+    return HttpServerErrorException.create(
+        HttpStatus.SERVICE_UNAVAILABLE, "unavailable", HttpHeaders.EMPTY, new byte[0], null);
+  }
+
+  private static HttpClientErrorException clientError() {
+    return HttpClientErrorException.create(
+        HttpStatus.BAD_REQUEST, "declined", HttpHeaders.EMPTY, new byte[0], null);
   }
 
   private static Properties applicationProperties() {

@@ -6,6 +6,8 @@ import com.codeja.master_acdc.payments.domain.event.PaymentCaptured;
 import com.codeja.master_acdc.payments.domain.event.PaymentDeclined;
 import com.codeja.master_acdc.payments.domain.event.PaymentEvent;
 import com.codeja.master_acdc.payments.domain.event.PaymentRefunded;
+import com.codeja.master_acdc.payments.domain.event.PaymentUnavailable;
+import com.codeja.master_acdc.payments.domain.model.PaymentUnavailableReason;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Instant;
@@ -45,6 +47,16 @@ class PaymentReplyMessageMapperTest {
         new PaymentRefunded(SAGA, OCCURRED_AT),
         UUID.fromString("0c5d1f8e-2a4b-4c6d-8e0f-1a2b3c4d5e10"),
         "payment-refunded.v1.example.json");
+  }
+
+  @Test
+  @DisplayName("PaymentUnavailable conserva su motivo")
+  void should_map_unavailable_when_event_is_unavailable() {
+    assertEnvelope(
+        new PaymentUnavailable(
+            SAGA, PaymentUnavailableReason.PAYMENT_GATEWAY_UNAVAILABLE, OCCURRED_AT),
+        UUID.fromString("0c5d1f8e-2a4b-4c6d-8e0f-1a2b3c4d5e12"),
+        "payment-unavailable.v1.example.json");
   }
 
   @Test

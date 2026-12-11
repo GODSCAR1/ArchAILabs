@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.codeja.master_acdc.IntegrationTest;
 import com.codeja.master_acdc.OrderBearer;
 import com.codeja.master_acdc.identity.domain.port.AccessTokenIssuer;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -31,6 +32,7 @@ class CatalogOutageOrdersIT extends IntegrationTest {
   @Autowired private JdbcTemplate jdbc;
   @Autowired private MockMvc mvc;
   @Autowired private AccessTokenIssuer issuer;
+  @Autowired private CircuitBreakerRegistry breakers;
   private final UUID customer = UUID.randomUUID();
   private final UUID product = UUID.randomUUID();
   private String bearer;
@@ -99,6 +101,9 @@ class CatalogOutageOrdersIT extends IntegrationTest {
     assertThat(jdbc.queryForObject("select count(*) from orders", Integer.class)).isZero();
     assertThat(available()).isEqualTo(10);
 
+    // El 503 anterior pudo abrir el circuito de test: la recuperación se prueba con el circuito
+    // cerrado, que es el estado tras esperar waitDurationInOpenState.
+    breakers.circuitBreaker("catalog").reset();
     stubPrices(200, "[{\"id\":\"" + product + "\",\"sku\":\"SKU\",\"amount\":100}]");
     var response = place().andExpect(status().isAccepted()).andReturn().getResponse();
     UUID id = UUID.fromString(JSON.readTree(response.getContentAsString()).path("id").asText());

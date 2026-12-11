@@ -74,7 +74,7 @@ class CheckoutProgressContractTest extends OrderEventsContractSupport {
               "4f2eb37905cefa77f5ea4d7ce8c17bae7f4ffeca15be0d236285867e77209aab"),
           Map.entry(
               "order-rejected.v1.schema.json",
-              "655e2e869375c102a4797ad28d04c54d8916a159dd5e5fc1503bd2efda5da343"));
+              "a4939852c5e474109d4bd0c739d89e5b3b4c4f56811a996a484aca1e2be7757b"));
 
   @Test
   @DisplayName("Progreso v1 valida sin infraestructura")
@@ -229,6 +229,46 @@ class CheckoutProgressContractTest extends OrderEventsContractSupport {
         CheckoutStep.valueOf(step),
         progress,
         Instant.parse("2026-12-07T10:15:30Z"));
+  }
+
+  @Test
+  @DisplayName("Progreso con motivo de indisponibilidad valida")
+  void should_accept_unavailable_reasons_when_validating_progress_v1_and_v2() {
+    assertThat(contractFailures(EVENTS)).isEmpty();
+
+    for (String reason : List.of("PAYMENT_GATEWAY_UNAVAILABLE", "PAYMENT_CAPACITY_EXCEEDED")) {
+      ObjectNode v1 = failedProgress(reason);
+      assertThat(errors(TYPE, v1)).as("v1 %s", reason).isEmpty();
+      ObjectNode v2 = failedProgress(reason);
+      v2.put("version", 2);
+      assertThat(errorsV2(v2)).as("v2 %s", reason).isEmpty();
+    }
+
+    for (String previous :
+        List.of(
+            "INSUFFICIENT_STOCK",
+            "UNKNOWN_PRODUCT",
+            "PAYMENT_DECLINED",
+            "INVENTORY_TIMEOUT",
+            "PAYMENT_TIMEOUT")) {
+      ObjectNode v1 = failedProgress(previous);
+      assertThat(errors(TYPE, v1)).as("motivo previo v1 %s", previous).isEmpty();
+      ObjectNode v2 = failedProgress(previous);
+      v2.put("version", 2);
+      assertThat(errorsV2(v2)).as("motivo previo v2 %s", previous).isEmpty();
+    }
+  }
+
+  private static ObjectNode failedProgress(String reason) {
+    ObjectNode event = example(TYPE);
+    var payload = payload(event);
+    payload.put("step", "PAYMENT_DECLINED");
+    payload.put("state", "FAILED");
+    payload.put("reason", reason);
+    payload.put("retries", 0);
+    payload.remove("deadline");
+    payload.remove("compensationStep");
+    return event;
   }
 
   @Test

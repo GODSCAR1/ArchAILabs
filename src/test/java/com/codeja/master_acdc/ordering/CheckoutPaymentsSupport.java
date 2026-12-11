@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.testcontainers.containers.GenericContainer;
@@ -24,6 +25,11 @@ abstract class CheckoutPaymentsSupport extends CheckoutTimeoutSupport {
 
   CheckoutPaymentsParticipant participant;
 
+  @BeforeEach
+  void load_payment_gateway_stubs() {
+    wiremock().loadMappingsFrom(Path.of("docker", "payment-gateway-mock").toFile());
+  }
+
   @AfterEach
   void close_payments_participant() {
     if (participant != null) {
@@ -33,9 +39,25 @@ abstract class CheckoutPaymentsSupport extends CheckoutTimeoutSupport {
   }
 
   CheckoutPaymentsParticipant openParticipant() {
-    participant = new CheckoutPaymentsParticipant(Path.of(""), connections());
+    participant =
+        new CheckoutPaymentsParticipant(Path.of(""), connections(), resilienceApplicationJson());
     participant.start();
     return participant;
+  }
+
+  /** URL de llamada del participante; por defecto, la pasarela simulada directa. */
+  protected String paymentGatewayUrl() {
+    return wireMockUrl();
+  }
+
+  /** URL del diario del oráculo: siempre directa, aunque la llamada pase por un proxy. */
+  protected String paymentGatewayJournalUrl() {
+    return wireMockUrl();
+  }
+
+  /** Sobrescritura de resiliencia del JAR hijo; por defecto, la de los guardianes de la SAGA. */
+  protected String resilienceApplicationJson() {
+    return CheckoutPaymentsParticipant.GUARDIANS_RESILIENCE_JSON;
   }
 
   void sendPaymentCommand(String json, UUID saga) {
@@ -64,6 +86,12 @@ abstract class CheckoutPaymentsSupport extends CheckoutTimeoutSupport {
     return new CheckoutPaymentsParticipant.Connections(
         database,
         kafka.getBootstrapServers(),
-        "http://" + wiremockContainer.getHost() + ":" + wiremockContainer.getMappedPort(8080));
+        wireMockUrl(),
+        paymentGatewayUrl(),
+        paymentGatewayJournalUrl());
+  }
+
+  private String wireMockUrl() {
+    return "http://" + wiremockContainer.getHost() + ":" + wiremockContainer.getMappedPort(8080);
   }
 }

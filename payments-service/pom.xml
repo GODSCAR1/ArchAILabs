@@ -54,6 +54,25 @@
       <artifactId>spring-boot-starter-webmvc</artifactId>
     </dependency>
 
+    <!-- Lab S25: cliente HTTP de la pasarela externa (@ImportHttpServices). Con el starter, Boot aplica
+         spring.http.serviceclient.payment-gateway.* (base URL, timeouts) como en ordering con catalog. -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-restclient</artifactId>
+    </dependency>
+
+    <!-- Lab S25 (ADR 0023): retry + circuit breaker + bulkhead en el adaptador de la pasarela. Las
+         anotaciones necesitan el starter de AspectJ. Misma versión que la raíz (enunciado del lab). -->
+    <dependency>
+      <groupId>io.github.resilience4j</groupId>
+      <artifactId>resilience4j-spring-boot4</artifactId>
+      <version>2.4.0</version>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-aspectj</artifactId>
+    </dependency>
+
     <!-- Lab S23 paso 7: /v3/api-docs sin Swagger UI; el contrato se exporta a api/openapi.yaml -->
     <dependency>
       <groupId>org.springdoc</groupId>

@@ -50,6 +50,6 @@ public class CancelOrderService implements CancelOrderUseCase {
     if (!events.isEmpty()) {
       orderEvents.publish(events);
     }
-    return new OrderDetail(order.id(), order.status(), order.lines(), order.version());
+    return new OrderDetail(order.id(), order.status(), order.lines(), order.version(), false);
   }
 }

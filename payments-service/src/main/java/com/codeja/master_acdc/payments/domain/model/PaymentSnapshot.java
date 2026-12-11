@@ -11,5 +11,6 @@ public record PaymentSnapshot(
     @Nullable BigDecimal total,
     @Nullable String currency,
     PaymentStatus status,
+    @Nullable PaymentUnavailableReason reason,
     boolean cancelledBeforeCapture,
     boolean charged) {}

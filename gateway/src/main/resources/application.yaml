@@ -5,12 +5,14 @@ spring:
   mvc:
     problemdetails:
       enabled: true
-  # Timeouts hacia los servicios. El read-timeout cubre la cadena más larga detrás del gateway:
-  # confirmar un pedido llama a catálogo y a pagos (2 s de lectura cada uno, ADR 0017 §5).
+  # Timeouts hacia los servicios. El read-timeout cubre la cadena más larga detrás del gateway.
+  # Lab S25 (ADR 0023): crear un pedido llama dos veces a catálogo (precios y nombres; 0,5 s de conexión
+  # + 2 s de lectura cada una) antes de su transacción: peor caso ~5,3 s con el circuito "catalog" de
+  # ordering aún cerrado. 7 s > peor caso. El gateway NO reintenta: reintenta solo el adaptador.
   http:
     clients:
       connect-timeout: 1s
-      read-timeout: 5s
+      read-timeout: 7s
   security:
     oauth2:
       resourceserver:
@@ -31,18 +33,38 @@ spring:
               uri: ${shop.services.ordering}
               predicates:
                 - Path=/api/products/*/reservations
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    id: ordering
+                    fallbackUri: forward:/fallback/unavailable
             - id: catalog
               uri: ${shop.services.catalog}
               predicates:
                 - Path=/api/products/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    id: catalog
+                    fallbackUri: forward:/fallback/unavailable
             - id: payments
               uri: ${shop.services.payments}
               predicates:
                 - Path=/api/payments/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    id: payments
+                    fallbackUri: forward:/fallback/unavailable
             - id: identity
               uri: ${shop.services.ordering}
               predicates:
                 - Path=/api/admin/**,/api/users/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    id: ordering
+                    fallbackUri: forward:/fallback/unavailable
 
 # En local la raíz usa 8080, catalog-service 8081 y payments-service 8082; en Compose todos escuchan
 # en 8080 y solo el gateway publica puerto.
@@ -63,6 +85,42 @@ shop:
   rate-limit:
     orders-per-minute: 60
     login-per-minute: 10
+
+# Lab S25 (ADR 0023): un circuito por servicio en el gateway. Solo abren los fallos de transporte y los
+# timeouts (excepciones); una respuesta HTTP del servicio, aunque sea 4xx o un 503 de negocio, pasa intacta
+# y no cuenta (no se configura statusCodes en el filtro). Zona protegida: un agente no los relaja.
+resilience4j:
+  circuitbreaker:
+    configs:
+      gateway-route:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: false
+    instances:
+      ordering:
+        base-config: gateway-route
+      catalog:
+        base-config: gateway-route
+      payments:
+        base-config: gateway-route
+  # Spring Cloud CircuitBreaker envuelve cada llamada con un TimeLimiter (1 s por defecto), que cortaría
+  # rutas legítimas más lentas. El único timeout del gateway es el read-timeout de arriba: el TimeLimiter
+  # se fija por encima de él para no adelantarse.
+  timelimiter:
+    configs:
+      gateway-route:
+        timeout-duration: 8s
+    instances:
+      ordering:
+        base-config: gateway-route
+      catalog:
+        base-config: gateway-route
+      payments:
+        base-config: gateway-route
 
 # Actuator: health público sin detalles (lo usa el healthcheck de Compose)
 management:
