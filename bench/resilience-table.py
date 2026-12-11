@@ -6,8 +6,11 @@ Lee phases.txt, raw.csv (salida CSV de k6), db-connections.csv, payments-lag.csv
 gateway-latency.txt.
 """
 import csv
+import json
 import math
+import re
 import sys
+from datetime import datetime
 from pathlib import Path
 
 RUN = Path(sys.argv[1])
@@ -166,3 +169,41 @@ print(
     f"p50 {fmt_ms(percentile(latencies, 50))}, p99 {fmt_ms(percentile(latencies, 99))}, "
     f"máx. {fmt_ms(max(latencies) if latencies else None)}."
 )
+
+
+# Paso 9: llamadas recibidas por la pasarela por fase y transiciones del circuito.
+journal_path = RUN / "gateway-journal.json"
+if journal_path.exists():
+    calls = {ph: {"captura": 0, "devolución": 0} for ph in PHASES}
+    for entry in json.loads(journal_path.read_text() or "{}").get("requests", []):
+        request = entry.get("request", {})
+        ts = int(request.get("loggedDate", 0) / 1000)
+        if ts < START or request.get("method") != "POST":
+            continue
+        kind = "devolución" if "/refunds" in request.get("url", "") else "captura"
+        calls[phase(ts)][kind] += 1
+    print()
+    print("| Llamadas recibidas por la pasarela | " + " | ".join(PHASES) + " |")
+    print("|---|---|---|---|")
+    for kind in ("captura", "devolución"):
+        print(f"| {kind} | " + " | ".join(str(calls[ph][kind]) for ph in PHASES) + " |")
+
+circuit_path = RUN / "circuit.txt"
+if circuit_path.exists():
+    transitions = []
+    for line in circuit_path.read_text().splitlines():
+        stamp = re.search(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})", line)
+        change = re.search(r"state (\w+) -> (\w+)", line)
+        if stamp and change:
+            ts = int(datetime.fromisoformat(stamp.group(1) + "+00:00").timestamp())
+            transitions.append((ts, change.group(1), change.group(2)))
+    print()
+    if not transitions:
+        print("Circuito paymentGateway: sin transiciones registradas.")
+    else:
+        opened = [ts for ts, _, to in transitions if to == "OPEN" and ts >= FAULT]
+        if opened:
+            print(f"Tiempo desde el inicio del fallo hasta que se abre el circuito: {opened[0] - FAULT} s.")
+        print("Estado del circuito paymentGateway (segundos desde el inicio de la prueba):")
+        for ts, before, after in transitions:
+            print(f"- {ts - START:>4} s ({phase(ts)}): {before} -> {after}")

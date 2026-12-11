@@ -156,6 +156,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Paso 9: las llamadas que recibe la pasarela se cuentan en el journal de WireMock; se vacía aquí para
+# que solo cuente la prueba (no las 200 capturas del p99).
+gateway_admin() {
+  docker run --rm --network "$NETWORK" curlimages/curl -fsS -X "$1" \
+    "http://payment-gateway-mock:8080/__admin/requests"
+}
+gateway_admin DELETE > /dev/null
+
 echo "Lanzando k6 (2 min) en la red de compose ($NETWORK)..."
 # Con el uid del host: el usuario de la imagen de k6 no puede escribir en bench/results/.
 docker run --rm --network "$NETWORK" --user "$(id -u):$(id -g)" \
@@ -222,6 +230,11 @@ sql "SELECT extract(epoch FROM created_at)::bigint, extract(epoch FROM updated_a
             state, coalesce(reason, '')
      FROM checkout_saga WHERE created_at >= to_timestamp($START_TS) ORDER BY created_at;" -F , \
   > "$RUN_DIR/sagas.csv"
+
+gateway_admin GET > "$RUN_DIR/gateway-journal.json"
+# Transiciones del circuito paymentGateway (las registra payments-service en su log).
+docker compose logs --no-color --timestamps --since "$(date -u -d "@$START_TS" +%Y-%m-%dT%H:%M:%SZ)" \
+  payments-service 2>/dev/null | grep "circuit-breaker paymentGateway state" > "$RUN_DIR/circuit.txt" || true
 
 "$PYTHON" "$ROOT/bench/resilience-table.py" "$RUN_DIR" | tee "$RUN_DIR/tabla.md"
 echo "Medición terminada: $RUN_DIR"
