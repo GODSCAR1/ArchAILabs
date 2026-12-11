@@ -80,6 +80,18 @@ class OrderControllerTest {
   com.codeja.master_acdc.ordering.application.port.GetOrderDetailUseCase getOrderUseCase;
 
   @Test
+  void should_map_capacity_exceeded_when_bulkhead_is_full() throws Exception {
+    given(createOrderUseCase.create(any()))
+        .willThrow(new CheckoutCapacityExceededException(new IllegalStateException("full")));
+
+    perform(CUSTOMER, lines(line(A, "1")))
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(header().string("Retry-After", "1"))
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.type").value(TYPE_BASE + "checkout-capacity-exceeded"));
+  }
+
+  @Test
   void should_respond_202_when_request_valid() throws Exception {
     UUID id = UUID.randomUUID();
     given(createOrderUseCase.create(any()))

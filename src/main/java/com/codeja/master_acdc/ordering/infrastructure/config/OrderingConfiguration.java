@@ -33,6 +33,7 @@ import com.codeja.master_acdc.ordering.infrastructure.adapters.in.web.Authorized
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.web.AuthorizedGetOrderSupportUseCase;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.web.AuthorizedListOrdersByStatusUseCase;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.web.AuthorizedRefundOrderUseCase;
+import com.codeja.master_acdc.ordering.infrastructure.adapters.in.web.BulkheadCreateOrderUseCase;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.web.OrderActorResolver;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.catalog.CatalogClient;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.catalog.CatalogOrderAmountCalculator;
@@ -45,6 +46,7 @@ import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.C
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.OrderJpaRepository;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.OrderRepositoryAdapter;
 import com.codeja.master_acdc.pricing.domain.model.OrderPricing;
+import io.github.resilience4j.bulkhead.BulkheadRegistry;
 import java.math.BigDecimal;
 import java.time.Clock;
 import org.springframework.context.ApplicationEventPublisher;
@@ -178,14 +180,20 @@ public class OrderingConfiguration {
 
   @Bean
   public CreateOrderUseCase createOrderUseCase(
-      PlacePreparedOrderUseCase placement, OrderPreparation preparation, OrderActorResolver actor) {
+      PlacePreparedOrderUseCase placement,
+      OrderPreparation preparation,
+      OrderActorResolver actor,
+      BulkheadRegistry bulkheads) {
+    // El bulkhead va dentro de la autorización: solo las creaciones permitidas consumen cupo.
     return new AuthorizedCreateOrderUseCase(
-        new PrepareOrderService(
-            placement,
-            preparation.products(),
-            preparation.customers(),
-            preparation.clock(),
-            preparation.amounts()),
+        new BulkheadCreateOrderUseCase(
+            new PrepareOrderService(
+                placement,
+                preparation.products(),
+                preparation.customers(),
+                preparation.clock(),
+                preparation.amounts()),
+            bulkheads.bulkhead("checkout")),
         actor);
   }
 
