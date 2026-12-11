@@ -106,3 +106,11 @@ El peor caso de la cadena —intentos, timeouts por intento y esperas— SHALL s
 #### Scenario: La pasarela lenta falla dentro del presupuesto
 - **WHEN** la pasarela responde con una latencia de 30 s
 - **THEN** cada captura falla dentro del presupuesto de tiempo, muy por debajo de los 30 s
+
+### Requirement: Transición del circuito registrada en el log
+
+Payments SHALL registrar en el log, a nivel INFO, cada transición de estado del circuito `paymentGateway` con el formato exacto `circuit-breaker paymentGateway state <DESDE> -> <HACIA>`.
+
+#### Scenario: El circuito registra sus transiciones de estado
+- **WHEN** el circuito `paymentGateway` transita de estado, por ejemplo de CLOSED a OPEN
+- **THEN** se registra una línea INFO con el texto exacto `circuit-breaker paymentGateway state CLOSED -> OPEN`
