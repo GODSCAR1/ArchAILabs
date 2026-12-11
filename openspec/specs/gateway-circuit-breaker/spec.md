@@ -45,3 +45,7 @@ Cuando el circuito está abierto o falla el transporte, el gateway SHALL respond
 - **WHEN** un servicio tarda más que el read-timeout del gateway
 - **THEN** responde HTTP 504 con type `https://api.master-acdc.dev/problems/gateway-timeout` y cabecera `Retry-After: 1`
 - **AND** no hay reintento; pedidos y stock no cambian
+
+#### Scenario: Petición directa al fallback se rechaza
+- **WHEN** un cliente llama directamente a GET o POST `/fallback/unavailable`, sin pasar por una ruta con circuito
+- **THEN** el gateway responde HTTP 403 y no hay respuesta 503 de fallback; el fallback solo atiende el forward interno del filtro

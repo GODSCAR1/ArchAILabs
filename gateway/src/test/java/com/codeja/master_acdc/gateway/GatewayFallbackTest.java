@@ -14,17 +14,17 @@ import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 class GatewayFallbackTest {
-  private final GatewayFallbackController fallback =
-      new GatewayFallbackController(Duration.ofSeconds(10));
+  private final GatewayFallbackHandler fallback =
+      new GatewayFallbackHandler(Duration.ofSeconds(10));
 
   @Test
   @DisplayName("Timeout responde 504 con Retry-After")
   void should_respond_gateway_timeout_when_transport_timed_out() {
     var response = fallback.unavailable(requestWith(new HttpTimeoutException("late")));
 
-    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.GATEWAY_TIMEOUT);
-    assertThat(response.getHeaders().getFirst("Retry-After")).isEqualTo("1");
-    assertThat(response.getBody().getType().toString()).endsWith("/gateway-timeout");
+    assertThat(response.status()).isEqualTo(HttpStatus.GATEWAY_TIMEOUT);
+    assertThat(response.retryAfterSeconds()).isEqualTo(1);
+    assertThat(response.problem().getType().toString()).endsWith("/gateway-timeout");
   }
 
   @Test
@@ -32,9 +32,9 @@ class GatewayFallbackTest {
   void should_respond_service_unavailable_when_connection_failed() {
     var response = fallback.unavailable(requestWith(new ConnectException("refused")));
 
-    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
-    assertThat(response.getHeaders().getFirst("Retry-After")).isEqualTo("1");
-    assertThat(response.getBody().getType().toString()).endsWith("/service-unavailable");
+    assertThat(response.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    assertThat(response.retryAfterSeconds()).isEqualTo(1);
+    assertThat(response.problem().getType().toString()).endsWith("/service-unavailable");
   }
 
   @Test
@@ -46,26 +46,27 @@ class GatewayFallbackTest {
                 CallNotPermittedException.createCallNotPermittedException(
                     CircuitBreaker.ofDefaults("ordering"))));
 
-    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
-    assertThat(response.getHeaders().getFirst("Retry-After")).isEqualTo("10");
-    assertThat(response.getBody().getType().toString()).endsWith("/service-unavailable");
+    assertThat(response.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    assertThat(response.retryAfterSeconds()).isEqualTo(10);
+    assertThat(response.problem().getType().toString()).endsWith("/service-unavailable");
   }
 
   @Test
   @DisplayName("Sin excepción en el forward nunca responde 200")
   void should_respond_service_unavailable_when_no_failure_is_forwarded() {
-    var response = fallback.unavailable(new MockHttpServletRequest("GET", "/fallback/unavailable"));
+    var response =
+        fallback.unavailable(new MockHttpServletRequest("GET", GatewayFallbackHandler.PATH));
 
-    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
-    assertThat(response.getHeaders().getFirst("Retry-After")).isEqualTo("1");
+    assertThat(response.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    assertThat(response.retryAfterSeconds()).isEqualTo(1);
   }
 
   @Test
   @DisplayName("Retry-After se redondea hacia arriba con mínimo 1 segundo")
   void should_round_up_retry_after_when_wait_is_not_a_whole_number_of_seconds() {
-    assertThat(GatewayFallbackController.retryAfterSeconds(Duration.ofMillis(100))).isEqualTo(1);
-    assertThat(GatewayFallbackController.retryAfterSeconds(Duration.ofSeconds(10))).isEqualTo(10);
-    assertThat(GatewayFallbackController.retryAfterSeconds(Duration.ofMillis(1001))).isEqualTo(2);
+    assertThat(GatewayFallbackHandler.retryAfterSeconds(Duration.ofMillis(100))).isEqualTo(1);
+    assertThat(GatewayFallbackHandler.retryAfterSeconds(Duration.ofSeconds(10))).isEqualTo(10);
+    assertThat(GatewayFallbackHandler.retryAfterSeconds(Duration.ofMillis(1001))).isEqualTo(2);
   }
 
   private static MockHttpServletRequest requestWith(Throwable failure) {

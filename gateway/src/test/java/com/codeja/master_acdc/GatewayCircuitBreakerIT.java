@@ -224,6 +224,18 @@ class GatewayCircuitBreakerIT extends IntegrationTest {
     ORDERING.verify(1, postRequestedFor(urlPathEqualTo("/api/orders")));
   }
 
+  @Test
+  @DisplayName("Petición directa al fallback se rechaza")
+  void should_reject_direct_request_when_client_calls_fallback() throws Exception {
+    var get = send("GET", "/fallback/unavailable", false);
+    var post = send("POST", "/fallback/unavailable", true);
+
+    assertThat(get.statusCode()).isEqualTo(403);
+    assertThat(post.statusCode()).isEqualTo(403);
+    assertThat(get.body()).doesNotContain(UNAVAILABLE);
+    assertThat(post.body()).doesNotContain(UNAVAILABLE);
+  }
+
   private void openOrderingCircuit() throws Exception {
     for (int i = 0; i < 5; i++) {
       assertThat(postOrder().statusCode()).isEqualTo(503);
