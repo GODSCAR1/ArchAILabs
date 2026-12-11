@@ -305,6 +305,12 @@ echo "▶ Servicios: pipeline completo de cada uno (lab S23, ADR 0017)"
 # tests, IT, SpotBugs, PMD y cobertura de ramas con el umbral) y debe tener su matriz de seguridad.
 # En --fast solo los servicios que la rama toca (o todos si cambian las reglas compartidas de config/).
 CONFIG_TOUCHED=$( { git diff --name-only origin/main...HEAD -- config/; git ls-files -m -o --exclude-standard -- config/; } 2>/dev/null)
+# Lab S25 (ADR 0023, paso 10): los IT de resiliencia con WireMock son rápidos y también van en --fast
+# cuando la rama toca el servicio. Los de extremo a extremo con Toxiproxy quedan para --full.
+declare -A FAST_RESILIENCE_ITS=(
+  [payments-service]="PaymentGatewayResilienceIT"
+  [gateway]="GatewayCircuitBreakerIT"
+)
 SERVICES=0
 for svc_pom in */pom.xml; do
   svc=${svc_pom%/pom.xml}
@@ -330,6 +336,24 @@ for svc_pom in */pom.xml; do
     exit 1
   fi
   if [[ "${1:---fast}" != "--full" ]]; then
+    FAST_ITS=${FAST_RESILIENCE_ITS[$svc]:-}
+    if [[ -n "$FAST_ITS" ]]; then
+      # Sin informes de ejecuciones anteriores: el recuento de abajo solo ve esta.
+      rm -rf "$svc/target/failsafe-reports"
+      if ! FAST_OUT=$(cd "$svc" && ./mvnw -B -Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false \
+          -Dit.test="$FAST_ITS" -Dspotbugs.skip -Dpmd.skip -Djacoco.skip \
+          -Dmaven.test.redirectTestOutputToFile=true verify 2>&1); then
+        grep -aE '^\[ERROR\]|Tests run:.*(Failures: [1-9]|Errors: [1-9])' <<<"$FAST_OUT" \
+          | grep -avE 'Re-run Maven|full stack trace|\[Help 1\]|For more information' >&2 || true
+        echo "AC/DC: fallan los IT de resiliencia de $svc ($FAST_ITS). Corrige la causa; no toques las propiedades resilience4j.* (ADR 0023)." >&2
+        exit 1
+      fi
+      FAST_RUN=$(cat "$svc"/target/failsafe-reports/TEST-*.xml 2>/dev/null | grep -o 'tests="[0-9]*"' | tr -dc '0-9\n' | awk '{s+=$1} END {print s+0}')
+      (( FAST_RUN > 0 )) \
+        || { echo "AC/DC: los IT de resiliencia de $svc ($FAST_ITS) no se ejecutaron. No los excluyas." >&2; exit 1; }
+      echo "  $svc en verde (capa 1, unitarios e IT de resiliencia: $FAST_RUN casos; resto de IT en --full)"
+      continue
+    fi
     echo "  $svc en verde (capa 1 y unitarios; IT, matriz y cobertura en --full)"
     continue
   fi

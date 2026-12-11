@@ -58,6 +58,7 @@ Cada línea es el nombre del test que falla. Fuente: ADR `docs/adr/0012-arquitec
 - `modules_only_use_the_published_api_of_other_modules`: de otro módulo solo se usa su paquete publicado (`api`; en pricing, `domain.model`) y solo desde `infrastructure`.
 - `domain_events_are_records_in_domain`: los eventos de dominio son records de `domain/event`.
 - `core_does_not_depend_on_http_clients` (lab S23, en los tres servicios): `domain` y `application` no usan clientes HTTP (`java.net.http`, `RestClient`, `@HttpExchange`, Feign, `URLConnection`). Una llamada a otro servicio es un puerto de salida con su adaptador en `adapters/out/<servicio>`.
+- `resilience_annotations_live_only_in_adapters` y `resilience_annotated_classes_live_only_in_adapters` (lab S25, ADR 0023, en ordering y payments): `@Retry`, `@CircuitBreaker`, `@Bulkhead` y demás anotaciones de Resilience4j solo en `infrastructure/adapters`, en el adaptador que hace la llamada.
 - `domain_events_are_created_only_inside_the_domain`: solo el agregado crea sus eventos; el servicio los recoge con `pullEvents()`.
 - `event_listeners_live_only_in_adapters`: `@EventListener` y `@TransactionalEventListener` solo en `infrastructure/adapters`.
 - `no_field_injection`: inyección por constructor, nunca `@Autowired` en un campo.
@@ -368,11 +369,48 @@ Dependencias síncronas actuales (timeouts de conexión / lectura):
 
 | Origen → destino | Operación | Timeout configurado | Fallo o degradación |
 |---|---|---|---|
-| ordering-service → catalog-service | Precios al crear, antes de la transacción | 500 ms / 2 s (`catalog`) | 404 `product-not-found` o precio ausente → 422 `payment-price-unavailable`; otro 4xx → 500 `catalog-call-failed`; 5xx o transporte → 503 `catalog-unavailable`, `Retry-After: 1`; sin pedido ni SAGA nuevos. |
+| ordering-service → catalog-service | Precios y nombres al crear, antes de la transacción | 500 ms / 2 s (`catalog`), circuito `catalog` (ADR 0023) | 404 `product-not-found` o precio ausente → 422 `payment-price-unavailable`; otro 4xx → 500 `catalog-call-failed`; 5xx, transporte o circuito abierto → último precio conocido de cada línea si tiene < 15 min (`pricesFromCache: true`), si no 503 `catalog-unavailable` con `Retry-After` (1 s o el tiempo abierto del circuito); sin nombres se crea igual. |
+| payments-service → pasarela externa | Captura y devolución (participante de la SAGA, desde Kafka) | 500 ms / 2 s (`payment-gateway`), retry + circuito + bulkhead `paymentGateway` (ADR 0023) | Ver la tabla de semántica del cobro del ADR 0023. Llamada fuera de transacción; devolución fallida pasajera → `REFUNDING` sin responder (la SAGA la reenvía). |
 | catalog-service, payments-service y gateway → ordering-service (Identidad) | Obtener JWKS para validar JWT | Sin timeout JWKS explícito en sus archivos de configuración; no asumir los del proxy. | Con clave en caché se sigue validando; sin clave disponible, 401. |
-| gateway → ordering-service | Pedidos, autenticación, reservas, administración y usuarios | 1 s / 5 s (`gateway/src/main/resources/application.yaml`) | Propaga la respuesta del servicio; timeout → 504 `gateway-timeout`, fallo de conexión → 503 `service-unavailable`. |
-| gateway → catalog-service | Productos | 1 s / 5 s (gateway) | Propaga la respuesta del servicio; timeout → 504 `gateway-timeout`, fallo de conexión → 503 `service-unavailable`. |
-| gateway → payments-service | Pagos | 1 s / 5 s (gateway) | Propaga la respuesta del servicio; timeout → 504 `gateway-timeout`, fallo de conexión → 503 `service-unavailable`. |
+| gateway → ordering-service | Pedidos, autenticación, reservas, administración y usuarios | 1 s / 7 s (`gateway/src/main/resources/application.yaml`), circuito por servicio | Propaga la respuesta del servicio (un 4xx o un 503 de negocio no abre el circuito); timeout → 504 `gateway-timeout`, fallo de conexión o circuito abierto → 503 `service-unavailable`, con `Retry-After`. Sin reintento. |
+| gateway → catalog-service | Productos | 1 s / 7 s (gateway), circuito por servicio | Igual que la fila de ordering-service. |
+| gateway → payments-service | Pagos | 1 s / 7 s (gateway), circuito por servicio | Igual que la fila de ordering-service. |
+
+## Resiliencia (lab S25) — ADR [0023](docs/adr/0023-politica-de-resiliencia.md)
+
+Lee el ADR antes de añadir o tocar un cliente HTTP. Errores comunes que no debes cometer:
+
+- **Solo reintenta el adaptador que habla con la dependencia, y solo si la operación es idempotente** (Idempotency-Key o equivalente). El gateway nunca reintenta.
+- **Orden `@Retry` → `@CircuitBreaker` → `@Bulkhead`** (de fuera hacia dentro), misma instancia. **El `fallbackMethod` solo en `@Retry`.** (verificador: tests de la cadena, `PaymentGatewayResilienceIT`)
+- **El método anotado lanza; traduce el resultado fuera de la cadena** (otro bean). Público, llamado desde otro bean, clase no `final`, con `spring-boot-starter-aspectj` en el classpath.
+- **Clasificación explícita** en propiedades: `retry-exceptions`/`record-exceptions` = lo transitorio (5xx, transporte); `ignore-exceptions` = 4xx de negocio, `CallNotPermittedException` y `BulkheadFullException` en el retry, `BulkheadFullException` en el circuito. Nunca los valores por defecto.
+- **`slow-call-duration-threshold` < read-timeout por intento**, o el circuito nunca verá llamadas lentas. Presupuesto: intentos × (connect + read) + esperas < plazo de la capa exterior. Cada capa exterior espera más que el peor caso de la interior.
+- **Un timeout es «no lo sé», nunca «no se cobró/no se hizo»**: solo un rechazo antes de enviar la petición (circuito abierto, bulkhead lleno, conexión rechazada) permite responder «seguro que no».
+- **La llamada remota nunca dentro de una transacción de base de datos.**
+- **Un consumidor Kafka no reintenta en bucle un fallo de una dependencia externa**: con un hilo por partición bloquearía a los mensajes de detrás. Confirma sin responder y deja que la SAGA reenvíe.
+- Valores en `application*` derivados de una medida (anótala en el ADR); nunca los cambies para que pase un test. 503 con ProblemDetail y `Retry-After` entero ≥ 1.
+- Prueba la cadena con WireMock (transitorio, caída, lentitud, recuperación, 4xx repetido, concurrencia con `CountDownLatch`) y con esperas cortas en el perfil de test, sin `Thread.sleep`.
+
+Plantilla (cliente `@HttpExchange` como en «Clientes HTTP entre servicios»):
+
+```java
+// infrastructure/adapters/out/<dependencia>/<Dependencia>Invoker.java — la cadena; lanza
+public class DependencyInvoker {
+  @Retry(name = "dependency", fallbackMethod = "rejected")
+  @CircuitBreaker(name = "dependency")
+  @Bulkhead(name = "dependency")
+  public void call(String idempotencyKey, DependencyRequest request) {
+    client.call(idempotencyKey, request);
+  }
+
+  public void rejected(String idempotencyKey, DependencyRequest request, Throwable failure) {
+    if (failure instanceof CallNotPermittedException) throw new DependencyUnavailable();
+    if (failure instanceof BulkheadFullException) throw new DependencyBusy();
+    throw (RuntimeException) failure; // lo demás sigue su camino
+  }
+}
+// <Dependencia>Adapter implementa el puerto de salida, llama al invoker y traduce a resultado de dominio.
+```
 
 ## Contratos HTTP
 - En los tres servicios, no quites ni renombres campos de respuesta, no quites `REQUIRED` ni hagas obligatorios parámetros existentes. Para cambios incompatibles, propón una v2 o expandir-contraer con deprecación y revisión humana.

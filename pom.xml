@@ -181,6 +181,14 @@
       <scope>test</scope>
     </dependency>
 
+    <!-- Lab S25 paso 8 (ADR 0023): fallos de red reales (latencia, corte) entre el participante de
+         pagos y la pasarela en los tests de extremo a extremo. Versión del BOM de Testcontainers. -->
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers-toxiproxy</artifactId>
+      <scope>test</scope>
+    </dependency>
+
     <!-- Lab S24: tests de contrato de api/events/ (JSON Schema 2020-12). La línea 3.x usa Jackson 3. -->
     <dependency>
       <groupId>com.networknt</groupId>

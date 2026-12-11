@@ -2,10 +2,13 @@ package com.codeja.master_acdc.architecture;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noMethods;
 import static com.tngtech.archunit.library.Architectures.layeredArchitecture;
 import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 import static com.tngtech.archunit.library.freeze.FreezingArchRule.freeze;
 
+import com.tngtech.archunit.base.DescribedPredicate;
+import com.tngtech.archunit.core.domain.JavaAnnotation;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.importer.ImportOption;
@@ -69,6 +72,36 @@ class HexagonalArchitectureTest {
           .dependOnClassesThat()
           .areAssignableTo(java.net.URLConnection.class)
           .because("el núcleo no habla HTTP: usa un puerto con su adaptador de salida (ADR 0017)");
+
+  // ---------- Resiliencia (lab S25, ADR 0023) ----------
+
+  // Cualquier anotación de Resilience4j (Retry, CircuitBreaker, Bulkhead, RateLimiter...).
+  static final DescribedPredicate<JavaAnnotation<?>> RESILIENCE4J =
+      DescribedPredicate.describe(
+          "una anotación de io.github.resilience4j",
+          annotation ->
+              annotation.getRawType().getPackageName().startsWith("io.github.resilience4j"));
+
+  @ArchTest
+  static final ArchRule resilience_annotations_live_only_in_adapters =
+      noMethods()
+          .that()
+          .areDeclaredInClassesThat()
+          .resideOutsideOfPackage(ADAPTERS)
+          .should()
+          .beAnnotatedWith(RESILIENCE4J)
+          .because(
+              "retry, circuito y bulkhead protegen la llamada a una dependencia: viven en el"
+                  + " adaptador que la hace, nunca en dominio, application ni config (ADR 0023)");
+
+  @ArchTest
+  static final ArchRule resilience_annotated_classes_live_only_in_adapters =
+      noClasses()
+          .that()
+          .resideOutsideOfPackage(ADAPTERS)
+          .should()
+          .beAnnotatedWith(RESILIENCE4J)
+          .because("las anotaciones de Resilience4j solo van en adaptadores (ADR 0023)");
 
   // ---------- Dominio ----------
 

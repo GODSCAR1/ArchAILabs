@@ -48,6 +48,60 @@ Carga constante de 2 minutos contra el gateway: 10 VU de catálogo, 2 VU de cons
 - Medición del pool por `pg_stat_activity`, no por Actuator: `/actuator/metrics` exige autenticación
   en los dos servicios.
 
+## Paso 9 — La misma prueba con protección
+
+Misma carga y mismo fallo que en el paso 1 (`bash bench/run-resilience.sh`). Dos ejecuciones:
+**v1** (`bench/results/20261210-213535`) con los changes 2, 3 y 4, y **v2**
+(`bench/results/20261210-223405`) tras `refund-failure-without-blocking`, que corrige el bloqueo en
+cabeza de cola que v1 sacó a la luz.
+
+| Medida (fase «durante el fallo») | Sin protección | Con protección v1 | Con protección v2 |
+|---|---|---|---|
+| Latencia p95 de `GET /api/products` | 13 ms | 18 ms | 14 ms |
+| Latencia p95 de `GET /api/orders/{id}` | 15 ms | 26 ms | 20 ms |
+| Tasa de errores de `GET /api/orders/{id}` | 0 % | 0 % | 0 % |
+| Conexiones `idle in transaction` de payments (máx.) | 1 | 0 | 0 |
+| Lag del consumidor `payments-checkout` (máx., durante / después) | 8 / 0 | 5 / 5 | 2 / 0 |
+| SAGA creadas durante el fallo | 3 `COMPLETED`, 3 `PAYMENT_TIMEOUT` | 2 `COMPLETED`, 1 `PAYMENT_GATEWAY_UNAVAILABLE`, 3 `PAYMENT_TIMEOUT` | 2 `COMPLETED`, 1 `PAYMENT_GATEWAY_UNAVAILABLE`, 3 `PAYMENT_TIMEOUT` |
+| Tiempo hasta el fallo del checkout | 60 s | 42 s mediana / 64 s máx. | `UNAVAILABLE` 16 s; `PAYMENT_TIMEOUT` 34–65 s |
+
+| Medida (v2) | Valor |
+|---|---|
+| Tiempo desde el inicio del fallo hasta que se abre el circuito | 19 s |
+| Llamadas recibidas por la pasarela (antes / durante / después) | capturas 9 / 10 / 6; devoluciones 0 / 1 / 2 |
+| Tiempo de recuperación tras eliminar la latencia | circuito `CLOSED` en ~2 s; primer checkout `PAID` a los 10 s |
+| Estado del circuito (log `circuit-breaker paymentGateway state …`, s desde el inicio) | 49 `CLOSED→OPEN`; 61 `OPEN→HALF_OPEN`; 67 `HALF_OPEN→OPEN`; 89 `OPEN→HALF_OPEN`; 92 `HALF_OPEN→CLOSED` |
+
+### Lectura
+
+- **Las consultas no se ven afectadas**, ni sin protección ni con ella: en este repo la pasarela no
+  está en el camino síncrono de ninguna petición del gateway (SAGA por Kafka, ADR 0021; lecturas en
+  MongoDB, ADR 0018). El resultado esperado del enunciado se cumple, pero gracias al diseño anterior,
+  no a este lab.
+- **La conexión ya no se retiene:** cero `idle in transaction` con la pasarela lenta (tres tramos).
+- **El circuito protege a la pasarela y se recupera solo:** se abre a los 19 s del fallo (las dos
+  primeras capturas agotan 3 intentos de 2 s cada una: 6 fallos ≥ `minimum-number-of-calls` 5), deja
+  de llamarla mientras está abierto, sondea en semiabierto y se cierra ~2 s después de retirar la
+  latencia, sin reiniciar nada.
+- **Hallazgo de v1 — bloqueo en cabeza de cola:** con el circuito abierto, una devolución fallida
+  reintentada «como infraestructura» retenía el único hilo de consumo (`CONCURRENCY = 1`) y los cobros
+  esperaban detrás (lag 5 que no bajaba). Corregido en `refund-failure-without-blocking`: la devolución
+  fallida se confirma sin responder y la SAGA la reenvía por `refund-timeout`. En v2 el lag vuelve a 0.
+- **Lo que sigue siendo lento, a conciencia:** el cobro que llega con la pasarela lenta y el circuito
+  aún cerrado agota sus intentos sin saber si cobró (`CAPTURED_NO_RESPONSE`). Un timeout nunca es «no
+  se cobró», así que el participante no responde y la SAGA espera su `payment-timeout` (30 s) para
+  devolver: 34–65 s hasta `FAILED/PAYMENT_TIMEOUT`. El `PAYMENT_GATEWAY_UNAVAILABLE` (circuito abierto,
+  seguro que no se cobró) falla en 16 s, casi todo cola de Kafka detrás de los cobros inciertos.
+  **Deuda:** responder «cobro incierto» enseguida para que la SAGA devuelva sin esperar el timeout
+  (cambia el contrato de la SAGA del S22).
+- La carga de checkout es pequeña (3 usuarios que sondean hasta 45 s), así que entran pocos pedidos
+  mientras el circuito está abierto; con más carga, la proporción de `PAYMENT_GATEWAY_UNAVAILABLE`
+  frente a `PAYMENT_TIMEOUT` crecería.
+- En la línea base no se midió el journal de la pasarela (el runner lo cuenta desde v2). Sin
+  protección hubo 6 cobros en la fase de fallo, uno por pedido y sin reintentos. En v2 la pasarela
+  recibe 10 capturas: los reintentos de los cobros previos a la apertura del circuito, que deja de
+  llamarla mientras está abierto.
+
 ## Notas de la línea base
 
 - `spring-boot-starter-restclient` (añadido en `payments-service/pom.xml`) deja que Boot aplique
