@@ -82,7 +82,7 @@ class CatalogOrderAmountCalculatorTest {
   }
 
   @Test
-  @DisplayName("Un precio con quince minutos o más de antigüedad no vale")
+  @DisplayName("Crear pedido con catálogo caído y precio en cache caducado")
   void should_reject_fallback_when_the_cached_price_is_expired() {
     UUID id = UUID.randomUUID();
     var cache = cache();
@@ -92,7 +92,9 @@ class CatalogOrderAmountCalculatorTest {
 
     assertThatThrownBy(
             () -> cachedFallback(cache, fifteenMinutesLater, List.of(new OrderLine(id, 1))))
-        .isInstanceOf(CatalogUnavailableException.class);
+        .isInstanceOf(CatalogUnavailableException.class)
+        .extracting(failure -> ((CatalogUnavailableException) failure).retryAfterSeconds())
+        .isEqualTo(1);
   }
 
   @Test

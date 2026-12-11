@@ -232,6 +232,46 @@ class CheckoutProgressContractTest extends OrderEventsContractSupport {
   }
 
   @Test
+  @DisplayName("Progreso con motivo de indisponibilidad valida")
+  void should_accept_unavailable_reasons_when_validating_progress_v1_and_v2() {
+    assertThat(contractFailures(EVENTS)).isEmpty();
+
+    for (String reason : List.of("PAYMENT_GATEWAY_UNAVAILABLE", "PAYMENT_CAPACITY_EXCEEDED")) {
+      ObjectNode v1 = failedProgress(reason);
+      assertThat(errors(TYPE, v1)).as("v1 %s", reason).isEmpty();
+      ObjectNode v2 = failedProgress(reason);
+      v2.put("version", 2);
+      assertThat(errorsV2(v2)).as("v2 %s", reason).isEmpty();
+    }
+
+    for (String previous :
+        List.of(
+            "INSUFFICIENT_STOCK",
+            "UNKNOWN_PRODUCT",
+            "PAYMENT_DECLINED",
+            "INVENTORY_TIMEOUT",
+            "PAYMENT_TIMEOUT")) {
+      ObjectNode v1 = failedProgress(previous);
+      assertThat(errors(TYPE, v1)).as("motivo previo v1 %s", previous).isEmpty();
+      ObjectNode v2 = failedProgress(previous);
+      v2.put("version", 2);
+      assertThat(errorsV2(v2)).as("motivo previo v2 %s", previous).isEmpty();
+    }
+  }
+
+  private static ObjectNode failedProgress(String reason) {
+    ObjectNode event = example(TYPE);
+    var payload = payload(event);
+    payload.put("step", "PAYMENT_DECLINED");
+    payload.put("state", "FAILED");
+    payload.put("reason", reason);
+    payload.put("retries", 0);
+    payload.remove("deadline");
+    payload.remove("compensationStep");
+    return event;
+  }
+
+  @Test
   @DisplayName("Nuevo contrato no reescribe los siete anteriores")
   void should_preserve_previous_blobs_when_adding_progress_contract() throws Exception {
     for (var previous : PREVIOUS.entrySet()) {

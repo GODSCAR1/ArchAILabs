@@ -122,6 +122,6 @@ class BulkheadCreateOrderUseCaseTest {
 
   private static OrderDetail detail() {
     return new OrderDetail(
-        UUID.randomUUID(), OrderStatus.PENDING, List.of(new OrderLine(PRODUCT, 1)), 1);
+        UUID.randomUUID(), OrderStatus.PENDING, List.of(new OrderLine(PRODUCT, 1)), 1, false);
   }
 }

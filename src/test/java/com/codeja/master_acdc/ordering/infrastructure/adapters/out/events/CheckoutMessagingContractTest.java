@@ -177,6 +177,30 @@ class CheckoutMessagingContractTest {
   }
 
   @Test
+  @DisplayName("Pago no disponible conserva motivo y correlación")
+  void should_keep_reason_and_correlation_when_payment_unavailable_example_is_validated() {
+    var unavailable = example("PaymentUnavailable");
+
+    assertThat(errors("PaymentUnavailable", unavailable)).isEmpty();
+    assertThat(unavailable.path("type").asText()).isEqualTo("PaymentUnavailable");
+    assertThat(unavailable.path("version").asInt()).isEqualTo(1);
+    assertThat(unavailable.path("sagaId").asText()).isNotBlank();
+    assertThat(payload(unavailable).path("reason").asText())
+        .isIn("PAYMENT_GATEWAY_UNAVAILABLE", "PAYMENT_CAPACITY_EXCEEDED");
+    assertThat(unavailable.has("orderId")).isFalse();
+    assertThat(unavailable.has("amount")).isFalse();
+    assertThat(unavailable.has("total")).isFalse();
+    assertThat(unavailable.has("customerName")).isFalse();
+    assertThat(unavailable.has("email")).isFalse();
+
+    unavailable.put("traceId", "traza-1");
+    payload(unavailable).put("canal", "web");
+    assertThat(errors("PaymentUnavailable", unavailable))
+        .as("el contrato admite campos adicionales")
+        .isEmpty();
+  }
+
+  @Test
   @DisplayName("Ejemplos de checkout validan sin infraestructura")
   void should_validate_examples_without_infrastructure_when_evolving_additively(
       @TempDir Path temporary) {

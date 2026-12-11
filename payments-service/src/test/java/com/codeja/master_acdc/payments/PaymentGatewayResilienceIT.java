@@ -9,6 +9,8 @@ import com.codeja.master_acdc.IntegrationTest;
 import com.codeja.master_acdc.payments.domain.model.CaptureOutcome;
 import com.codeja.master_acdc.payments.domain.port.PaymentGateway;
 import com.github.tomakehurst.wiremock.stubbing.Scenario;
+import io.github.resilience4j.bulkhead.Bulkhead;
+import io.github.resilience4j.bulkhead.BulkheadRegistry;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import java.math.BigDecimal;
@@ -35,6 +37,7 @@ class PaymentGatewayResilienceIT extends IntegrationTest {
 
   @Autowired private PaymentGateway gateway;
   @Autowired private CircuitBreakerRegistry circuitBreakers;
+  @Autowired private BulkheadRegistry bulkheads;
 
   @BeforeEach
   @AfterEach
@@ -173,6 +176,55 @@ class PaymentGatewayResilienceIT extends IntegrationTest {
       assertThat(outcomes).filteredOn(CaptureOutcome.CAPACITY_EXCEEDED::equals).hasSize(5);
       assertThat(requests()).isEqualTo(20);
       assertThat(circuitBreaker().getState()).isEqualTo(CircuitBreaker.State.CLOSED);
+    }
+  }
+
+  @Test
+  @DisplayName("Agotados los reintentos con la petición enviada")
+  void should_report_uncertain_when_every_retry_fails_after_sending() {
+    UUID saga = UUID.randomUUID();
+    wiremock().register(post(urlEqualTo("/payments")).willReturn(aResponse().withStatus(503)));
+
+    CaptureOutcome outcome = gateway.capture(saga, TOTAL, CURRENCY);
+
+    assertThat(outcome).isEqualTo(CaptureOutcome.CAPTURED_NO_RESPONSE);
+    assertThat(outcome).isNotEqualTo(CaptureOutcome.NO_RESPONSE);
+    assertThat(captureKeys(saga)).hasSize(3).containsOnly(KEY_PREFIX + saga);
+  }
+
+  @Test
+  @DisplayName("Circuito abierto no cobra")
+  void should_not_charge_when_circuit_is_open() {
+    UUID saga = UUID.randomUUID();
+    circuitBreakers.circuitBreaker("paymentGateway").transitionToForcedOpenState();
+
+    CaptureOutcome outcome = gateway.capture(saga, TOTAL, CURRENCY);
+
+    assertThat(outcome).isEqualTo(CaptureOutcome.GATEWAY_UNAVAILABLE);
+    assertThat(captureKeys(saga)).isEmpty();
+    assertThat(requests()).isZero();
+  }
+
+  @Test
+  @DisplayName("Capacidad excedida no cobra")
+  void should_not_charge_when_bulkhead_is_full() {
+    UUID saga = UUID.randomUUID();
+    Bulkhead bulkhead = bulkheads.bulkhead("paymentGateway");
+    int held = 0;
+    try {
+      while (bulkhead.tryAcquirePermission()) {
+        held++;
+      }
+
+      CaptureOutcome outcome = gateway.capture(saga, TOTAL, CURRENCY);
+
+      assertThat(outcome).isEqualTo(CaptureOutcome.CAPACITY_EXCEEDED);
+      assertThat(captureKeys(saga)).isEmpty();
+      assertThat(requests()).isZero();
+    } finally {
+      for (int permit = 0; permit < held; permit++) {
+        bulkhead.releasePermission();
+      }
     }
   }
 
