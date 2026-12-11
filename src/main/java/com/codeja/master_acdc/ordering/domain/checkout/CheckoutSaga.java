@@ -227,6 +227,23 @@ public final class CheckoutSaga {
     recordStep(CheckoutStep.RELEASE_STARTED, now);
   }
 
+  /** Pago no cobrado por indisponibilidad: libera la reserva sin devolución. */
+  public void on(CheckoutReply.PaymentUnavailable reply, Instant now) {
+    requireCorrelation(reply.sagaId());
+    if (progress.state() != CheckoutState.CAPTURING_PAYMENT) {
+      return;
+    }
+    progress =
+        new CheckoutProgress(
+            CheckoutState.RELEASING_STOCK,
+            Optional.of(now.plus(policy.releaseTimeout())),
+            0,
+            CheckoutFailure.compensating(reply.reason(), CompensationStep.RELEASE_STOCK),
+            progress.paymentRequested());
+    emit(new CheckoutCommand.ReleaseStock(sagaId(), orderId()));
+    recordStep(CheckoutStep.RELEASE_STARTED, now);
+  }
+
   /** Anulación confirmada: libera la reserva conservando el motivo original. */
   public void on(CheckoutReply.PaymentRefunded reply, Instant now) {
     requireCorrelation(reply.sagaId());

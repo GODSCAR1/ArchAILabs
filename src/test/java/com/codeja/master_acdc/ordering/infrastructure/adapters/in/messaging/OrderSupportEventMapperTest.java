@@ -111,6 +111,29 @@ class OrderSupportEventMapperTest {
   }
 
   @ParameterizedTest
+  @ValueSource(strings = {"PAYMENT_GATEWAY_UNAVAILABLE", "PAYMENT_CAPACITY_EXCEEDED"})
+  void should_accept_unavailability_reason_when_progress_is_valid(String reason) {
+    var tree = example();
+    payload(tree).put("reason", reason);
+
+    var progress = map(tree).orElseThrow().checkout().orElseThrow();
+
+    assertThat(progress.snapshot().reason()).contains(reason);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"PAYMENT_GATEWAY_UNAVAILABLE", "PAYMENT_CAPACITY_EXCEEDED"})
+  void should_accept_unavailability_reason_when_rejection_is_valid(String reason) {
+    var tree =
+        (ObjectNode) JSON.readTree(Path.of("api/events/order-rejected.v1.example.json").toFile());
+    payload(tree).put("reason", reason);
+
+    var rejection = map(tree).orElseThrow().rejection().orElseThrow();
+
+    assertThat(rejection.reason()).isEqualTo(reason);
+  }
+
+  @ParameterizedTest
   @MethodSource("invalidProgress")
   void should_reject_before_writing_when_progress_is_invalid(Consumer<ObjectNode> mutation) {
     var tree = example();

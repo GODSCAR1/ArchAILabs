@@ -12,11 +12,16 @@ import static com.codeja.master_acdc.ordering.domain.checkout.CheckoutSagaFixtur
 import static com.codeja.master_acdc.ordering.domain.checkout.CheckoutSagaFixture.releasing;
 import static com.codeja.master_acdc.ordering.domain.checkout.CheckoutSagaFixture.stuck;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutReply.PaymentCaptured;
+import com.codeja.master_acdc.ordering.domain.checkout.CheckoutReply.PaymentDeclined;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutReply.PaymentRefunded;
+import com.codeja.master_acdc.ordering.domain.checkout.CheckoutReply.PaymentUnavailable;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutReply.StockReserved;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutSagaFixture.Entry;
+import com.codeja.master_acdc.ordering.domain.event.OrderCheckoutProgressed;
+import com.codeja.master_acdc.ordering.domain.exception.CheckoutCorrelationException;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -290,6 +295,92 @@ class CheckoutSagaRepliesTest {
     CheckoutSnapshot before = saga.snapshot();
 
     saga.on(new CheckoutTimeout(SAGA_ID), NOW.plusSeconds(3_600));
+
+    assertThat(saga.snapshot()).isEqualTo(before);
+    assertThat(saga.pullCommands()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("Pasarela no disponible libera stock sin devolución")
+  void should_release_stock_without_refund_when_payment_is_unavailable() {
+    CheckoutSaga saga = drivenCapturing();
+    saga.pullCommands();
+
+    saga.on(
+        new PaymentUnavailable(SAGA_ID, CheckoutFailureReason.PAYMENT_GATEWAY_UNAVAILABLE),
+        NOW.plusSeconds(1));
+
+    assertThat(saga.state()).isEqualTo(CheckoutState.RELEASING_STOCK);
+    assertThat(saga.reason()).contains(CheckoutFailureReason.PAYMENT_GATEWAY_UNAVAILABLE);
+    assertThat(saga.pullCommands())
+        .containsExactly(new CheckoutCommand.ReleaseStock(SAGA_ID, ORDER_ID));
+    assertThat(saga.pullEvents())
+        .last()
+        .isInstanceOfSatisfying(
+            OrderCheckoutProgressed.class,
+            event -> assertThat(event.step()).isEqualTo(CheckoutStep.RELEASE_STARTED));
+  }
+
+  @Test
+  @DisplayName("Indisponibilidad de otra saga no cambia el coordinador")
+  void should_reject_unavailable_when_saga_differs() {
+    CheckoutSaga saga = drivenCapturing();
+    saga.pullCommands();
+    saga.pullEvents();
+    CheckoutSnapshot before = saga.snapshot();
+
+    assertThatThrownBy(
+            () ->
+                saga.on(
+                    new PaymentUnavailable(
+                        CheckoutSagaFixture.OTHER_SAGA_ID,
+                        CheckoutFailureReason.PAYMENT_GATEWAY_UNAVAILABLE),
+                    NOW.plusSeconds(1)))
+        .isInstanceOf(CheckoutCorrelationException.class);
+
+    assertThat(saga.snapshot()).isEqualTo(before);
+    assertThat(saga.pullCommands()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("Capacidad excedida libera stock sin devolución")
+  void should_release_stock_without_refund_when_capacity_is_exceeded() {
+    CheckoutSaga saga = drivenCapturing();
+    saga.pullCommands();
+
+    saga.on(
+        new PaymentUnavailable(SAGA_ID, CheckoutFailureReason.PAYMENT_CAPACITY_EXCEEDED),
+        NOW.plusSeconds(1));
+
+    assertThat(saga.state()).isEqualTo(CheckoutState.RELEASING_STOCK);
+    assertThat(saga.reason()).contains(CheckoutFailureReason.PAYMENT_CAPACITY_EXCEEDED);
+    assertThat(saga.pullCommands())
+        .containsExactly(new CheckoutCommand.ReleaseStock(SAGA_ID, ORDER_ID));
+  }
+
+  @Test
+  @DisplayName("Indisponibilidad no se confunde con rechazo por tarjeta")
+  void should_keep_unavailable_reason_when_card_is_declined() {
+    CheckoutSaga unavailable = drivenCapturing();
+    unavailable.on(
+        new PaymentUnavailable(SAGA_ID, CheckoutFailureReason.PAYMENT_CAPACITY_EXCEEDED),
+        NOW.plusSeconds(1));
+    CheckoutSaga declined = drivenCapturing();
+    declined.on(new PaymentDeclined(SAGA_ID), NOW.plusSeconds(1));
+
+    assertThat(unavailable.reason()).contains(CheckoutFailureReason.PAYMENT_CAPACITY_EXCEEDED);
+    assertThat(declined.reason()).contains(CheckoutFailureReason.PAYMENT_DECLINED);
+  }
+
+  @Test
+  @DisplayName("Indisponibilidad tardía tras el timeout se ignora")
+  void should_ignore_unavailable_when_refunding() {
+    CheckoutSaga saga = refunding(0);
+    CheckoutSnapshot before = saga.snapshot();
+
+    saga.on(
+        new PaymentUnavailable(SAGA_ID, CheckoutFailureReason.PAYMENT_GATEWAY_UNAVAILABLE),
+        NOW.plusSeconds(31));
 
     assertThat(saga.snapshot()).isEqualTo(before);
     assertThat(saga.pullCommands()).isEmpty();

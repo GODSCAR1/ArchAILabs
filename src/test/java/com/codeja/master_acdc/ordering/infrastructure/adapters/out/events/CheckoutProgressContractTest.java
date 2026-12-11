@@ -74,7 +74,7 @@ class CheckoutProgressContractTest extends OrderEventsContractSupport {
               "4f2eb37905cefa77f5ea4d7ce8c17bae7f4ffeca15be0d236285867e77209aab"),
           Map.entry(
               "order-rejected.v1.schema.json",
-              "655e2e869375c102a4797ad28d04c54d8916a159dd5e5fc1503bd2efda5da343"));
+              "a4939852c5e474109d4bd0c739d89e5b3b4c4f56811a996a484aca1e2be7757b"));
 
   @Test
   @DisplayName("Progreso v1 valida sin infraestructura")

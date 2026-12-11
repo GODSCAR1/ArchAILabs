@@ -66,7 +66,9 @@ class CheckoutMessagingContractTest {
             "StockReleased",
             "PaymentCaptured",
             "PaymentDeclined",
-            "PaymentRefunded");
+            "PaymentUnavailable",
+            "PaymentRefunded",
+            "InvoiceIssued");
     assertThat(CONTRACTS.keySet()).doesNotContainAnyElementsOf(LOCAL_COMMANDS);
     assertThat(contractFailures(EVENTS)).isEmpty();
     CONTRACTS.forEach(
@@ -81,7 +83,7 @@ class CheckoutMessagingContractTest {
   @DisplayName("Sobre distingue comandos de respuestas")
   void should_distinguish_commands_from_replies_when_validating_examples() {
     CONTRACTS.keySet().forEach(type -> assertEnvelope(type, COMMANDS.contains(type)));
-    assertThat(CONTRACTS.keySet()).hasSize(10);
+    assertThat(CONTRACTS.keySet()).hasSize(12);
     assertThat(COMMANDS).hasSize(4);
   }
 
@@ -134,6 +136,9 @@ class CheckoutMessagingContractTest {
     assertRejected("ReserveStock", event -> quantity(event, 1.5), "quantity");
     assertRejected(
         "StockRejected", event -> payload(event).put("reason", "PAYMENT_TIMEOUT"), "reason");
+    assertRejected(
+        "PaymentUnavailable", event -> payload(event).put("reason", "PAYMENT_DECLINED"), "reason");
+    assertRejected("PaymentUnavailable", event -> payload(event).remove("reason"), "reason");
 
     var duplicated = example("ReserveStock");
     var lines = (ArrayNode) payload(duplicated).path("lines");
@@ -316,7 +321,9 @@ class CheckoutMessagingContractTest {
     contracts.put("StockReleased", "stock-released.v1");
     contracts.put("PaymentCaptured", "payment-captured.v1");
     contracts.put("PaymentDeclined", "payment-declined.v1");
+    contracts.put("PaymentUnavailable", "payment-unavailable.v1");
     contracts.put("PaymentRefunded", "payment-refunded.v1");
+    contracts.put("InvoiceIssued", "invoice-issued.v1");
     return contracts;
   }
 }

@@ -27,9 +27,12 @@ class PaymentCheckoutAmountSelectionIT extends PaymentCheckoutITSupport {
       var start = probe.endOffsets(PaymentCheckoutKafkaProbe.REPLIES);
       send(probe, approved, "10.00");
       send(probe, declined, "20.00");
+      send(probe, other, "50.00");
+      awaitCheckoutCommandsConsumed();
+      // Los cobros sin respuesta abren el circuito; se separan para no teñir los aprobados.
+      circuitBreakers.circuitBreaker("paymentGateway").reset();
       send(probe, noResponse, "30.00");
       send(probe, capturedNoResponse, "40.00");
-      send(probe, other, "50.00");
       awaitCheckoutCommandsConsumed();
       publishAllReplies();
 
@@ -63,7 +66,7 @@ class PaymentCheckoutAmountSelectionIT extends PaymentCheckoutITSupport {
     assertThat(status(approved)).isEqualTo("CAPTURED");
     assertThat(status(declined)).isEqualTo("DECLINED");
     assertThat(status(noResponse)).isEqualTo("CAPTURE_UNCERTAIN");
-    assertThat(charged(noResponse)).isFalse();
+    assertThat(charged(noResponse)).isTrue();
     assertThat(status(capturedNoResponse)).isEqualTo("CAPTURE_UNCERTAIN");
     assertThat(charged(capturedNoResponse)).isTrue();
     assertThat(status(other)).isEqualTo("CAPTURED");

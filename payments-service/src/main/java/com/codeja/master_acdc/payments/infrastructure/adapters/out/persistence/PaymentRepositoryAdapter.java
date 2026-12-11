@@ -30,9 +30,9 @@ public final class PaymentRepositoryAdapter implements PaymentRepository {
     jdbc.update(
         """
         INSERT INTO payments.checkout_payment
-          (id, order_id, total, currency, status, charged, cancelled_before_capture,
+          (id, order_id, total, currency, status, reason, charged, cancelled_before_capture,
            created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (id) DO NOTHING
         """,
         candidate.id(),
@@ -40,6 +40,7 @@ public final class PaymentRepositoryAdapter implements PaymentRepository {
         candidate.total().orElse(null),
         candidate.currency().orElse(null),
         candidate.status().name(),
+        candidate.unavailableReason().map(Enum::name).orElse(null),
         candidate.charged(),
         candidate.cancelledBeforeCapture(),
         now,
@@ -48,7 +49,8 @@ public final class PaymentRepositoryAdapter implements PaymentRepository {
         Optional.ofNullable(
             jdbc.queryForObject(
                 """
-                SELECT id, order_id, total, currency, status, charged, cancelled_before_capture
+                SELECT id, order_id, total, currency, status, reason, charged,
+                       cancelled_before_capture
                 FROM payments.checkout_payment
                 WHERE id = ?
                 FOR UPDATE
@@ -64,13 +66,14 @@ public final class PaymentRepositoryAdapter implements PaymentRepository {
     jdbc.update(
         """
         UPDATE payments.checkout_payment
-        SET total = ?, currency = ?, status = ?, charged = ?,
+        SET total = ?, currency = ?, status = ?, reason = ?, charged = ?,
             cancelled_before_capture = ?, updated_at = ?
         WHERE id = ?
         """,
         payment.total().orElse(null),
         payment.currency().orElse(null),
         payment.status().name(),
+        payment.unavailableReason().map(Enum::name).orElse(null),
         payment.charged(),
         payment.cancelledBeforeCapture(),
         Timestamp.from(clock.instant()),

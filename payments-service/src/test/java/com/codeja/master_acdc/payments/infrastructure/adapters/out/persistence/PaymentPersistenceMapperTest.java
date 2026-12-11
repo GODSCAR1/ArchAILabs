@@ -6,6 +6,7 @@ import static org.mockito.Mockito.when;
 
 import com.codeja.master_acdc.payments.domain.model.Payment;
 import com.codeja.master_acdc.payments.domain.model.PaymentStatus;
+import com.codeja.master_acdc.payments.domain.model.PaymentUnavailableReason;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.util.UUID;
@@ -37,6 +38,25 @@ class PaymentPersistenceMapperTest {
       assertThat(payment.status()).isEqualTo(PaymentStatus.REFUNDED);
       assertThat(payment.cancelledBeforeCapture()).isTrue();
       assertThat(payment.charged()).isFalse();
+    }
+  }
+
+  @Test
+  @DisplayName("Un pago no disponible se reconstruye con su motivo")
+  void should_restore_unavailable_payment_when_reason_is_stored() throws Exception {
+    try (ResultSet row = mock(ResultSet.class)) {
+      when(row.getObject("id", UUID.class)).thenReturn(SAGA);
+      when(row.getObject("order_id", UUID.class)).thenReturn(ORDER);
+      when(row.getBigDecimal("total")).thenReturn(new BigDecimal("10.00"));
+      when(row.getString("currency")).thenReturn("EUR");
+      when(row.getString("status")).thenReturn("UNAVAILABLE");
+      when(row.getString("reason")).thenReturn("PAYMENT_CAPACITY_EXCEEDED");
+
+      Payment payment = PaymentPersistenceMapper.toDomain(row);
+
+      assertThat(payment.status()).isEqualTo(PaymentStatus.UNAVAILABLE);
+      assertThat(payment.unavailableReason())
+          .contains(PaymentUnavailableReason.PAYMENT_CAPACITY_EXCEEDED);
     }
   }
 

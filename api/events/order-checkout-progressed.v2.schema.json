@@ -44,7 +44,7 @@
         },
         "reason": {
           "type": "string",
-          "enum": ["INSUFFICIENT_STOCK", "UNKNOWN_PRODUCT", "PAYMENT_DECLINED", "INVENTORY_TIMEOUT", "PAYMENT_TIMEOUT"]
+          "enum": ["INSUFFICIENT_STOCK", "UNKNOWN_PRODUCT", "PAYMENT_DECLINED", "INVENTORY_TIMEOUT", "PAYMENT_TIMEOUT", "PAYMENT_GATEWAY_UNAVAILABLE", "PAYMENT_CAPACITY_EXCEEDED"]
         },
         "compensationStep": {"type": "string", "enum": ["REFUND_PAYMENT", "RELEASE_STOCK"]},
         "deadline": {"type": "string", "format": "date-time"}

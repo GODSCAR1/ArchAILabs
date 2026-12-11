@@ -10,8 +10,8 @@ import org.junit.jupiter.api.Test;
 class PaymentCheckoutSilentIT extends PaymentCheckoutITSupport {
 
   @Test
-  @DisplayName("Sin respuesta permite anular sin llamar a la pasarela")
-  void should_allow_refund_without_gateway_when_capture_has_no_response() {
+  @DisplayName("Un 503 tras los reintentos es incierto y la anulación pasa por la pasarela")
+  void should_compensate_through_gateway_when_capture_keeps_returning_503() {
     UUID saga = UUID.randomUUID();
     UUID order = UUID.randomUUID();
     try (PaymentCheckoutKafkaProbe probe = probe()) {
@@ -22,6 +22,8 @@ class PaymentCheckoutSilentIT extends PaymentCheckoutITSupport {
       awaitCheckoutCommandsConsumed();
 
       assertThat(pendingReplies()).isZero();
+      assertThat(status(saga)).isEqualTo("CAPTURE_UNCERTAIN");
+      assertThat(charged(saga)).isTrue();
       assertSilenceUntilControl(probe, start, partition, saga);
 
       var refundStart = probe.endOffsets(PaymentCheckoutKafkaProbe.REPLIES);
@@ -33,7 +35,7 @@ class PaymentCheckoutSilentIT extends PaymentCheckoutITSupport {
       assertReply(refunded.get(0), "PaymentRefunded", saga);
       assertThat(status(saga)).isEqualTo("REFUNDED");
       assertThat(movements(saga, "CAPTURE")).isZero();
-      assertThat(movements(saga, "REFUND")).isZero();
+      assertThat(movements(saga, "REFUND")).isEqualTo(1);
     }
   }
 
@@ -93,6 +95,7 @@ class PaymentCheckoutSilentIT extends PaymentCheckoutITSupport {
       java.util.Map<org.apache.kafka.common.TopicPartition, Long> start,
       int partition,
       UUID silentSaga) {
+    circuitBreakers.circuitBreaker("paymentGateway").reset();
     UUID control = UUID.randomUUID();
     probe.sendCommand(
         partition,
