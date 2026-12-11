@@ -1,6 +1,5 @@
 package com.codeja.master_acdc.payments.infrastructure.adapters.in.messaging;
 
-import com.codeja.master_acdc.payments.domain.exception.PaymentGatewayInfrastructureException;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -138,7 +137,6 @@ final class KafkaConsumerFailurePolicy {
         || failure instanceof RecoverableDataAccessException
         || failure instanceof DataAccessResourceFailureException
         || failure instanceof CannotCreateTransactionException
-        || failure instanceof PaymentGatewayInfrastructureException
         || hasMongoFamilyName(failure)
         || failure instanceof RetriableException;
   }

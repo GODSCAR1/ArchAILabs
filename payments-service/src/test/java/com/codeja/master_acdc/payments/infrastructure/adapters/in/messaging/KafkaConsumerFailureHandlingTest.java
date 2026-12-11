@@ -4,13 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import com.codeja.master_acdc.payments.domain.exception.PaymentGatewayInfrastructureException;
 import com.codeja.master_acdc.payments.infrastructure.adapters.in.messaging.KafkaConsumerFailurePolicy.RetryKey;
 import com.codeja.master_acdc.payments.infrastructure.config.PaymentCheckoutKafkaConfiguration;
-import io.github.resilience4j.bulkhead.Bulkhead;
-import io.github.resilience4j.bulkhead.BulkheadFullException;
-import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
-import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.kafka.clients.consumer.Consumer;
@@ -31,7 +26,6 @@ import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.listener.FailedRecordProcessor;
 import org.springframework.kafka.support.KafkaUtils;
 import org.springframework.util.backoff.BackOffExecution;
-import org.springframework.web.client.ResourceAccessException;
 
 class KafkaConsumerFailureHandlingTest {
   private static final String GROUP = "payments-checkout";
@@ -259,35 +253,6 @@ class KafkaConsumerFailureHandlingTest {
           case CLOSED -> handling::close;
         };
     ending.run();
-  }
-
-  @Test
-  @DisplayName("Devolución fallida se reintenta como infraestructura")
-  void should_retry_refund_failure_as_infrastructure_when_gateway_rejects() {
-    List<Throwable> gatewayFailures =
-        List.of(
-            new ResourceAccessException(
-                "read timeout", new java.net.http.HttpTimeoutException("read")),
-            CallNotPermittedException.createCallNotPermittedException(
-                CircuitBreaker.ofDefaults("paymentGateway")),
-            BulkheadFullException.createBulkheadFullException(
-                Bulkhead.ofDefaults("paymentGateway")));
-    long[] expectedWaits = {500L, 1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 30_000L, 30_000L};
-
-    for (int attempt = 0; attempt < expectedWaits.length; attempt++) {
-      Exception refundFailure =
-          new PaymentGatewayInfrastructureException(
-              "refund could not reach the payment gateway",
-              gatewayFailures.get(attempt % gatewayFailures.size()));
-
-      assertThat(KafkaConsumerFailurePolicy.classify(refundFailure))
-          .isEqualTo(KafkaConsumerFailurePolicy.Category.INFRASTRUCTURE);
-      handling.failedDelivery(RECORD, refundFailure, attempt + 1);
-      assertThat(handling.takeNextWait())
-          .as("la devolución nunca agota el presupuesto ni va al DLT")
-          .isEqualTo(expectedWaits[attempt])
-          .isNotEqualTo(BackOffExecution.STOP);
-    }
   }
 
   private static RetryKey key(ConsumerRecord<String, String> record) {

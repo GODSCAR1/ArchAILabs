@@ -15,6 +15,7 @@ import com.codeja.master_acdc.payments.infrastructure.adapters.out.gateway.Payme
 import com.codeja.master_acdc.payments.infrastructure.adapters.out.messaging.PaymentRepliesKafkaRelay;
 import com.codeja.master_acdc.payments.infrastructure.adapters.out.persistence.PaymentEventsAdapter;
 import com.codeja.master_acdc.payments.infrastructure.adapters.out.persistence.PaymentRepositoryAdapter;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import java.net.http.HttpClient;
 import java.time.Clock;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -98,6 +99,12 @@ public class PaymentCheckoutConfiguration {
         paymentGateway,
         new TransactionTemplate(manager),
         sagaGate);
+  }
+
+  @Bean
+  PaymentGatewayCircuitBreakerLogger paymentGatewayCircuitBreakerLogger(
+      CircuitBreakerRegistry circuitBreakers) {
+    return new PaymentGatewayCircuitBreakerLogger(circuitBreakers);
   }
 
   @Bean
