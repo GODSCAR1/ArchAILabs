@@ -12,6 +12,7 @@ import com.codeja.master_acdc.identity.domain.port.AccessTokenIssuer;
 import com.codeja.master_acdc.ordering.application.PrepareOrderService;
 import com.codeja.master_acdc.ordering.application.port.OrderDetail;
 import com.codeja.master_acdc.ordering.application.port.PlaceOrderCommand;
+import com.codeja.master_acdc.ordering.domain.model.OrderAmount;
 import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
 import com.codeja.master_acdc.ordering.domain.model.RequestedOrderLine;
 import com.codeja.master_acdc.ordering.domain.port.FindProductNames;
@@ -178,7 +179,8 @@ class CatalogProductNamesAdapterIT extends IntegrationTest {
         new PrepareOrderService(
             prepared -> {
               assertThat(prepared.creation().productNames()).containsEntry(product, "Capturado");
-              return new OrderDetail(UUID.randomUUID(), OrderStatus.PENDING, prepared.lines(), 1);
+              return new OrderDetail(
+                  UUID.randomUUID(), OrderStatus.PENDING, prepared.lines(), 1, false);
             },
             ids -> {
               assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
@@ -186,7 +188,7 @@ class CatalogProductNamesAdapterIT extends IntegrationTest {
             },
             customer -> java.util.Optional.of("Ana"),
             Clock.fixed(Instant.parse("2026-12-01T10:00:00Z"), ZoneOffset.UTC),
-            lines -> java.math.BigDecimal.valueOf(200));
+            lines -> new OrderAmount(java.math.BigDecimal.valueOf(200), false));
     assertThat(
             service
                 .create(

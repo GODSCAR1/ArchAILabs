@@ -38,6 +38,6 @@ public class RefundOrderService implements RefundOrderUseCase {
     if (!pending.isEmpty()) {
       events.publish(pending);
     }
-    return new OrderDetail(order.id(), order.status(), order.lines(), order.version());
+    return new OrderDetail(order.id(), order.status(), order.lines(), order.version(), false);
   }
 }

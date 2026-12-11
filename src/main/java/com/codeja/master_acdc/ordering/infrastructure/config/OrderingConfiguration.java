@@ -45,8 +45,12 @@ import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.C
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.OrderJpaRepository;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.OrderRepositoryAdapter;
 import com.codeja.master_acdc.pricing.domain.model.OrderPricing;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.util.UUID;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -63,6 +67,8 @@ import org.springframework.web.service.registry.ImportHttpServices;
     group = "catalog",
     types = {CatalogClient.class, CatalogProductsClient.class})
 public class OrderingConfiguration {
+  private static final long MAX_KNOWN_PRICES = 10_000;
+
   @Bean
   RestClientHttpServiceGroupConfigurer catalogBearerConfigurer() {
     return groups ->
@@ -89,8 +95,19 @@ public class OrderingConfiguration {
   }
 
   @Bean
-  public OrderAmountCalculator orderAmountCalculator(CatalogClient prices, Clock clock) {
-    return new CatalogOrderAmountCalculator(prices, new OrderPricing(clock, BigDecimal.ZERO));
+  public OrderAmountCalculator orderAmountCalculator(
+      CatalogClient prices,
+      Clock clock,
+      Cache<UUID, CatalogOrderAmountCalculator.CachedPrice> lastKnownPrices,
+      CircuitBreakerRegistry breakers) {
+    return new CatalogOrderAmountCalculator(
+        prices, new OrderPricing(clock, BigDecimal.ZERO), clock, lastKnownPrices, breakers);
+  }
+
+  /** Último precio conocido por producto (fallback de Catálogo); nunca decide stock. */
+  @Bean
+  public Cache<UUID, CatalogOrderAmountCalculator.CachedPrice> lastKnownPrices() {
+    return Caffeine.newBuilder().maximumSize(MAX_KNOWN_PRICES).build();
   }
 
   @Bean

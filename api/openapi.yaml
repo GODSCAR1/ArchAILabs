@@ -621,6 +621,10 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Line"
+        pricesFromCache:
+          type: boolean
+          description: Presente y true solo cuando el importe sale del último precio
+            conocido.
         status:
           type: string
           enum:

@@ -43,7 +43,7 @@ public final class PrepareOrderService implements CreateOrderUseCase {
             .map(line -> new OrderLine(line.productId(), line.quantity()))
             .toList();
     Order.validatePlacement(command.customerId(), lines);
-    var total = amounts.calculate(lines);
+    var amount = amounts.calculate(lines);
     var names =
         products.findByIds(lines.stream().map(OrderLine::productId).toList()).orElse(Map.of());
     var creation =
@@ -51,6 +51,11 @@ public final class PrepareOrderService implements CreateOrderUseCase {
             customers.findById(command.customerId()).orElse(null), names, clock.instant());
     return placement.create(
         new PreparedOrder(
-            command.customerId(), lines, creation, total, Currency.getInstance("COP")));
+            command.customerId(),
+            lines,
+            creation,
+            amount.total(),
+            Currency.getInstance("COP"),
+            amount.pricesFromCache()));
   }
 }

@@ -19,6 +19,7 @@ import com.codeja.master_acdc.ordering.domain.exception.EmptyOrderException;
 import com.codeja.master_acdc.ordering.domain.exception.InvalidOrderException;
 import com.codeja.master_acdc.ordering.domain.exception.InvalidQuantityException;
 import com.codeja.master_acdc.ordering.domain.exception.PaymentPriceUnavailableException;
+import com.codeja.master_acdc.ordering.domain.model.OrderAmount;
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
 import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
 import com.codeja.master_acdc.ordering.domain.model.RequestedOrderLine;
@@ -47,10 +48,10 @@ class PrepareOrderServiceTest {
   @Test
   void should_fix_amount_before_names_when_preparing_order() {
     var lines = List.of(new OrderLine(A, 1), new OrderLine(B, 2));
-    given(amounts.calculate(lines)).willReturn(new BigDecimal("300.00"));
+    given(amounts.calculate(lines)).willReturn(new OrderAmount(new BigDecimal("300.00"), false));
     given(products.findByIds(List.of(A, B))).willReturn(Optional.of(Map.of(A, "Producto")));
     given(customers.findById(CUSTOMER)).willReturn(Optional.of("Cliente"));
-    var expected = new OrderDetail(UUID.randomUUID(), OrderStatus.PENDING, lines, 1);
+    var expected = new OrderDetail(UUID.randomUUID(), OrderStatus.PENDING, lines, 1, false);
     given(placement.create(any())).willReturn(expected);
 
     assertThat(service.create(command())).isEqualTo(expected);
@@ -59,6 +60,7 @@ class PrepareOrderServiceTest {
     assertThat(prepared.customerId()).isEqualTo(CUSTOMER);
     assertThat(prepared.lines()).containsExactlyElementsOf(lines);
     assertThat(prepared.total()).isEqualByComparingTo("300.00");
+    assertThat(prepared.pricesFromCache()).isFalse();
     assertThat(prepared.currency().getCurrencyCode()).isEqualTo("COP");
     assertThat(prepared.creation().customerName()).isEqualTo("Cliente");
     assertThat(prepared.creation().placedAt()).isEqualTo(NOW);
@@ -71,8 +73,19 @@ class PrepareOrderServiceTest {
   }
 
   @Test
+  void should_mark_prices_from_cache_when_catalog_falls_back() {
+    given(amounts.calculate(any())).willReturn(new OrderAmount(new BigDecimal("300.00"), true));
+    given(products.findByIds(any())).willReturn(Optional.empty());
+    given(customers.findById(CUSTOMER)).willReturn(Optional.empty());
+
+    service.create(command());
+
+    assertThat(prepared().pricesFromCache()).isTrue();
+  }
+
+  @Test
   void should_allow_missing_names_when_prices_are_available() {
-    given(amounts.calculate(any())).willReturn(new BigDecimal("300.00"));
+    given(amounts.calculate(any())).willReturn(new OrderAmount(new BigDecimal("300.00"), false));
     given(products.findByIds(any())).willReturn(Optional.empty());
     given(customers.findById(CUSTOMER)).willReturn(Optional.empty());
 

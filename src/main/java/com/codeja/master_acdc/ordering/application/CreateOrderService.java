@@ -32,6 +32,7 @@ public class CreateOrderService implements PlacePreparedOrderUseCase {
     }
     checkout.start(
         new StartCheckoutCommand(order.id(), order.id(), command.total(), command.currency()));
-    return new OrderDetail(order.id(), order.status(), order.lines(), order.version());
+    return new OrderDetail(
+        order.id(), order.status(), order.lines(), order.version(), command.pricesFromCache());
   }
 }

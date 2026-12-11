@@ -85,7 +85,7 @@ class OrderControllerTest {
     given(createOrderUseCase.create(any()))
         .willReturn(
             new OrderDetail(
-                id, OrderStatus.PENDING, List.of(new OrderLine(UUID.fromString(A), 3)), 1));
+                id, OrderStatus.PENDING, List.of(new OrderLine(UUID.fromString(A), 3)), 1, false));
 
     perform(CUSTOMER, lines(line(A, "3")))
         .andExpect(status().isAccepted())
@@ -257,7 +257,8 @@ class OrderControllerTest {
                 UUID.fromString("550e8400-e29b-41d4-a716-446655440000"),
                 OrderStatus.CANCELLED,
                 List.of(new OrderLine(UUID.fromString(A), 3)),
-                2));
+                2,
+                false));
 
     mockMvc
         .perform(

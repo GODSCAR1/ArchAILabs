@@ -107,13 +107,18 @@ class OrderWebMapperTest {
   void should_map_public_fields_when_mapping_order_and_summary() {
     var order =
         new OrderDetail(
-            UUID.randomUUID(), OrderStatus.PAID, List.of(new OrderLine(UUID.randomUUID(), 3)), 3);
+            UUID.randomUUID(),
+            OrderStatus.PAID,
+            List.of(new OrderLine(UUID.randomUUID(), 3)),
+            3,
+            true);
     assertThat(OrderWebMapper.response(order))
         .isEqualTo(
             new OrderResponse(
                 order.id(),
                 OrderStatus.PAID,
-                List.of(new OrderResponse.Line(order.lines().getFirst().productId(), 3))));
+                List.of(new OrderResponse.Line(order.lines().getFirst().productId(), 3)),
+                true));
     assertThat(OrderWebMapper.summary(new OrderSummary(order.id(), null, 1, 3)))
         .isEqualTo(new OrderSummaryResponse(order.id(), null, 1, 3));
   }

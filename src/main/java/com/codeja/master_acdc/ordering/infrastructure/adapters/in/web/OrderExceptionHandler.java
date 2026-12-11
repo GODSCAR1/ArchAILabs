@@ -82,7 +82,7 @@ class OrderExceptionHandler {
   @ExceptionHandler(CatalogUnavailableException.class)
   ResponseEntity<ProblemDetail> handleCatalogUnavailable(CatalogUnavailableException exception) {
     return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-        .header("Retry-After", "1")
+        .header("Retry-After", Integer.toString(exception.retryAfterSeconds()))
         .body(
             problem(HttpStatus.SERVICE_UNAVAILABLE, "catalog-unavailable", exception.getMessage()));
   }

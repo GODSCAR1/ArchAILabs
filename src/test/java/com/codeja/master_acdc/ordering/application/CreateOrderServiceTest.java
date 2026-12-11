@@ -44,6 +44,7 @@ class CreateOrderServiceTest {
     var order = service.create(prepared());
 
     assertThat(order.status()).isEqualTo(OrderStatus.PENDING);
+    assertThat(order.pricesFromCache()).isFalse();
     assertThat(order.lines()).containsExactly(new OrderLine(B, 2), new OrderLine(A, 3));
     var saved = ArgumentCaptor.forClass(Order.class);
     then(orderRepository).should().save(saved.capture());
@@ -91,13 +92,28 @@ class CreateOrderServiceTest {
     verifyNoInteractions(checkout);
   }
 
+  @Test
+  void should_report_prices_from_cache_when_prepared_with_known_prices() {
+    var cached =
+        new PreparedOrder(
+            CUSTOMER,
+            List.of(new OrderLine(B, 2), new OrderLine(A, 3)),
+            CREATION,
+            new BigDecimal("500.00"),
+            Currency.getInstance("COP"),
+            true);
+
+    assertThat(service.create(cached).pricesFromCache()).isTrue();
+  }
+
   private PreparedOrder prepared() {
     return new PreparedOrder(
         CUSTOMER,
         List.of(new OrderLine(B, 2), new OrderLine(A, 3)),
         CREATION,
         new BigDecimal("500.00"),
-        Currency.getInstance("COP"));
+        Currency.getInstance("COP"),
+        false);
   }
 
   private OrderPlaced placedEvent() {

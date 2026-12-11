@@ -22,6 +22,8 @@ import com.codeja.master_acdc.ordering.infrastructure.adapters.in.projection.Leg
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.CheckoutCommandKafkaRelay;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.OutboxKafkaRelay;
 import com.github.tomakehurst.wiremock.client.WireMock;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Arrays;
@@ -132,6 +134,8 @@ public abstract class IntegrationTest {
   @Autowired
   @Qualifier("wiremock") private GenericContainer<?> wiremock;
 
+  @Autowired private CircuitBreakerRegistry circuitBreakers;
+
   @BeforeEach
   void cleanStores() {
     // Ningún evento de un test anterior se proyecta después de vaciar los almacenes. Lab S22: ni
@@ -158,6 +162,8 @@ public abstract class IntegrationTest {
             });
     wiremock().resetToDefaultMappings();
     wiremock().resetRequests();
+    // Lab S25: un circuito abierto por un test (p. ej. "catalog") no se arrastra al siguiente.
+    circuitBreakers.getAllCircuitBreakers().forEach(CircuitBreaker::reset);
   }
 
   private void resetProjectionStores() {
