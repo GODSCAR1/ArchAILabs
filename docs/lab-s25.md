@@ -48,6 +48,26 @@ Carga constante de 2 minutos contra el gateway: 10 VU de catálogo, 2 VU de cons
 - Medición del pool por `pg_stat_activity`, no por Actuator: `/actuator/metrics` exige autenticación
   en los dos servicios.
 
+## Paso 8 — Escenarios de extremo a extremo con Toxiproxy
+
+`CheckoutPaymentsToxiproxyIT` lanza el participante real de Pagos (el JAR hijo) contra la pasarela
+simulada a través de un `ToxiproxyContainer` por test, fuera de la infraestructura común protegida.
+El proxy reenvía al puerto publicado de WireMock (`host.docker.internal`) y el oráculo monetario lee
+el diario de WireMock directo, así que el corte de red no lo rompe. El hijo arranca con el circuito
+evaluable (5 llamadas mínimas, ventana 10, abierto 1 s); retry, bulkhead y timeouts siguen siendo
+los de producción. Ejecutado en el homelab el 2026-12-11
+(`mvnw -B verify -Dit.test=CheckoutPaymentsToxiproxyIT,CheckoutPaymentsParticipantIT,CheckoutFailurePathsIT`):
+**7 tests, 0 fallos**.
+
+| Escenario | Resultado |
+|---|---|
+| Pasarela lenta (latencia de 30 s en el proxy) | La captura termina `CAPTURE_UNCERTAIN` dentro del presupuesto (aserto < 12 s; 25,6 s el test entero, con arranque del hijo y proyección), Pagos no retiene ninguna conexión `idle in transaction` y `GET /api/orders/{id}` responde 200 durante el fallo. |
+| Pasarela caída (proxy cortado) | Los cobros de sondeo abren el circuito (línea `circuit-breaker paymentGateway state CLOSED -> OPEN` en el log del hijo). El checkout siguiente termina `FAILED/PAYMENT_GATEWAY_UNAVAILABLE` en menos de 15 s, con la orden `REJECTED`, el stock liberado y ningún cargo en el oráculo (18,5 s el test entero). |
+| Recuperación (proxy restablecido) | Sin reiniciar el proceso, una captura vuelve a `CAPTURED` tras el plazo de 1 s en abierto (18,8 s el test entero). |
+
+Los tres escenarios corren en `verify-quality.sh --full`; `--fast` no los lanza (necesitan
+Testcontainers y el JAR hijo).
+
 ## Paso 9 — La misma prueba con protección
 
 Misma carga y mismo fallo que en el paso 1 (`bash bench/run-resilience.sh`). Dos ejecuciones:

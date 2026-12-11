@@ -39,9 +39,25 @@ abstract class CheckoutPaymentsSupport extends CheckoutTimeoutSupport {
   }
 
   CheckoutPaymentsParticipant openParticipant() {
-    participant = new CheckoutPaymentsParticipant(Path.of(""), connections());
+    participant =
+        new CheckoutPaymentsParticipant(Path.of(""), connections(), resilienceApplicationJson());
     participant.start();
     return participant;
+  }
+
+  /** URL de llamada del participante; por defecto, la pasarela simulada directa. */
+  protected String paymentGatewayUrl() {
+    return wireMockUrl();
+  }
+
+  /** URL del diario del oráculo: siempre directa, aunque la llamada pase por un proxy. */
+  protected String paymentGatewayJournalUrl() {
+    return wireMockUrl();
+  }
+
+  /** Sobrescritura de resiliencia del JAR hijo; por defecto, la de los guardianes de la SAGA. */
+  protected String resilienceApplicationJson() {
+    return CheckoutPaymentsParticipant.GUARDIANS_RESILIENCE_JSON;
   }
 
   void sendPaymentCommand(String json, UUID saga) {
@@ -67,9 +83,15 @@ abstract class CheckoutPaymentsSupport extends CheckoutTimeoutSupport {
                 + postgres.getMappedPort(5432)
                 + "/"
                 + CheckoutPaymentsParticipant.DATABASE);
-    String wireMockUrl =
-        "http://" + wiremockContainer.getHost() + ":" + wiremockContainer.getMappedPort(8080);
     return new CheckoutPaymentsParticipant.Connections(
-        database, kafka.getBootstrapServers(), wireMockUrl, wireMockUrl);
+        database,
+        kafka.getBootstrapServers(),
+        wireMockUrl(),
+        paymentGatewayUrl(),
+        paymentGatewayJournalUrl());
+  }
+
+  private String wireMockUrl() {
+    return "http://" + wiremockContainer.getHost() + ":" + wiremockContainer.getMappedPort(8080);
   }
 }

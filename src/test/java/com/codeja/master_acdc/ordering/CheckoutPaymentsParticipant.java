@@ -34,6 +34,16 @@ final class CheckoutPaymentsParticipant implements AutoCloseable {
   static final String GROUP = "payments-checkout";
   static final String COMMANDS_TOPIC = "payments.checkout-commands";
   static final int PARTITIONS = 6;
+  // Lab S25: este participante sirve a los guardianes de la SAGA (CheckoutFailurePathsIT), que
+  // repiten a propósito el cobro sin respuesta (40.00) para recorrer el camino de timeout. Con el
+  // circuito real, esa avería sostenida lo abriría y el resto del lote saldría PaymentUnavailable:
+  // otro camino, ya probado en PaymentGatewayResilienceIT. Aquí el circuito no llega a evaluarse
+  // (10 000 llamadas mínimas, muy por encima del lote); retry, bulkhead y timeouts siguen siendo
+  // los de producción. Va por JSON y no por variables de entorno, porque estas pasan las claves de
+  // mapa a minúsculas ("paymentgateway").
+  static final String GUARDIANS_RESILIENCE_JSON =
+      "{\"resilience4j\":{\"circuitbreaker\":{\"instances\":{\"paymentGateway\":"
+          + "{\"minimum-number-of-calls\":10000,\"sliding-window-size\":10000}}}}}";
   private static final String LOOPBACK = InetAddress.getLoopbackAddress().getHostAddress();
   private static final Logger LOG = LoggerFactory.getLogger(CheckoutPaymentsParticipant.class);
   private static final Duration STARTUP = Duration.ofSeconds(90);
@@ -42,10 +52,15 @@ final class CheckoutPaymentsParticipant implements AutoCloseable {
   record Database(String adminUrl, String adminUser, String adminPassword, String urlForOwner) {}
 
   record Connections(
-      Database database, String bootstrapServers, String orderingUrl, String paymentGatewayUrl) {}
+      Database database,
+      String bootstrapServers,
+      String orderingUrl,
+      String paymentGatewayUrl,
+      String paymentGatewayJournalUrl) {}
 
   private final Path repositoryRoot;
   private final Connections connections;
+  private final String resilienceJson;
   private final Path log = Path.of("target", "payments-checkout-it-" + UUID.randomUUID() + ".log");
   private final int port = freePort();
   private Process process;
@@ -53,8 +68,13 @@ final class CheckoutPaymentsParticipant implements AutoCloseable {
   private boolean closed;
 
   CheckoutPaymentsParticipant(Path repositoryRoot, Connections connections) {
+    this(repositoryRoot, connections, GUARDIANS_RESILIENCE_JSON);
+  }
+
+  CheckoutPaymentsParticipant(Path repositoryRoot, Connections connections, String resilienceJson) {
     this.repositoryRoot = repositoryRoot;
     this.connections = connections;
+    this.resilienceJson = resilienceJson;
   }
 
   void start() {
@@ -92,6 +112,24 @@ final class CheckoutPaymentsParticipant implements AutoCloseable {
     return ledger.ledger(sagas);
   }
 
+  /** Conexiones de Pagos retenidas en transacción: una llamada remota dentro del cobro las deja. */
+  long idleInTransaction() {
+    Long idle =
+        observer()
+            .queryForObject(
+                """
+                select count(*) from pg_stat_activity
+                where datname = ? and state = 'idle in transaction'
+                """,
+                Long.class,
+                DATABASE);
+    return idle == null ? 0 : idle;
+  }
+
+  Path log() {
+    return log;
+  }
+
   boolean isClosed() {
     return closed && process != null && !process.isAlive();
   }
@@ -120,17 +158,7 @@ final class CheckoutPaymentsParticipant implements AutoCloseable {
     environment.put("SERVER_ADDRESS", LOOPBACK);
     environment.put("SERVER_PORT", Integer.toString(port));
     environment.put("PAYMENTS_CHECKOUT_RELAY_ENABLED", "true");
-    // Lab S25: este participante sirve a los guardianes de la SAGA (CheckoutFailurePathsIT), que
-    // repiten a propósito el cobro sin respuesta (40.00) para recorrer el camino de timeout. Con el
-    // circuito real, esa avería sostenida lo abriría y el resto del lote saldría
-    // PaymentUnavailable: otro camino, ya probado en PaymentGatewayResilienceIT. Aquí el circuito
-    // no llega a evaluarse (10 000 llamadas mínimas, muy por encima del lote); retry, bulkhead y
-    // timeouts siguen siendo los de producción. Va por JSON y no por variables de entorno, porque
-    // estas pasan las claves de mapa a minúsculas ("paymentgateway").
-    environment.put(
-        "SPRING_APPLICATION_JSON",
-        "{\"resilience4j\":{\"circuitbreaker\":{\"instances\":{\"paymentGateway\":"
-            + "{\"minimum-number-of-calls\":10000,\"sliding-window-size\":10000}}}}}");
+    environment.put("SPRING_APPLICATION_JSON", resilienceJson);
     builder.redirectErrorStream(true);
     try {
       Files.createDirectories(log.getParent());
@@ -240,7 +268,7 @@ final class CheckoutPaymentsParticipant implements AutoCloseable {
   }
 
   private WireMock gateway() {
-    URI url = URI.create(connections.paymentGatewayUrl());
+    URI url = URI.create(connections.paymentGatewayJournalUrl());
     return new WireMock(url.getHost(), url.getPort());
   }
 
