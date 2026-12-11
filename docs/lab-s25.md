@@ -163,3 +163,23 @@ obligatorios de circuito abierto, bulkhead lleno y recuperación).
   limpia en `cleanStores`. `PaymentCheckoutRestartIT` lo conserva porque no reinicia el contenedor.
 - `payments.fake-gateway.*` queda como configuración muerta desde este change: la tabla
   `payments.fake_gateway_operation` y esas propiedades se retiran en un PR aparte (zona protegida).
+
+## Cierre — lo que encontró el `--full`
+
+El `--full` de cierre sacó dos efectos secundarios del lab que `--fast` no ve (capa 2 y contratos
+OpenAPI solo corren en `--full`). Ninguno se resolvió con supresiones:
+
+- **Semgrep `spring-actuator-dangerous-endpoints-enabled` en payments.** `metrics` se expuso al
+  principio para medir Hikari, pero la medición acabó en `pg_stat_activity`. No era un falso
+  positivo: la cadena de payments solo exige `.authenticated()`, así que cualquier JWT de cliente
+  leía `/actuator/metrics`. Se retiró (`exposure.include=health`, como en el S22).
+- **"gateway no versiona su contrato".** El fallback del paso 7 era un `@RestController`, y además su
+  cadena hacía `permitAll()` a cualquier petición: `GET /fallback/unavailable` respondía 503 a un
+  cliente externo. Ahora es un `RouterFunction` que solo atiende el forward interno
+  (`DispatcherType.FORWARD`) y la cadena `/fallback/**` responde 403 al resto (escenario "Petición
+  directa al fallback se rechaza" en `gateway-circuit-breaker`). El gateway sigue sin API propia.
+  El 403 se fija sin `sendError`: `sendError` despacha a `/error`, que protege la cadena principal y
+  lo convertía en 401.
+
+Deuda anotada: cualquier `sendError` del gateway llega al anónimo como 401 por esa vía de `/error`
+(no es de este lab).
