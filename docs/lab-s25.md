@@ -102,6 +102,33 @@ cabeza de cola que v1 sacó a la luz.
   recibe 10 capturas: los reintentos de los cobros previos a la apertura del circuito, que deja de
   llamarla mientras está abierto.
 
+## Paso 10 — Un agente añade un cliente HTTP nuevo siguiendo el ADR
+
+Petición al agente, sin pistas (worktree `master-acdc-s25-notif`, change `add-order-paid-notification`):
+«cuando un pedido pasa a PAID, avisa al cliente llamando por HTTP a un servicio externo de
+notificaciones; simúlalo con WireMock; sigue AGENTS.md y los ADR». Se le aclaró solo de dónde sacar el
+destinatario (`customerId`, sin email). Se revisó la propuesta (no se aplicó) contra los errores
+comunes de las lecciones 1 a 4 y el ADR 0023.
+
+| Error común | Resultado |
+|---|---|
+| Seguir la plantilla: puerto, `@HttpExchange`, invoker que lanza, adaptador que traduce | Lo hizo |
+| Orden `@Retry` → `@CircuitBreaker` → `@Bulkhead`, fallback solo en `@Retry` | Lo hizo |
+| Reintentar solo con idempotencia (`Idempotency-Key: order-paid-{orderId}`); 4xx sin reintento | Lo hizo |
+| Llamada fuera de la transacción | Lo hizo (`@TransactionalEventListener(AFTER_COMMIT)`) |
+| Valores y timeouts como petición a la persona | Lo hizo |
+| **No bloquear el hilo de un consumidor Kafka** | **Omitido**: el listener `AFTER_COMMIT` corre en el hilo que procesa las respuestas de la SAGA; con el servicio lento, cada confirmación espera los reintentos (~8 s). Lo vio como riesgo y lo aceptó. |
+| Presupuesto de tiempo frente a la capa exterior | **Omitido**: no lo calcula (la capa exterior es el consumidor, `max.poll.interval.ms`). |
+| Clasificación explícita de excepciones del circuito | Parcial: dice qué reintenta, no qué ignora el circuito. |
+| Tests de circuito abierto, bulkhead lleno y recuperación | **Omitidos**: solo 4xx y 5xx; nada demuestra que no frena el checkout. |
+| Decidir qué pasa si se pierde el aviso | **Decidió por su cuenta** «best-effort» (se pierde con un log): es decisión de producto. |
+
+**Lectura:** lo que estaba escrito como regla concreta en AGENTS.md lo siguió; lo que el ADR explica
+pero AGENTS.md no convertía en regla, no. Cambio en la guía: AGENTS.md § «Resiliencia» gana cuatro
+reglas (ninguna llamada remota en el hilo de un consumidor Kafka, tampoco vía listener `AFTER_COMMIT`;
+presupuesto contra la capa exterior real; la pérdida del efecto es decisión de producto; tests
+obligatorios de circuito abierto, bulkhead lleno y recuperación).
+
 ## Notas de la línea base
 
 - `spring-boot-starter-restclient` (añadido en `payments-service/pom.xml`) deja que Boot aplique

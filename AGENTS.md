@@ -387,7 +387,10 @@ Lee el ADR antes de añadir o tocar un cliente HTTP. Errores comunes que no debe
 - **`slow-call-duration-threshold` < read-timeout por intento**, o el circuito nunca verá llamadas lentas. Presupuesto: intentos × (connect + read) + esperas < plazo de la capa exterior. Cada capa exterior espera más que el peor caso de la interior.
 - **Un timeout es «no lo sé», nunca «no se cobró/no se hizo»**: solo un rechazo antes de enviar la petición (circuito abierto, bulkhead lleno, conexión rechazada) permite responder «seguro que no».
 - **La llamada remota nunca dentro de una transacción de base de datos.**
-- **Un consumidor Kafka no reintenta en bucle un fallo de una dependencia externa**: con un hilo por partición bloquearía a los mensajes de detrás. Confirma sin responder y deja que la SAGA reenvíe.
+- **Ninguna llamada remota en el hilo de un consumidor Kafka**, ni directa ni a través de un `@EventListener`/`@TransactionalEventListener(AFTER_COMMIT)` disparado mientras se procesa un mensaje (corren en el mismo hilo). Con un hilo por partición, cada reintento bloquea a los mensajes de detrás (bloqueo en cabeza de cola, paso 9 del lab S25). Si el efecto remoto nace de un mensaje: outbox + relay/consumidor propio, o ejecutor acotado con su propio bulkhead; y un fallo pasajero se confirma sin responder y lo reenvía la SAGA, nunca un bucle de reintentos en el consumidor.
+- **El presupuesto se calcula contra la capa exterior real**: si la llamada nace de un consumidor Kafka, esa capa es el consumidor (`max.poll.interval.ms`, plazos de la SAGA), no solo el cliente HTTP.
+- **Qué pasa si se pierde el efecto** (best-effort, outbox, reintento durable) es una decisión de producto: propónla y pregúntala, no la decidas.
+- Tests obligatorios de la cadena: transitorio, caída con **circuito abierto**, **bulkhead lleno**, lentitud dentro del presupuesto, **recuperación** tras `wait-duration-in-open-state` y 4xx repetido sin abrir el circuito.
 - Valores en `application*` derivados de una medida (anótala en el ADR); nunca los cambies para que pase un test. 503 con ProblemDetail y `Retry-After` entero ≥ 1.
 - Prueba la cadena con WireMock (transitorio, caída, lentitud, recuperación, 4xx repetido, concurrencia con `CountDownLatch`) y con esperas cortas en el perfil de test, sin `Thread.sleep`.
 
