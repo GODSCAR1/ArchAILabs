@@ -32,6 +32,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Properties;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
@@ -138,14 +139,45 @@ class PaymentCheckoutConfigurationTest {
   @Test
   @DisplayName("Devolución fallida queda en REFUNDING sin responder")
   void should_leave_payment_refunding_without_reply_when_gateway_refund_fails() {
+    AbsorbedRefund absorbed = refundWithGatewayFailure();
+
+    assertThat(absorbed.detail().status()).isEqualTo(PaymentStatus.REFUNDING);
+    verify(absorbed.manager(), times(1)).commit(absorbed.status());
+    verify(absorbed.events(), never()).publish(any());
+  }
+
+  @Test
+  @DisplayName("Devolución absorbida registra el aviso")
+  void should_warn_with_saga_and_cause_when_gateway_refund_is_absorbed() {
+    AbsorbedRefund absorbed = refundWithGatewayFailure();
+
+    assertThat(absorbed.logs())
+        .filteredOn(event -> event.getLevel() == Level.WARN)
+        .singleElement()
+        .satisfies(
+            event -> {
+              assertThat(event.getFormattedMessage()).contains(SAGA.toString());
+              assertThat(event.getThrowableProxy().getClassName())
+                  .isEqualTo(absorbed.failure().getClass().getName());
+            });
+  }
+
+  private record AbsorbedRefund(
+      PaymentDetail detail,
+      PublishPaymentEvents events,
+      PlatformTransactionManager manager,
+      TransactionStatus status,
+      List<ILoggingEvent> logs,
+      HttpServerErrorException failure) {}
+
+  private AbsorbedRefund refundWithGatewayFailure() {
     PaymentRepository payments = mock(PaymentRepository.class);
     PaymentGateway gateway = mock(PaymentGateway.class);
     PublishPaymentEvents events = mock(PublishPaymentEvents.class);
     PlatformTransactionManager manager = mock(PlatformTransactionManager.class);
     TransactionStatus status = mock(TransactionStatus.class);
     when(manager.getTransaction(any())).thenReturn(status);
-    Payment charged = chargedPayment();
-    when(payments.saveWithLock(any())).thenReturn(charged);
+    when(payments.saveWithLock(any())).thenReturn(chargedPayment());
     HttpServerErrorException gatewayFailure = serverError();
     doThrow(gatewayFailure).when(gateway).refund(SAGA, new BigDecimal("10.00"), "EUR");
     RefundPaymentUseCase refund = refundUseCase(payments, gateway, events, manager);
@@ -153,30 +185,17 @@ class PaymentCheckoutConfigurationTest {
     ListAppender<ILoggingEvent> capture = new ListAppender<>();
     capture.start();
     logger.addAppender(capture);
-
-    PaymentDetail detail;
     try {
-      detail = refund.refund(new RefundPaymentCommand(SAGA, ORDER));
+      PaymentDetail detail = refund.refund(new RefundPaymentCommand(SAGA, ORDER));
+      return new AbsorbedRefund(
+          detail, events, manager, status, List.copyOf(capture.list), gatewayFailure);
     } finally {
       logger.detachAppender(capture);
     }
-
-    assertThat(detail.status()).isEqualTo(PaymentStatus.REFUNDING);
-    verify(manager, times(1)).commit(status);
-    verify(events, never()).publish(any());
-    assertThat(capture.list)
-        .filteredOn(event -> event.getLevel() == Level.WARN)
-        .singleElement()
-        .satisfies(
-            event -> {
-              assertThat(event.getFormattedMessage()).contains(SAGA.toString());
-              assertThat(event.getThrowableProxy().getClassName())
-                  .isEqualTo(gatewayFailure.getClass().getName());
-            });
   }
 
   @Test
-  @DisplayName("Una devolución rechazada con 4xx no se absorbe")
+  @DisplayName("Devolución rechazada con 4xx no se absorbe")
   void should_propagate_when_gateway_refund_returns_client_error() {
     PaymentRepository payments = mock(PaymentRepository.class);
     PaymentGateway gateway = mock(PaymentGateway.class);
