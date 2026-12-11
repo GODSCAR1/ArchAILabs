@@ -120,6 +120,17 @@ final class CheckoutPaymentsParticipant implements AutoCloseable {
     environment.put("SERVER_ADDRESS", LOOPBACK);
     environment.put("SERVER_PORT", Integer.toString(port));
     environment.put("PAYMENTS_CHECKOUT_RELAY_ENABLED", "true");
+    // Lab S25: este participante sirve a los guardianes de la SAGA (CheckoutFailurePathsIT), que
+    // repiten a propósito el cobro sin respuesta (40.00) para recorrer el camino de timeout. Con el
+    // circuito real, esa avería sostenida lo abriría y el resto del lote saldría
+    // PaymentUnavailable: otro camino, ya probado en PaymentGatewayResilienceIT. Aquí el circuito
+    // no llega a evaluarse (10 000 llamadas mínimas, muy por encima del lote); retry, bulkhead y
+    // timeouts siguen siendo los de producción. Va por JSON y no por variables de entorno, porque
+    // estas pasan las claves de mapa a minúsculas ("paymentgateway").
+    environment.put(
+        "SPRING_APPLICATION_JSON",
+        "{\"resilience4j\":{\"circuitbreaker\":{\"instances\":{\"paymentGateway\":"
+            + "{\"minimum-number-of-calls\":10000,\"sliding-window-size\":10000}}}}}");
     builder.redirectErrorStream(true);
     try {
       Files.createDirectories(log.getParent());

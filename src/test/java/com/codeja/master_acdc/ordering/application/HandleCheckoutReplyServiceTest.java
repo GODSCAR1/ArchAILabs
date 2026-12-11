@@ -58,7 +58,7 @@ class HandleCheckoutReplyServiceTest {
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("replies")
-  @DisplayName("Seis respuestas válidas alcanzan el coordinador")
+  @DisplayName("Ocho respuestas válidas alcanzan el coordinador")
   void should_apply_each_reply_when_it_is_valid(
       String name,
       CheckoutSaga saga,
@@ -183,6 +183,13 @@ class HandleCheckoutReplyServiceTest {
             "cobro rechazado",
             reserved(),
             new CheckoutReply.PaymentDeclined(SAGA),
+            CheckoutState.RELEASING_STOCK,
+            List.of(new CheckoutCommand.ReleaseStock(SAGA, ORDER))),
+        Arguments.of(
+            "pago no cobrado por pasarela no disponible",
+            reserved(),
+            new CheckoutReply.PaymentUnavailable(
+                SAGA, CheckoutFailureReason.PAYMENT_GATEWAY_UNAVAILABLE),
             CheckoutState.RELEASING_STOCK,
             List.of(new CheckoutCommand.ReleaseStock(SAGA, ORDER))),
         Arguments.of(

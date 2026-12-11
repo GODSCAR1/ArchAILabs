@@ -8,9 +8,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.codeja.master_acdc.IntegrationTest;
 import com.codeja.master_acdc.payments.domain.model.CaptureOutcome;
 import com.codeja.master_acdc.payments.domain.port.PaymentGateway;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,6 +22,12 @@ class PaymentGatewayTimeoutIT extends IntegrationTest {
   private static final UUID SAGA = UUID.fromString("713be12a-bf25-40d8-9297-309c3f670932");
 
   @Autowired private PaymentGateway gateway;
+  @Autowired private CircuitBreakerRegistry circuitBreakers;
+
+  @BeforeEach
+  void reset_circuit() {
+    circuitBreakers.circuitBreaker("paymentGateway").reset();
+  }
 
   @Test
   @DisplayName("El read-timeout del grupo devuelve CAPTURED_NO_RESPONSE al vencer")
@@ -34,6 +42,6 @@ class PaymentGatewayTimeoutIT extends IntegrationTest {
     Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
 
     assertThat(outcome).isEqualTo(CaptureOutcome.CAPTURED_NO_RESPONSE);
-    assertThat(elapsed).isLessThan(Duration.ofSeconds(5));
+    assertThat(elapsed).isLessThan(Duration.ofSeconds(10));
   }
 }

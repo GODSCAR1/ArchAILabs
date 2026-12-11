@@ -68,6 +68,8 @@ final class CheckoutReplyKafkaMapper {
       case STOCK_REJECTED -> new CheckoutReply.StockRejected(sagaId, reason(payload));
       case "PaymentCaptured" -> new CheckoutReply.PaymentCaptured(sagaId);
       case "PaymentDeclined" -> new CheckoutReply.PaymentDeclined(sagaId);
+      case "PaymentUnavailable" ->
+          new CheckoutReply.PaymentUnavailable(sagaId, unavailableReason(payload));
       case "PaymentRefunded" -> new CheckoutReply.PaymentRefunded(sagaId);
       case "StockReleased" -> new CheckoutReply.StockReleased(sagaId);
       case "InvoiceIssued" -> new CheckoutReply.InvoiceIssued(sagaId);
@@ -87,6 +89,22 @@ final class CheckoutReplyKafkaMapper {
       case "INSUFFICIENT_STOCK" -> CheckoutFailureReason.INSUFFICIENT_STOCK;
       case "UNKNOWN_PRODUCT" -> CheckoutFailureReason.UNKNOWN_PRODUCT;
       case "RESERVATION_CANCELLED" -> CheckoutFailureReason.INVENTORY_TIMEOUT;
+      default -> throw reject("reason");
+    };
+  }
+
+  private static CheckoutFailureReason unavailableReason(
+      CheckoutReplyMessage.@Nullable Payload payload) {
+    if (payload == null) {
+      throw reject("reason");
+    }
+    String reason = payload.reason();
+    if (reason == null) {
+      throw reject("reason");
+    }
+    return switch (reason) {
+      case "PAYMENT_GATEWAY_UNAVAILABLE" -> CheckoutFailureReason.PAYMENT_GATEWAY_UNAVAILABLE;
+      case "PAYMENT_CAPACITY_EXCEEDED" -> CheckoutFailureReason.PAYMENT_CAPACITY_EXCEEDED;
       default -> throw reject("reason");
     };
   }

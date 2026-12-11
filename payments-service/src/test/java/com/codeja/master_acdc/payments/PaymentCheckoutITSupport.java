@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.codeja.master_acdc.IntegrationTest;
 import com.codeja.master_acdc.payments.infrastructure.adapters.out.messaging.PaymentRepliesKafkaRelay;
 import com.github.tomakehurst.wiremock.stubbing.ServeEvent;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import java.io.File;
 import java.math.BigDecimal;
 import java.nio.file.Files;
@@ -35,9 +36,11 @@ abstract class PaymentCheckoutITSupport extends IntegrationTest {
   @Autowired protected KafkaContainer kafka;
   @Autowired protected JdbcTemplate jdbc;
   @Autowired protected PaymentRepliesKafkaRelay relay;
+  @Autowired protected CircuitBreakerRegistry circuitBreakers;
 
   @BeforeEach
   void load_payment_gateway_stubs() {
+    circuitBreakers.circuitBreaker("paymentGateway").reset();
     wiremock().loadMappingsFrom(gatewayRoot());
   }
 

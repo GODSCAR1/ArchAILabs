@@ -7,11 +7,11 @@ Fijar un lenguaje de mensajes versionados entre el coordinador del checkout y su
 
 ### Requirement: Diez mensajes remotos con contratos autónomos
 
-Los cuatro comandos y las seis respuestas de checkout SHALL tener un esquema JSON Schema draft 2020-12 autónomo y un ejemplo por tipo en `api/events/`, según la sección «Comandos y respuestas del checkout» de `docs/events.md`. Los esquemas SHALL admitir campos adicionales y mantener requeridos, tipos y nulabilidad al evolucionar. Los comandos locales SHALL no tener contrato de transporte.
+Los cuatro comandos y las siete respuestas de checkout SHALL tener un esquema JSON Schema draft 2020-12 autónomo y un ejemplo por tipo en `api/events/`, según la sección «Comandos y respuestas del checkout» de `docs/events.md`. Los esquemas SHALL admitir campos adicionales y mantener requeridos, tipos y nulabilidad al evolucionar. Los comandos locales SHALL no tener contrato de transporte.
 
 #### Scenario: Diez tipos remotos tienen esquema y ejemplo
 - **WHEN** se inspeccionan los contratos del checkout
-- **THEN** existen pares v1 para ReserveStock, ReleaseStock, CapturePayment, RefundPayment, StockReserved, StockRejected, PaymentCaptured, PaymentDeclined, PaymentRefunded y StockReleased
+- **THEN** existen pares v1 para ReserveStock, ReleaseStock, CapturePayment, RefundPayment, StockReserved, StockRejected, PaymentCaptured, PaymentDeclined, PaymentUnavailable, PaymentRefunded y StockReleased
 - **AND** cada esquema es autónomo, fija su tipo y versión y admite campos adicionales
 - **AND** ConfirmOrder, RejectOrder y AlertCompensationStuck no tienen contrato remoto
 
@@ -30,7 +30,7 @@ Cada mensaje SHALL requerir `eventId` UUID, `type`, `version` igual a 1, `occurr
 
 ### Requirement: Cuerpos mínimos de comandos y respuestas
 
-ReserveStock SHALL incluir líneas no vacías con `productId` UUID y `quantity` entera positiva, sin productos repetidos. CapturePayment SHALL incluir total y moneda. StockRejected SHALL incluir uno de INSUFFICIENT_STOCK, UNKNOWN_PRODUCT o RESERVATION_CANCELLED. Los demás tipos SHALL tener un ejemplo con `payload` vacío, sin exigir datos adicionales ni incluir información personal.
+ReserveStock SHALL incluir líneas no vacías con `productId` UUID y `quantity` entera positiva, sin productos repetidos. CapturePayment SHALL incluir total y moneda. StockRejected SHALL incluir uno de INSUFFICIENT_STOCK, UNKNOWN_PRODUCT o RESERVATION_CANCELLED. PaymentUnavailable SHALL incluir uno de PAYMENT_GATEWAY_UNAVAILABLE o PAYMENT_CAPACITY_EXCEEDED. Los demás tipos SHALL tener un ejemplo con `payload` vacío, sin exigir datos adicionales ni incluir información personal.
 
 #### Scenario: Reserva conserva productos y cantidades válidas
 - **WHEN** se valida el ejemplo ReserveStock
@@ -38,7 +38,7 @@ ReserveStock SHALL incluir líneas no vacías con `productId` UUID y `quantity` 
 - **AND** no contiene nombres ni datos personales
 
 #### Scenario: Líneas y motivo incompatibles se rechazan
-- **WHEN** una reserva carece de líneas válidas, repite producto o StockRejected tiene un motivo fuera de sus tres valores
+- **WHEN** una reserva carece de líneas válidas, repite producto, StockRejected tiene un motivo fuera de sus tres valores o PaymentUnavailable tiene un motivo fuera de sus dos valores
 - **THEN** el esquema o la comprobación contractual complementaria rechaza el mensaje
 
 ### Requirement: Importe de captura compatible con la confirmación
@@ -125,3 +125,12 @@ Facturación SHALL declarar `billing.checkout-commands` y su DLT, consumir con `
 - **THEN** no se avanza su offset hasta conservarlo con clave, contenido recuperable, partición y cabeceras de origen
 - **AND** veneno no tiene reintentos; infraestructura se reintenta sin agotamiento con espera acotada a 30 s, e inesperadas tienen tres reintentos sin que infraestructura reinicie su presupuesto
 - **AND** el comando rechazado no cambia factura, pedido, stock ni dinero y no produce respuesta de negocio
+
+### Requirement: Respuesta de pago no disponible con motivo
+
+La respuesta de pago no disponible SHALL llevar en su payload el motivo por el que no se cobró: pasarela no disponible o capacidad excedida. SHALL usar el sobre v1 de respuestas con sagaId como clave, sin orderId ni datos personales, y admitir campos adicionales.
+
+#### Scenario: Pago no disponible conserva motivo y correlación
+- **WHEN** se valida el ejemplo de respuesta de pago no disponible
+- **THEN** contiene sobre v1, sagaId como clave y el motivo en el payload
+- **AND** no contiene orderId, importes ni datos personales

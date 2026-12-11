@@ -58,7 +58,9 @@
             "UNKNOWN_PRODUCT",
             "PAYMENT_DECLINED",
             "INVENTORY_TIMEOUT",
-            "PAYMENT_TIMEOUT"
+            "PAYMENT_TIMEOUT",
+            "PAYMENT_GATEWAY_UNAVAILABLE",
+            "PAYMENT_CAPACITY_EXCEEDED"
           ]
         },
         "compensationStep": {"type": "string", "enum": ["REFUND_PAYMENT", "RELEASE_STOCK"]},

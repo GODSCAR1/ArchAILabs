@@ -17,7 +17,7 @@ class CheckoutReplyKafkaMapperTest {
   private static final String AT = "2026-12-05T10:15:30Z";
 
   @Test
-  @DisplayName("Seis respuestas válidas alcanzan el coordinador")
+  @DisplayName("Siete respuestas válidas alcanzan el coordinador")
   void should_map_every_reply_when_message_is_valid() {
     assertThat(CheckoutReplyKafkaMapper.toReply(SAGA.toString(), builder("StockReserved").build()))
         .isEqualTo(new CheckoutReply.StockReserved(SAGA));
@@ -27,6 +27,20 @@ class CheckoutReplyKafkaMapperTest {
     assertThat(
             CheckoutReplyKafkaMapper.toReply(SAGA.toString(), builder("PaymentDeclined").build()))
         .isEqualTo(new CheckoutReply.PaymentDeclined(SAGA));
+    assertThat(
+            CheckoutReplyKafkaMapper.toReply(
+                SAGA.toString(),
+                builder("PaymentUnavailable").payload("PAYMENT_GATEWAY_UNAVAILABLE").build()))
+        .isEqualTo(
+            new CheckoutReply.PaymentUnavailable(
+                SAGA, CheckoutFailureReason.PAYMENT_GATEWAY_UNAVAILABLE));
+    assertThat(
+            CheckoutReplyKafkaMapper.toReply(
+                SAGA.toString(),
+                builder("PaymentUnavailable").payload("PAYMENT_CAPACITY_EXCEEDED").build()))
+        .isEqualTo(
+            new CheckoutReply.PaymentUnavailable(
+                SAGA, CheckoutFailureReason.PAYMENT_CAPACITY_EXCEEDED));
     assertThat(
             CheckoutReplyKafkaMapper.toReply(SAGA.toString(), builder("PaymentRefunded").build()))
         .isEqualTo(new CheckoutReply.PaymentRefunded(SAGA));
@@ -75,6 +89,8 @@ class CheckoutReplyKafkaMapperTest {
     reject(builder("StockReserved").noPayload());
     reject(builder("StockRejected").noPayload());
     reject(builder("StockRejected").payload("OTHER"));
+    reject(builder("PaymentUnavailable").noPayload());
+    reject(builder("PaymentUnavailable").payload("PAYMENT_DECLINED"));
   }
 
   @Test

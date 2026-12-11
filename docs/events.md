@@ -82,8 +82,9 @@ En las transiciones, `fromStatus` admite los seis estados actuales de `OrderStat
 `OrderConfirmed` añade `fixedAmount`, decimal no negativo con hasta dos decimales y diecisiete
 dígitos enteros. `OrderRejected` añade `sagaId` y `reason` dentro de `payload`, no en la raíz: es un
 evento del pedido y su clave de topic sigue siendo `orderId`. `reason` vale `INSUFFICIENT_STOCK`,
-`UNKNOWN_PRODUCT`, `PAYMENT_DECLINED`, `INVENTORY_TIMEOUT` o `PAYMENT_TIMEOUT`; `RESERVATION_CANCELLED`
-no pertenece a este vocabulario.
+`UNKNOWN_PRODUCT`, `PAYMENT_DECLINED`, `INVENTORY_TIMEOUT`, `PAYMENT_TIMEOUT`,
+`PAYMENT_GATEWAY_UNAVAILABLE` o `PAYMENT_CAPACITY_EXCEEDED`; `RESERVATION_CANCELLED` no pertenece a
+este vocabulario.
 
 ## Datos personales
 
@@ -336,6 +337,7 @@ identidad de mensaje y la misma saga.
 | StockReleased | `stock-released.v1` | respuesta de Inventario | `ninguno` |
 | PaymentCaptured | `payment-captured.v1` | respuesta de Pagos | `ninguno` |
 | PaymentDeclined | `payment-declined.v1` | respuesta de Pagos | `ninguno` |
+| PaymentUnavailable | `payment-unavailable.v1` | respuesta de Pagos | `reason` |
 | PaymentRefunded | `payment-refunded.v1` | respuesta de Pagos | `ninguno` |
 
 Cada base tiene `<base>.schema.json` y `<base>.example.json`; todos los esquemas admiten campos
@@ -348,7 +350,7 @@ adicionales en el sobre, el payload y las líneas. Todos los campos definidos so
 | `quantity` | entero entre 1 y 2147483647 |
 | `total` | número entre 0 y 99999999999999999.99 con `multipleOf` 0.01 |
 | `currency` | string con patrón `^[A-Z]{3}$` |
-| `reason` | enum `INSUFFICIENT_STOCK`, `UNKNOWN_PRODUCT`, `RESERVATION_CANCELLED` |
+| `reason` | `StockRejected`: enum `INSUFFICIENT_STOCK`, `UNKNOWN_PRODUCT`, `RESERVATION_CANCELLED`; `PaymentUnavailable`: enum `PAYMENT_GATEWAY_UNAVAILABLE`, `PAYMENT_CAPACITY_EXCEEDED` |
 
 La unicidad por `productId` no la expresa `uniqueItems` (el mismo producto con distinta cantidad no
 se detecta): la comprueba el test de contrato y la exige la frontera productora. `total` usa el
@@ -441,7 +443,9 @@ Pagos consume CapturePayment y RefundPayment con el grupo `payments-checkout` y 
 respuestas desde `payments.checkout_reply_outbox`, con clave `sagaId`. PaymentDeclined también
 significa «no se cobró porque ya estaba anulado» cuando CapturePayment llega tras una anulación; no
 introduce un motivo nuevo. Un resultado sin respuesta conserva el estado incierto, confirma el
-consumo y no publica respuesta de captura. RefundPayment responde siempre, también sin cobro o al
+consumo y no publica respuesta de captura. `PaymentUnavailable` responde cuando la pasarela no se
+llegó a llamar (circuito abierto o capacidad excedida) y lleva en `payload.reason` cuál de los dos
+fue; el pago no se cobró. RefundPayment responde siempre, también sin cobro o al
 repetirse; si no hubo cobro no llama a la pasarela. Los reenvíos del relay conservan `eventId` y
 `occurredAt`; una nueva respuesta encolada puede tener otra identidad.
 

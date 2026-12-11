@@ -11,6 +11,7 @@ import com.codeja.master_acdc.payments.infrastructure.adapters.in.messaging.Paym
 import com.codeja.master_acdc.payments.infrastructure.adapters.in.scheduler.ScheduledPaymentRepliesRelay;
 import com.codeja.master_acdc.payments.infrastructure.adapters.out.gateway.PaymentGatewayAdapter;
 import com.codeja.master_acdc.payments.infrastructure.adapters.out.gateway.PaymentGatewayClient;
+import com.codeja.master_acdc.payments.infrastructure.adapters.out.gateway.PaymentGatewayInvoker;
 import com.codeja.master_acdc.payments.infrastructure.adapters.out.messaging.PaymentRepliesKafkaRelay;
 import com.codeja.master_acdc.payments.infrastructure.adapters.out.persistence.PaymentEventsAdapter;
 import com.codeja.master_acdc.payments.infrastructure.adapters.out.persistence.PaymentRepositoryAdapter;
@@ -34,6 +35,8 @@ import org.springframework.web.service.registry.ImportHttpServices;
 @EnableScheduling
 @ImportHttpServices(group = "payment-gateway", types = PaymentGatewayClient.class)
 public class PaymentCheckoutConfiguration {
+  private final SagaGate sagaGate = new SagaGate();
+
   // WireMock 3 no lee el cuerpo de un POST con upgrade h2c; se fuerza HTTP/1.1 sin perder los
   // timeouts que Boot aplica con spring.http.serviceclient.payment-gateway.*.
   @Bean
@@ -55,8 +58,13 @@ public class PaymentCheckoutConfiguration {
   }
 
   @Bean
-  PaymentGateway paymentGateway(PaymentGatewayClient client) {
-    return new PaymentGatewayAdapter(client);
+  PaymentGatewayInvoker paymentGatewayInvoker(PaymentGatewayClient client) {
+    return new PaymentGatewayInvoker(client);
+  }
+
+  @Bean
+  PaymentGateway paymentGateway(PaymentGatewayInvoker invoker) {
+    return new PaymentGatewayAdapter(invoker);
   }
 
   @Bean
@@ -72,9 +80,10 @@ public class PaymentCheckoutConfiguration {
       Clock paymentsClock,
       PlatformTransactionManager manager) {
     return new TransactionalCapturePayment(
-        new CapturePaymentService(
-            paymentRepository, paymentGateway, publishPaymentEvents, paymentsClock),
-        new TransactionTemplate(manager));
+        new CapturePaymentService(paymentRepository, publishPaymentEvents, paymentsClock),
+        paymentGateway,
+        new TransactionTemplate(manager),
+        sagaGate);
   }
 
   @Bean
@@ -85,9 +94,10 @@ public class PaymentCheckoutConfiguration {
       Clock paymentsClock,
       PlatformTransactionManager manager) {
     return new TransactionalRefundPayment(
-        new RefundPaymentService(
-            paymentRepository, paymentGateway, publishPaymentEvents, paymentsClock),
-        new TransactionTemplate(manager));
+        new RefundPaymentService(paymentRepository, publishPaymentEvents, paymentsClock),
+        paymentGateway,
+        new TransactionTemplate(manager),
+        sagaGate);
   }
 
   @Bean

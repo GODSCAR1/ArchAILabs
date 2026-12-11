@@ -2,6 +2,7 @@ package com.codeja.master_acdc.payments.infrastructure.adapters.in.messaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.codeja.master_acdc.payments.domain.exception.PaymentGatewayInfrastructureException;
 import com.codeja.master_acdc.payments.infrastructure.adapters.in.messaging.KafkaConsumerFailurePolicy.Category;
 import com.codeja.master_acdc.payments.infrastructure.adapters.in.messaging.KafkaConsumerFailurePolicy.Decision;
 import com.codeja.master_acdc.payments.infrastructure.adapters.in.messaging.KafkaConsumerFailurePolicy.RetryKey;
@@ -32,8 +33,8 @@ class KafkaConsumerFailurePolicyTest {
   private final KafkaConsumerFailurePolicy policy = new KafkaConsumerFailurePolicy();
 
   @Test
-  @DisplayName("Las siete familias de infraestructura se reconocen por toda la cadena causal")
-  void should_classify_as_infrastructure_when_cause_is_any_of_the_seven_families() {
+  @DisplayName("Las ocho familias de infraestructura se reconocen por toda la cadena causal")
+  void should_classify_as_infrastructure_when_cause_is_any_of_the_eight_families() {
     assertThat(classify(new CannotAcquireLockException("lock"))).isEqualTo(Category.INFRASTRUCTURE);
     assertThat(classify(new RecoverableDataAccessException("recoverable")))
         .isEqualTo(Category.INFRASTRUCTURE);
@@ -44,6 +45,11 @@ class KafkaConsumerFailurePolicyTest {
     assertThat(classify(new MongoSocketOpenException("socket"))).isEqualTo(Category.INFRASTRUCTURE);
     assertThat(classify(new MongoTimeoutException("timeout"))).isEqualTo(Category.INFRASTRUCTURE);
     assertThat(classify(new NotLeaderOrFollowerException("kafka")))
+        .isEqualTo(Category.INFRASTRUCTURE);
+    assertThat(
+            classify(
+                new PaymentGatewayInfrastructureException(
+                    "refund", new IllegalStateException("gateway"))))
         .isEqualTo(Category.INFRASTRUCTURE);
   }
 

@@ -59,7 +59,9 @@ final class OrderSupportEventMapper {
           "UNKNOWN_PRODUCT",
           "PAYMENT_DECLINED",
           "INVENTORY_TIMEOUT",
-          "PAYMENT_TIMEOUT");
+          "PAYMENT_TIMEOUT",
+          "PAYMENT_GATEWAY_UNAVAILABLE",
+          "PAYMENT_CAPACITY_EXCEEDED");
   private static final Set<String> COMPENSATIONS = Set.of("REFUND_PAYMENT", "RELEASE_STOCK");
 
   private OrderSupportEventMapper() {}

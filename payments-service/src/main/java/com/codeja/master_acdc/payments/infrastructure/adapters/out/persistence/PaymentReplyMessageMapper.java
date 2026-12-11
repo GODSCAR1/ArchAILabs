@@ -4,6 +4,7 @@ import com.codeja.master_acdc.payments.domain.event.PaymentCaptured;
 import com.codeja.master_acdc.payments.domain.event.PaymentDeclined;
 import com.codeja.master_acdc.payments.domain.event.PaymentEvent;
 import com.codeja.master_acdc.payments.domain.event.PaymentRefunded;
+import com.codeja.master_acdc.payments.domain.event.PaymentUnavailable;
 import java.util.UUID;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -20,6 +21,7 @@ final class PaymentReplyMessageMapper {
           case PaymentCaptured ignored -> "PaymentCaptured";
           case PaymentDeclined ignored -> "PaymentDeclined";
           case PaymentRefunded ignored -> "PaymentRefunded";
+          case PaymentUnavailable ignored -> "PaymentUnavailable";
         };
     ObjectNode message =
         JSON.createObjectNode()
@@ -28,7 +30,10 @@ final class PaymentReplyMessageMapper {
             .put("version", 1)
             .put("occurredAt", event.occurredAt().toString())
             .put("sagaId", event.sagaId().toString());
-    message.putObject("payload");
+    ObjectNode payload = message.putObject("payload");
+    if (event instanceof PaymentUnavailable unavailable) {
+      payload.put("reason", unavailable.reason().name());
+    }
     return message;
   }
 }

@@ -5,13 +5,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.codeja.master_acdc.payments.application.port.PaymentDetail;
 import com.codeja.master_acdc.payments.application.port.RefundPaymentCommand;
+import com.codeja.master_acdc.payments.application.port.RefundStart;
 import com.codeja.master_acdc.payments.domain.event.PaymentEvent;
 import com.codeja.master_acdc.payments.domain.event.PaymentRefunded;
 import com.codeja.master_acdc.payments.domain.exception.PaymentConflictException;
 import com.codeja.master_acdc.payments.domain.model.CaptureOutcome;
 import com.codeja.master_acdc.payments.domain.model.Payment;
 import com.codeja.master_acdc.payments.domain.model.PaymentStatus;
-import com.codeja.master_acdc.payments.domain.port.PaymentGateway;
 import com.codeja.master_acdc.payments.domain.port.PaymentRepository;
 import com.codeja.master_acdc.payments.domain.port.PublishPaymentEvents;
 import java.math.BigDecimal;
@@ -35,22 +35,38 @@ class RefundPaymentServiceTest {
   private static final BigDecimal TOTAL = new BigDecimal("10.00");
 
   private final InMemoryPayments payments = new InMemoryPayments();
-  private final FakeGateway gateway = new FakeGateway();
   private final RecordingEvents events = new RecordingEvents();
-  private final RefundPaymentService service =
-      new RefundPaymentService(payments, gateway, events, CLOCK);
+  private final RefundPaymentService service = new RefundPaymentService(payments, events, CLOCK);
 
   @Test
-  @DisplayName("Compensación normal anula el cobro")
-  void should_refund_gateway_and_publish_refunded_when_payment_was_captured() {
+  @DisplayName("Compensación normal anula el cobro en dos tramos")
+  void should_mark_refunding_and_publish_refunded_when_payment_was_captured() {
     payments.store(captured());
 
-    PaymentDetail detail = service.refund(command(ORDER));
+    RefundStart start = service.start(command(ORDER));
 
-    assertThat(gateway.refunds).isEqualTo(1);
-    assertThat(gateway.refundedTotal).isEqualByComparingTo(TOTAL);
-    assertThat(gateway.refundedCurrency).isEqualTo("EUR");
+    assertThat(start.needsGateway()).isTrue();
+    assertThat(start.total()).isEqualByComparingTo(TOTAL);
+    assertThat(start.currency()).isEqualTo("EUR");
+    assertThat(start.detail().status()).isEqualTo(PaymentStatus.REFUNDING);
+    assertThat(events.published).isEmpty();
+
+    PaymentDetail detail = service.complete(command(ORDER));
+
     assertThat(detail.status()).isEqualTo(PaymentStatus.REFUNDED);
+    assertThat(events.published).containsExactly(new PaymentRefunded(SAGA, NOW));
+  }
+
+  @Test
+  @DisplayName("Un reenvío retoma la devolución en curso con la misma clave")
+  void should_resume_refunding_when_command_repeats() {
+    payments.store(captured());
+    service.start(command(ORDER));
+
+    RefundStart repeated = service.start(command(ORDER));
+    service.complete(command(ORDER));
+
+    assertThat(repeated.needsGateway()).isTrue();
     assertThat(events.published).containsExactly(new PaymentRefunded(SAGA, NOW));
   }
 
@@ -58,12 +74,13 @@ class RefundPaymentServiceTest {
   @DisplayName("Compensación duplicada responde sin otra anulación")
   void should_refund_only_once_when_refund_repeats() {
     payments.store(captured());
-    service.refund(command(ORDER));
+    service.start(command(ORDER));
+    service.complete(command(ORDER));
     events.published.clear();
 
-    service.refund(command(ORDER));
+    RefundStart repeated = service.start(command(ORDER));
 
-    assertThat(gateway.refunds).isEqualTo(1);
+    assertThat(repeated.needsGateway()).isFalse();
     assertThat(events.published).containsExactly(new PaymentRefunded(SAGA, NOW));
   }
 
@@ -75,20 +92,35 @@ class RefundPaymentServiceTest {
     declined.pullEvents();
     payments.store(declined);
 
-    service.refund(command(ORDER));
+    RefundStart start = service.start(command(ORDER));
 
-    assertThat(gateway.refunds).isZero();
+    assertThat(start.needsGateway()).isFalse();
+    assertThat(events.published).containsExactly(new PaymentRefunded(SAGA, NOW));
+  }
+
+  @Test
+  @DisplayName("Anulación de un pago no disponible no llama a la pasarela")
+  void should_publish_refunded_without_gateway_when_payment_was_unavailable() {
+    Payment unavailable = Payment.place(SAGA, ORDER, TOTAL, "EUR");
+    unavailable.recordCapture(CaptureOutcome.GATEWAY_UNAVAILABLE, NOW.minusSeconds(1));
+    unavailable.pullEvents();
+    payments.store(unavailable);
+
+    RefundStart start = service.start(command(ORDER));
+
+    assertThat(start.needsGateway()).isFalse();
+    assertThat(payments.stored.get(SAGA).status()).isEqualTo(PaymentStatus.REFUNDED);
+    assertThat(payments.stored.get(SAGA).unavailableReason()).isEmpty();
     assertThat(events.published).containsExactly(new PaymentRefunded(SAGA, NOW));
   }
 
   @Test
   @DisplayName("Compensación antes de la acción deja una marca")
   void should_publish_refunded_without_gateway_when_payment_does_not_exist() {
-    PaymentDetail detail = service.refund(command(ORDER));
+    RefundStart start = service.start(command(ORDER));
 
     Payment payment = payments.stored.get(SAGA);
-    assertThat(gateway.refunds).isZero();
-    assertThat(detail.status()).isEqualTo(PaymentStatus.REFUNDED);
+    assertThat(start.needsGateway()).isFalse();
     assertThat(payment.cancelledBeforeCapture()).isTrue();
     assertThat(payment.total()).isEmpty();
     assertThat(payment.status()).isEqualTo(PaymentStatus.REFUNDED);
@@ -102,10 +134,10 @@ class RefundPaymentServiceTest {
     uncertain.recordCapture(CaptureOutcome.CAPTURED_NO_RESPONSE, NOW.minusSeconds(1));
     payments.store(uncertain);
 
-    service.refund(command(ORDER));
+    RefundStart start = service.start(command(ORDER));
 
-    assertThat(gateway.refunds).isEqualTo(1);
-    assertThat(events.published).containsExactly(new PaymentRefunded(SAGA, NOW));
+    assertThat(start.needsGateway()).isTrue();
+    assertThat(start.total()).isEqualByComparingTo("40.00");
   }
 
   @Test
@@ -115,9 +147,9 @@ class RefundPaymentServiceTest {
     uncertain.recordCapture(CaptureOutcome.NO_RESPONSE, NOW.minusSeconds(1));
     payments.store(uncertain);
 
-    service.refund(command(ORDER));
+    RefundStart start = service.start(command(ORDER));
 
-    assertThat(gateway.refunds).isZero();
+    assertThat(start.needsGateway()).isFalse();
     assertThat(events.published).containsExactly(new PaymentRefunded(SAGA, NOW));
   }
 
@@ -127,9 +159,8 @@ class RefundPaymentServiceTest {
     payments.store(captured());
     events.published.clear();
 
-    assertThatThrownBy(() -> service.refund(command(OTHER_ORDER)))
+    assertThatThrownBy(() -> service.start(command(OTHER_ORDER)))
         .isInstanceOf(PaymentConflictException.class);
-    assertThat(gateway.refunds).isZero();
     assertThat(events.published).isEmpty();
     assertThat(payments.stored.get(SAGA).status()).isEqualTo(PaymentStatus.CAPTURED);
   }
@@ -143,24 +174,6 @@ class RefundPaymentServiceTest {
 
   private static RefundPaymentCommand command(UUID orderId) {
     return new RefundPaymentCommand(SAGA, orderId);
-  }
-
-  private static final class FakeGateway implements PaymentGateway {
-    private int refunds;
-    private BigDecimal refundedTotal;
-    private String refundedCurrency;
-
-    @Override
-    public CaptureOutcome capture(UUID sagaId, BigDecimal total, String currency) {
-      return CaptureOutcome.APPROVED;
-    }
-
-    @Override
-    public void refund(UUID sagaId, BigDecimal total, String currency) {
-      refunds++;
-      refundedTotal = total;
-      refundedCurrency = currency;
-    }
   }
 
   private static final class RecordingEvents implements PublishPaymentEvents {

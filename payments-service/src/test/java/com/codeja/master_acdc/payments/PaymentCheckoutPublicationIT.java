@@ -107,7 +107,7 @@ class PaymentCheckoutPublicationIT extends PaymentCheckoutITSupport {
 
   @Test
   @DisplayName("Fallo de persistencia revierte pago y respuesta")
-  void should_rollback_capture_and_reply_when_outbox_fails() {
+  void should_rollback_capture_result_and_reply_when_outbox_fails() {
     UUID saga = UUID.randomUUID();
     try (PaymentCheckoutKafkaProbe probe = probe()) {
       var dltStart = probe.endOffsets(PaymentCheckoutKafkaProbe.DLT);
@@ -117,8 +117,7 @@ class PaymentCheckoutPublicationIT extends PaymentCheckoutITSupport {
       var dlt = probe.read(PaymentCheckoutKafkaProbe.DLT, dltStart, 1);
 
       assertThat(dlt).hasSize(1);
-      assertThat(count("select count(*) from payments.checkout_payment where id = ?", saga))
-          .isZero();
+      assertThat(status(saga)).isEqualTo("CAPTURING");
       assertThat(movements(saga, "CAPTURE"))
           .as("el cargo externo no se revierte con la transacción")
           .isEqualTo(1);
@@ -144,7 +143,7 @@ class PaymentCheckoutPublicationIT extends PaymentCheckoutITSupport {
       var dlt = probe.read(PaymentCheckoutKafkaProbe.DLT, dltStart, 1);
 
       assertThat(dlt).hasSize(1);
-      assertThat(status(saga)).isEqualTo("CAPTURED");
+      assertThat(status(saga)).isEqualTo("REFUNDING");
       assertThat(movements(saga, "REFUND"))
           .as("la devolución externa no se revierte con la transacción")
           .isEqualTo(1);

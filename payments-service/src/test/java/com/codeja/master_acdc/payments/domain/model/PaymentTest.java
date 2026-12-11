@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.codeja.master_acdc.payments.domain.event.PaymentCaptured;
 import com.codeja.master_acdc.payments.domain.event.PaymentDeclined;
 import com.codeja.master_acdc.payments.domain.event.PaymentRefunded;
+import com.codeja.master_acdc.payments.domain.event.PaymentUnavailable;
 import com.codeja.master_acdc.payments.domain.exception.InvalidPaymentException;
 import com.codeja.master_acdc.payments.domain.exception.PaymentConflictException;
 import java.math.BigDecimal;
@@ -256,6 +257,92 @@ class PaymentTest {
         .isInstanceOf(InvalidPaymentException.class);
     assertThatThrownBy(() -> Payment.place(SAGA, ORDER, null, "EUR"))
         .isInstanceOf(InvalidPaymentException.class);
+  }
+
+  @Test
+  @DisplayName("La captura en curso se retoma sin otro movimiento")
+  void should_mark_capturing_when_capture_starts() {
+    Payment payment = Payment.place(SAGA, ORDER, TOTAL, "EUR");
+
+    assertThat(payment.startCapture()).isTrue();
+    assertThat(payment.status()).isEqualTo(PaymentStatus.CAPTURING);
+    assertThat(payment.needsGatewayCapture()).isTrue();
+    assertThat(payment.startCapture()).isTrue();
+    assertThat(payment.pullEvents()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("Pasarela no disponible no cobra y conserva el motivo")
+  void should_emit_unavailable_without_charge_when_gateway_is_unavailable() {
+    Payment payment = Payment.place(SAGA, ORDER, TOTAL, "EUR");
+    payment.startCapture();
+
+    payment.recordCapture(CaptureOutcome.GATEWAY_UNAVAILABLE, NOW);
+
+    assertThat(payment.status()).isEqualTo(PaymentStatus.UNAVAILABLE);
+    assertThat(payment.charged()).isFalse();
+    assertThat(payment.unavailableReason())
+        .contains(PaymentUnavailableReason.PAYMENT_GATEWAY_UNAVAILABLE);
+    assertThat(payment.pullEvents())
+        .containsExactly(
+            new PaymentUnavailable(
+                SAGA, PaymentUnavailableReason.PAYMENT_GATEWAY_UNAVAILABLE, NOW));
+  }
+
+  @Test
+  @DisplayName("Capacidad excedida no cobra y conserva su motivo")
+  void should_emit_unavailable_with_capacity_reason_when_capacity_is_exceeded() {
+    Payment payment = Payment.place(SAGA, ORDER, TOTAL, "EUR");
+    payment.startCapture();
+
+    payment.recordCapture(CaptureOutcome.CAPACITY_EXCEEDED, NOW);
+
+    assertThat(payment.status()).isEqualTo(PaymentStatus.UNAVAILABLE);
+    assertThat(payment.unavailableReason())
+        .contains(PaymentUnavailableReason.PAYMENT_CAPACITY_EXCEEDED);
+  }
+
+  @Test
+  @DisplayName("La captura indisponible duplicada conserva el motivo")
+  void should_repeat_unavailable_with_its_reason_when_capture_repeats() {
+    Payment payment = Payment.place(SAGA, ORDER, TOTAL, "EUR");
+    payment.startCapture();
+    payment.recordCapture(CaptureOutcome.GATEWAY_UNAVAILABLE, NOW);
+    payment.pullEvents();
+
+    payment.repeatCapture(NOW.plusSeconds(1));
+
+    assertThat(payment.pullEvents())
+        .containsExactly(
+            new PaymentUnavailable(
+                SAGA, PaymentUnavailableReason.PAYMENT_GATEWAY_UNAVAILABLE, NOW.plusSeconds(1)));
+  }
+
+  @Test
+  @DisplayName("La anulación de un pago no disponible no pide pasarela y limpia el motivo")
+  void should_refund_without_gateway_and_clear_reason_when_payment_was_unavailable() {
+    Payment payment = Payment.place(SAGA, ORDER, TOTAL, "EUR");
+    payment.startCapture();
+    payment.recordCapture(CaptureOutcome.CAPACITY_EXCEEDED, NOW);
+    payment.pullEvents();
+
+    assertThat(payment.startRefund()).isFalse();
+    payment.refund(ORDER, NOW.plusSeconds(1));
+
+    assertThat(payment.status()).isEqualTo(PaymentStatus.REFUNDED);
+    assertThat(payment.unavailableReason()).isEmpty();
+    assertThat(payment.cancelledBeforeCapture()).isTrue();
+  }
+
+  @Test
+  @DisplayName("La devolución de un cobro se fija en curso y se retoma")
+  void should_mark_refunding_when_a_charge_must_be_returned() {
+    Payment payment = Payment.place(SAGA, ORDER, TOTAL, "EUR");
+    payment.recordCapture(CaptureOutcome.APPROVED, NOW);
+
+    assertThat(payment.startRefund()).isTrue();
+    assertThat(payment.status()).isEqualTo(PaymentStatus.REFUNDING);
+    assertThat(payment.startRefund()).isTrue();
   }
 
   @Test

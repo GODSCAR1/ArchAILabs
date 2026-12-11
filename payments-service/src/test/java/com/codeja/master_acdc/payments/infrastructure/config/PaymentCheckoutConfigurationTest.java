@@ -77,7 +77,7 @@ class PaymentCheckoutConfigurationTest {
   }
 
   @Test
-  @DisplayName("Los casos de uso abren una transacción local por comando")
+  @DisplayName("Los casos de uso abren una transacción por tramo alrededor de la pasarela")
   void should_open_a_transaction_when_use_cases_run() {
     PaymentCheckoutConfiguration configuration = new PaymentCheckoutConfiguration();
     PaymentRepository payments = mock(PaymentRepository.class);
@@ -94,7 +94,7 @@ class PaymentCheckoutConfigurationTest {
 
     capture.capture(new CapturePaymentCommand(SAGA, ORDER, new BigDecimal("10.00"), "EUR"));
 
-    verify(manager).commit(status);
+    verify(manager, times(2)).commit(status);
     assertThat(captured.status()).isEqualTo(PaymentStatus.CAPTURED);
     Payment refunded = Payment.place(SAGA, ORDER, new BigDecimal("10.00"), "EUR");
     refunded.recordCapture(CaptureOutcome.APPROVED, CLOCK.instant());
@@ -105,7 +105,7 @@ class PaymentCheckoutConfigurationTest {
 
     refund.refund(new RefundPaymentCommand(SAGA, ORDER));
 
-    verify(manager, times(2)).commit(status);
+    verify(manager, times(4)).commit(status);
     assertThat(configuration.paymentCheckoutListener(capture, refund)).isNotNull();
     assertThat(configuration.scheduledPaymentRepliesRelay(mock(PaymentRepliesKafkaRelay.class)))
         .isNotNull();
