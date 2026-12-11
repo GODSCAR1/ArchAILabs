@@ -17,4 +17,4 @@
 ## 4. Verificación
 
 - [x] 4.1 Confirmar en ordering que el reenvío por `refund-timeout` existe y funciona sin cambios de código: `CheckoutSaga.on(CheckoutTimeout)` reenvía `RefundPayment` vía `retryCompensation(REFUND_PAYMENT, ...)` y los escenarios «Reintento de anulación de cobro» y «Anulación de cobro agota reintentos» de `checkout-saga` siguen en verde.
-- [ ] 4.2 Ejecutar `bash ./verify-quality.sh --fast` en la raíz y, en payments-service, los IT tocados con `bash ./mvnw -B verify -Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=<Clase>`; corregir las causas de cualquier violación de ArchUnit, Checkstyle, SpotBugs o PMD que introduzca el cambio.
+- [x] 4.2 Ejecutar `bash ./verify-quality.sh --fast` en la raíz y, en payments-service, los IT tocados con `bash ./mvnw -B verify -Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=<Clase>`; corregir las causas de cualquier violación de ArchUnit, Checkstyle, SpotBugs o PMD que introduzca el cambio.
