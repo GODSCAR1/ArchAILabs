@@ -2,6 +2,7 @@ package com.codeja.master_acdc.gateway;
 
 import static org.springframework.cloud.gateway.server.mvc.filter.BeforeFilterFunctions.uri;
 import static org.springframework.cloud.gateway.server.mvc.filter.Bucket4jFilterFunctions.rateLimit;
+import static org.springframework.cloud.gateway.server.mvc.filter.CircuitBreakerFilterFunctions.circuitBreaker;
 import static org.springframework.cloud.gateway.server.mvc.handler.GatewayRouterFunctions.route;
 import static org.springframework.cloud.gateway.server.mvc.handler.HandlerFunctions.http;
 import static org.springframework.web.servlet.function.RequestPredicates.POST;
@@ -27,6 +28,14 @@ import org.springframework.web.servlet.function.ServerResponse;
 
 @Configuration
 class GatewayRoutes {
+  // Lab S25 (ADR 0023): las rutas de ordering comparten su circuito. El filtro va DESPUÉS del rate
+  // limiter: un 429 se decide antes y nunca llega al circuito.
+  private static final String ORDERING_CIRCUIT = "ordering";
+  private static final URI FALLBACK = URI.create("forward:/fallback/unavailable");
+  // El cupo se repone entero al final de cada minuto (refillIntervally): como mucho hay que esperar
+  // un periodo completo, así que Retry-After es el periodo y no 1 s.
+  private static final Duration LIMIT_PERIOD = Duration.ofMinutes(1);
+
   @Bean
   AsyncProxyManager<String> gatewayBuckets() {
     return new CaffeineProxyManager<String>(Caffeine.newBuilder(), Duration.ofMinutes(2)).asAsync();
@@ -44,11 +53,12 @@ class GatewayRoutes {
                 rateLimit(
                     config -> {
                       config.setCapacity(capacity);
-                      config.setPeriod(Duration.ofMinutes(1));
+                      config.setPeriod(LIMIT_PERIOD);
                       config.setConfigurationBuilder(ignored -> intervalBucket(capacity));
                       config.setKeyResolver(
                           request -> orderKey(request.servletRequest().getUserPrincipal()));
                     })))
+        .filter(circuitBreaker(ORDERING_CIRCUIT, FALLBACK))
         .build();
   }
 
@@ -64,11 +74,12 @@ class GatewayRoutes {
                 rateLimit(
                     config -> {
                       config.setCapacity(capacity);
-                      config.setPeriod(Duration.ofMinutes(1));
+                      config.setPeriod(LIMIT_PERIOD);
                       config.setConfigurationBuilder(ignored -> intervalBucket(capacity));
                       config.setKeyResolver(
                           request -> "login:" + request.servletRequest().getRemoteAddr());
                     })))
+        .filter(circuitBreaker(ORDERING_CIRCUIT, FALLBACK))
         .build();
   }
 
@@ -77,16 +88,14 @@ class GatewayRoutes {
     return route("auth")
         .route(path("/api/auth/**").and(POST("/api/auth/login").negate()), http())
         .before(uri(ordering))
+        .filter(circuitBreaker(ORDERING_CIRCUIT, FALLBACK))
         .build();
   }
 
   static BucketConfiguration intervalBucket(long capacity) {
     return BucketConfiguration.builder()
         .addLimit(
-            Bandwidth.builder()
-                .capacity(capacity)
-                .refillIntervally(capacity, Duration.ofMinutes(1))
-                .build())
+            Bandwidth.builder().capacity(capacity).refillIntervally(capacity, LIMIT_PERIOD).build())
         .build();
   }
 
@@ -115,6 +124,7 @@ class GatewayRoutes {
       problem.setType(URI.create("https://api.master-acdc.dev/problems/too-many-requests"));
       problem.setInstance(URI.create(request.path()));
       return ServerResponse.status(HttpStatus.TOO_MANY_REQUESTS)
+          .header("Retry-After", Long.toString(LIMIT_PERIOD.toSeconds()))
           .contentType(MediaType.APPLICATION_PROBLEM_JSON)
           .body(problem);
     };

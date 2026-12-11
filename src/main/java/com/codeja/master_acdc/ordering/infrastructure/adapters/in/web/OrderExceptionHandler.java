@@ -54,6 +54,18 @@ class OrderExceptionHandler {
                 exception.getMessage()));
   }
 
+  @ExceptionHandler(CheckoutCapacityExceededException.class)
+  ResponseEntity<ProblemDetail> handleCheckoutCapacityExceeded(
+      CheckoutCapacityExceededException exception) {
+    return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+        .header("Retry-After", "1")
+        .body(
+            problem(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "checkout-capacity-exceeded",
+                exception.getMessage()));
+  }
+
   @ExceptionHandler(CatalogCallFailedException.class)
   ProblemDetail handleCatalogCallFailed(CatalogCallFailedException exception) {
     return problem(HttpStatus.INTERNAL_SERVER_ERROR, "catalog-call-failed", exception.getMessage());
