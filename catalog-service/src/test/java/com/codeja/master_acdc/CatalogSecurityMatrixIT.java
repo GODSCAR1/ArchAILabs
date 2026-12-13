@@ -119,10 +119,13 @@ class CatalogSecurityMatrixIT extends IntegrationTest {
     var before = snapshot();
     var result = mvc.perform(request).andExpect(status().is(code));
     if (code >= 400) {
-      String type = PROBLEMS + (code == 401 ? "unauthorized" : "forbidden");
-      result
-          .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-          .andExpect(jsonPath("$.type").value(type));
+      // Lab S26: Actuator ya no está en el puerto principal; su 404 no es un problema de la API.
+      if (endpoint != Endpoint.HEALTH) {
+        String type = PROBLEMS + (code == 401 ? "unauthorized" : "forbidden");
+        result
+            .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+            .andExpect(jsonPath("$.type").value(type));
+      }
       assertThat(snapshot()).isEqualTo(before);
     }
   }

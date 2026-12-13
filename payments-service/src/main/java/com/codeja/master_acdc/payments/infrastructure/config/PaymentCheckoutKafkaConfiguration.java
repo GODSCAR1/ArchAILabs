@@ -91,14 +91,20 @@ public class PaymentCheckoutKafkaConfiguration {
             connectionDetails.getBootstrapServers(), observations));
   }
 
+  @Bean
+  KafkaTelemetry kafkaTelemetry(ObservationRegistry observations, MeterRegistry meters) {
+    return new KafkaTelemetry(observations, meters);
+  }
+
   @Bean(CONTAINER_FACTORY)
   ConcurrentKafkaListenerContainerFactory<String, JsonNode> paymentsCheckoutContainerFactory(
       KafkaProperties properties,
       KafkaConnectionDetails connectionDetails,
       DefaultErrorHandler paymentsCheckoutErrorHandler,
       KafkaConsumerFailureHandling handling,
-      ObservationRegistry observations,
-      MeterRegistry meterRegistry) {
+      KafkaTelemetry telemetry) {
+    ObservationRegistry observations = telemetry.observations();
+    MeterRegistry meterRegistry = telemetry.meters();
     JsonMapper mapper =
         JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
     Map<String, Object> config = new HashMap<>(properties.buildConsumerProperties());
@@ -129,4 +135,6 @@ public class PaymentCheckoutKafkaConfiguration {
   private static JacksonJsonDeserializer<JsonNode> jsonDeserializer(JsonMapper mapper) {
     return new JacksonJsonDeserializer<>(JsonNode.class, mapper, false);
   }
+
+  record KafkaTelemetry(ObservationRegistry observations, MeterRegistry meters) {}
 }

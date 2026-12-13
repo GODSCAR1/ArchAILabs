@@ -34,7 +34,7 @@ La preparación protegida llega fusionada desde lab/s26: dependencias (`spring-b
 ## 6. Integración y cierre del apply
 
 - [x] 6.1 Crear `CheckoutDistributedTraceIT` reutilizando soporte común y participante real de Pagos. Verificar «Compra completa conserva una sola traza» sin depender de Jaeger/Loki: HTTP 202 y un único traceId a través de gateway → ordering → catalog → reserva y respuestas → payments → WireMock de pasarela → respuesta → PAID → factura; comprobar también estado, stock y factura. No sustituir el consumidor ni el productor por mocks.
-- [ ] 6.2 Ejecutar todos los IT de ordering e identity, más los IT afectados de inventory, billing, catalog-service, payments-service y gateway, secuencialmente con `scripts/remote-run.sh`. Verificación: informes Failsafe de cada proyecto, incluidos los tests nuevos y las regresiones enumeradas. Si el homelab falla, detenerse sin ejecutar en local ni desactivar tests.
+- [x] 6.2 Ejecutar todos los IT de ordering e identity, más los IT afectados de inventory, billing, catalog-service, payments-service y gateway, secuencialmente con `scripts/remote-run.sh`. Verificación: informes Failsafe de cada proyecto, incluidos los tests nuevos y las regresiones enumeradas. Si el homelab falla, detenerse sin ejecutar en local ni desactivar tests.
 - [x] 6.3 Ejecutar formato, `graphify update .` tras cambios de código y `bash ./verify-quality.sh --fast` con timeout mínimo de 600 s; verificar también `openspec validate distributed-tracing --strict`. Registrar resultados reales y bloqueos, comprobar que los tests ArchUnit existentes siguen en verde y que no se editaron los archivos excluidos. No archivar ni sincronizar specs.
 
 ## Workflow follow-up

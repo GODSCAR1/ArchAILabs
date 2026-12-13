@@ -3,6 +3,7 @@ package com.codeja.master_acdc.payments.infrastructure.config;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.codeja.master_acdc.payments.infrastructure.adapters.in.messaging.KafkaConsumerFailureHandling;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.micrometer.observation.ObservationRegistry;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -27,7 +28,8 @@ class KafkaTracingConfigurationTest {
                       .paymentsCheckoutErrorHandler(
                           handling, () -> List.of("localhost:9092"), observations),
                   handling,
-                  observations);
+                  new PaymentCheckoutKafkaConfiguration.KafkaTelemetry(
+                      observations, new SimpleMeterRegistry()));
 
       assertThat(factory.getContainerProperties().getObservationRegistry()).isSameAs(observations);
       assertThat(factory.getContainerProperties().isObservationEnabled()).isTrue();

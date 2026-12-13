@@ -75,6 +75,7 @@ class PaymentCheckoutKafkaConfigurationTest {
             "paymentRepliesProducerFactory",
             "paymentsCheckoutFailureHandling",
             "paymentsCheckoutErrorHandler",
+            "kafkaTelemetry",
             "paymentsCheckoutContainerFactory");
   }
 
@@ -109,8 +110,8 @@ class PaymentCheckoutKafkaConfigurationTest {
               configuration.paymentsCheckoutErrorHandler(
                   handling, connectionDetails, ObservationRegistry.NOOP),
               handling,
-              ObservationRegistry.NOOP,
-              new SimpleMeterRegistry());
+              new PaymentCheckoutKafkaConfiguration.KafkaTelemetry(
+                  ObservationRegistry.NOOP, new SimpleMeterRegistry()));
 
       DefaultKafkaConsumerFactory<String, JsonNode> consumer =
           (DefaultKafkaConsumerFactory<String, JsonNode>) factory.getConsumerFactory();
@@ -143,8 +144,8 @@ class PaymentCheckoutKafkaConfigurationTest {
               configuration.paymentsCheckoutErrorHandler(
                   handling, connectionDetails, ObservationRegistry.NOOP),
               handling,
-              ObservationRegistry.NOOP,
-              new SimpleMeterRegistry());
+              new PaymentCheckoutKafkaConfiguration.KafkaTelemetry(
+                  ObservationRegistry.NOOP, new SimpleMeterRegistry()));
       DefaultKafkaConsumerFactory<String, JsonNode> consumer =
           (DefaultKafkaConsumerFactory<String, JsonNode>) factory.getConsumerFactory();
       try (ErrorHandlingDeserializer<JsonNode> deserializer =

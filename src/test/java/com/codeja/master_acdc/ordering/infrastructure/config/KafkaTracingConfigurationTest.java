@@ -3,6 +3,7 @@ package com.codeja.master_acdc.ordering.infrastructure.config;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging.KafkaConsumerFailureHandling;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.micrometer.observation.ObservationRegistry;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -23,7 +24,8 @@ class KafkaTracingConfigurationTest {
                 properties,
                 () -> List.of("localhost:9092"),
                 new KafkaConsumerFailureHandling(),
-                observations);
+                observations,
+                new SimpleMeterRegistry());
 
     assertThat(factory.getContainerProperties().getObservationRegistry()).isSameAs(observations);
     assertThat(factory.getContainerProperties().isObservationEnabled()).isTrue();

@@ -149,7 +149,10 @@ class SecurityMatrixIT extends SecurityMatrixCheckoutCases {
     var before = snapshot();
     var result = mvc.perform(request).andExpect(status().is(code));
     if (code >= 400) {
-      assertProblem(result, code);
+      // Lab S26: Actuator ya no está en el puerto principal; su 404 no es un problema de la API.
+      if (endpoint != Endpoint.HEALTH && endpoint != Endpoint.METRICS) {
+        assertProblem(result, code);
+      }
       before.assertSame(snapshot());
     } else {
       assertSuccess(endpoint, role, before, result.andReturn());
