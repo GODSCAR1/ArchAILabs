@@ -3,6 +3,7 @@ package com.codeja.master_acdc.ordering.infrastructure.adapters.out.events;
 import com.codeja.master_acdc.ordering.domain.event.CheckoutEvent;
 import com.codeja.master_acdc.ordering.domain.event.OrderCheckoutProgressed;
 import com.codeja.master_acdc.ordering.domain.port.PublishCheckoutEvents;
+import com.codeja.master_acdc.ordering.infrastructure.tracing.TraceContext;
 import java.sql.Timestamp;
 import java.util.List;
 import java.util.UUID;
@@ -11,9 +12,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 /** Persiste los pasos en el historial durable; el relay hace la entrega al menos una vez. */
 public final class CheckoutEventsOutboxAdapter implements PublishCheckoutEvents {
   private final JdbcTemplate jdbc;
+  private final TraceContext trace;
 
-  public CheckoutEventsOutboxAdapter(JdbcTemplate jdbc) {
+  public CheckoutEventsOutboxAdapter(JdbcTemplate jdbc, TraceContext trace) {
     this.jdbc = jdbc;
+    this.trace = trace;
   }
 
   @Override
@@ -29,8 +32,9 @@ public final class CheckoutEventsOutboxAdapter implements PublishCheckoutEvents 
       jdbc.update(
           """
           insert into outbox_event
-          (aggregate_id, aggregate_version, event_type, payload, occurred_at, event_id, message)
-          values (?, ?, ?, cast(? as jsonb), ?, ?, cast(? as jsonb))
+          (aggregate_id, aggregate_version, event_type, payload, occurred_at, event_id, message,
+           traceparent)
+          values (?, ?, ?, cast(? as jsonb), ?, ?, cast(? as jsonb), ?)
           """,
           row.aggregateId(),
           row.observedOrderVersion(),
@@ -38,7 +42,8 @@ public final class CheckoutEventsOutboxAdapter implements PublishCheckoutEvents 
           row.payload(),
           Timestamp.from(row.occurredAt()),
           eventId,
-          CheckoutEventsOutboxMapper.message(row, eventId));
+          CheckoutEventsOutboxMapper.message(row, eventId),
+          trace.capture());
     }
   }
 

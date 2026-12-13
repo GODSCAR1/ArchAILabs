@@ -1,5 +1,6 @@
 package com.codeja.master_acdc.identity.infrastructure.adapters.in.web;
 
+import com.codeja.master_acdc.TraceId;
 import com.codeja.master_acdc.identity.domain.model.IdentityException;
 import jakarta.servlet.http.HttpServletResponse;
 import java.net.URI;
@@ -38,6 +39,7 @@ public class IdentityExceptionHandler {
   private static ProblemDetail invalidRequest(String detail) {
     ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, detail);
     problem.setTitle("Invalid request");
+    TraceId.add(problem);
     return problem;
   }
 
@@ -58,6 +60,7 @@ public class IdentityExceptionHandler {
     if (status == 503) {
       response.setHeader("Retry-After", "1");
     }
+    TraceId.add(problem);
     return problem;
   }
 }

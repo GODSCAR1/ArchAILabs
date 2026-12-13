@@ -2,6 +2,10 @@ package com.codeja.master_acdc.payments.infrastructure.adapters.in.messaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.codeja.master_acdc.payments.application.port.CapturePaymentCommand;
 import com.codeja.master_acdc.payments.application.port.CapturePaymentUseCase;
@@ -11,6 +15,8 @@ import com.codeja.master_acdc.payments.application.port.RefundPaymentUseCase;
 import com.codeja.master_acdc.payments.domain.exception.PaymentConflictException;
 import com.codeja.master_acdc.payments.domain.model.Payment;
 import com.codeja.master_acdc.payments.domain.model.PaymentStatus;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
 import java.math.BigDecimal;
 import java.util.UUID;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -48,7 +54,8 @@ class PaymentCheckoutListenerTest {
               refunded = command;
               return detail();
             }
-          });
+          },
+          Tracer.NOOP);
 
   @Test
   @DisplayName("Un CapturePayment válido llama al caso de uso con el importe exacto")
@@ -101,6 +108,26 @@ class PaymentCheckoutListenerTest {
 
   private static ConsumerRecord<String, JsonNode> record(JsonNode value, String key) {
     return new ConsumerRecord<>(PaymentCheckoutListener.TOPIC, 0, 0L, key, value);
+  }
+
+  @Test
+  @DisplayName("Captura correlaciona pedido con método card")
+  void should_tag_order_and_card_when_capture_runs() {
+    Tracer tracer = mock(Tracer.class);
+    Span span = mock(Span.class);
+    when(tracer.nextSpan()).thenReturn(span);
+    when(span.name(anyString())).thenReturn(span);
+    when(span.tag(anyString(), anyString())).thenReturn(span);
+    when(span.start()).thenReturn(span);
+    when(tracer.withSpan(span)).thenReturn(mock(Tracer.SpanInScope.class));
+    PaymentCheckoutListener traced =
+        new PaymentCheckoutListener(command -> detail(), mock(RefundPaymentUseCase.class), tracer);
+
+    traced.onCheckoutCommand(record(capture("25.30"), SAGA));
+
+    verify(span).tag("order.id", ORDER);
+    verify(span).tag("payment.method", "card");
+    verify(span).end();
   }
 
   private static JsonNode capture(String total) {

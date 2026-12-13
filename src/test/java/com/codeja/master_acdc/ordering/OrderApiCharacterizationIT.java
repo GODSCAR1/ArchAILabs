@@ -1,5 +1,6 @@
 package com.codeja.master_acdc.ordering;
 
+import static com.codeja.master_acdc.ordering.ProblemAssertions.assertProblem;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -481,19 +482,6 @@ class OrderApiCharacterizationIT extends CheckoutSupport {
     assertThat(result)
         .bodyJson()
         .isEqualTo(expected, JsonAssert.comparator(JSONCompareMode.NON_EXTENSIBLE));
-  }
-
-  private static void assertProblem(
-      MvcTestResult result, int status, String slug, String detail, String path) {
-    String title = org.springframework.http.HttpStatus.valueOf(status).getReasonPhrase();
-    assertJson(
-        result,
-        status,
-        """
-        {"type":"https://api.master-acdc.dev/problems/%s","title":"%s","status":%d,
-         "detail":"%s","instance":"%s"}
-        """
-            .formatted(slug, title, status, detail, path));
   }
 
   private record OutboxRow(UUID orderId, String message, boolean hasOccurredAt) {}

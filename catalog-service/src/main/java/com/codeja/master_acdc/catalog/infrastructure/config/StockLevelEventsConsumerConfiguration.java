@@ -3,6 +3,7 @@ package com.codeja.master_acdc.catalog.infrastructure.config;
 import com.codeja.master_acdc.catalog.application.port.ProjectCatalogStockUseCase;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.in.messaging.StockLevelEventMessage;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.in.messaging.StockLevelEventsListener;
+import io.micrometer.observation.ObservationRegistry;
 import java.util.HashMap;
 import java.util.Map;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -29,7 +30,8 @@ public class StockLevelEventsConsumerConfiguration {
       stockLevelEventsContainerFactory(
           KafkaProperties properties,
           KafkaConnectionDetails connectionDetails,
-          DefaultErrorHandler orderEventsErrorHandler) {
+          DefaultErrorHandler orderEventsErrorHandler,
+          ObservationRegistry observations) {
     Map<String, Object> consumer = new HashMap<>(properties.buildConsumerProperties());
     consumer.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, connectionDetails.getBootstrapServers());
     consumer.put(ConsumerConfig.GROUP_ID_CONFIG, StockLevelEventsListener.STOCK_LEVELS_GROUP);
@@ -47,6 +49,8 @@ public class StockLevelEventsConsumerConfiguration {
     ConcurrentKafkaListenerContainerFactory<String, StockLevelEventMessage> factory =
         new ConcurrentKafkaListenerContainerFactory<>();
     factory.setConsumerFactory(new DefaultKafkaConsumerFactory<>(consumer));
+    factory.getContainerProperties().setObservationRegistry(observations);
+    factory.getContainerProperties().setObservationEnabled(true);
     factory.setCommonErrorHandler(orderEventsErrorHandler);
     return factory;
   }

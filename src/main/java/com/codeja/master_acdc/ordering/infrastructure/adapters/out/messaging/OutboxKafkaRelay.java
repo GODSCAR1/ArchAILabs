@@ -1,6 +1,8 @@
 package com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging;
 
+import com.codeja.master_acdc.ordering.infrastructure.tracing.TraceContext;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.core.ProducerFactory;
@@ -19,16 +21,21 @@ public final class OutboxKafkaRelay {
   private final TransactionTemplate transactions;
   private final KafkaTemplate<Object, Object> kafka;
   private final String topic;
+  private final TraceContext trace;
 
   public OutboxKafkaRelay(
       JdbcTemplate jdbc,
       TransactionTemplate transactions,
       ProducerFactory<Object, Object> producerFactory,
-      String topic) {
+      String topic,
+      TraceContext trace) {
     this.jdbc = jdbc;
     this.transactions = transactions;
     this.topic = topic;
+    this.trace = trace;
     this.kafka = new KafkaTemplate<>(producerFactory);
+    this.kafka.setObservationRegistry(trace.observations());
+    this.kafka.setObservationEnabled(true);
   }
 
   public void publishPending() {
@@ -37,15 +44,19 @@ public final class OutboxKafkaRelay {
 
   private void publishInTransaction() {
     for (Pending pending : claim()) {
-      send(pending);
-      markPublished(pending.id());
+      trace.inScope(
+          pending.traceparent(),
+          () -> {
+            send(pending);
+            markPublished(pending.id());
+          });
     }
   }
 
   private List<Pending> claim() {
     return jdbc.query(
         """
-        select e.id, e.aggregate_id, e.message::text as message
+        select e.id, e.aggregate_id, e.message::text as message, e.traceparent
         from outbox_event e
         where e.message is not null and e.published_at is null
           and not exists (
@@ -63,7 +74,8 @@ public final class OutboxKafkaRelay {
             new Pending(
                 row.getLong("id"),
                 row.getString("aggregate_id"),
-                JSON.readTree(row.getString("message"))),
+                JSON.readTree(row.getString("message")),
+                row.getString("traceparent")),
         MAX_BATCH);
   }
 
@@ -86,5 +98,5 @@ public final class OutboxKafkaRelay {
         id);
   }
 
-  private record Pending(long id, String orderId, JsonNode message) {}
+  private record Pending(long id, String orderId, JsonNode message, @Nullable String traceparent) {}
 }

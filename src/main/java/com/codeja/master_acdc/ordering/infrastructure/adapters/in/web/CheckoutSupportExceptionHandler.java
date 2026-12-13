@@ -1,5 +1,6 @@
 package com.codeja.master_acdc.ordering.infrastructure.adapters.in.web;
 
+import com.codeja.master_acdc.TraceId;
 import com.codeja.master_acdc.ordering.application.OrderProjectionPendingException;
 import com.codeja.master_acdc.ordering.domain.exception.CheckoutCompensationNotStuckException;
 import com.codeja.master_acdc.ordering.domain.exception.CheckoutConflictException;
@@ -56,6 +57,7 @@ class CheckoutSupportExceptionHandler {
   private static ProblemDetail problem(HttpStatus status, String slug, String detail) {
     ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
     problem.setType(URI.create(TYPE_BASE + slug));
+    TraceId.add(problem);
     return problem;
   }
 }

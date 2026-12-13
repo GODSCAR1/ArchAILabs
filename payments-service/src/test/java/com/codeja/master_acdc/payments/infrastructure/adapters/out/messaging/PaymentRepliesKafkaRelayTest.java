@@ -12,6 +12,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.codeja.master_acdc.payments.infrastructure.tracing.TraceContext;
 import java.sql.ResultSet;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -44,7 +45,7 @@ class PaymentRepliesKafkaRelayTest {
   private final TransactionTemplate transactions = mock(TransactionTemplate.class);
   private final KafkaTemplate<Object, Object> kafka = mock(KafkaTemplate.class);
   private final PaymentRepliesKafkaRelay relay =
-      new PaymentRepliesKafkaRelay(jdbc, transactions, kafka, TOPIC);
+      new PaymentRepliesKafkaRelay(jdbc, transactions, kafka, TraceContext.noop());
 
   @BeforeEach
   void runInsideTransaction() {

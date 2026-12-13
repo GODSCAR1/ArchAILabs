@@ -6,6 +6,8 @@ import com.codeja.master_acdc.payments.application.port.PaymentDetail;
 import com.codeja.master_acdc.payments.application.port.RefundPaymentCommand;
 import com.codeja.master_acdc.payments.application.port.RefundPaymentUseCase;
 import com.codeja.master_acdc.payments.domain.exception.PaymentConflictException;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
 import java.math.BigDecimal;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.jspecify.annotations.Nullable;
@@ -18,13 +20,18 @@ public final class PaymentCheckoutListener {
   static final String TOPIC = "payments.checkout-commands";
   static final String GROUP_ID = "payments-checkout";
   static final String CONTAINER_FACTORY = "paymentsCheckoutContainerFactory";
+  // «Semántica de las métricas de negocio» (lab S26): hoy la tienda solo cobra con tarjeta.
+  static final String PAYMENT_METHOD = "card";
 
   private final CapturePaymentUseCase capture;
   private final RefundPaymentUseCase refund;
+  private final Tracer tracer;
 
-  public PaymentCheckoutListener(CapturePaymentUseCase capture, RefundPaymentUseCase refund) {
+  public PaymentCheckoutListener(
+      CapturePaymentUseCase capture, RefundPaymentUseCase refund, Tracer tracer) {
     this.capture = capture;
     this.refund = refund;
+    this.tracer = tracer;
   }
 
   @KafkaListener(
@@ -45,7 +52,7 @@ public final class PaymentCheckoutListener {
   private PaymentDetail dispatch(PaymentCheckoutCommand command) {
     return switch (command.type()) {
       case CAPTURE_PAYMENT ->
-          capture.capture(
+          capture(
               new CapturePaymentCommand(
                   command.sagaId(),
                   command.orderId(),
@@ -54,6 +61,21 @@ public final class PaymentCheckoutListener {
       case REFUND_PAYMENT ->
           refund.refund(new RefundPaymentCommand(command.sagaId(), command.orderId()));
     };
+  }
+
+  private PaymentDetail capture(CapturePaymentCommand command) {
+    Span span =
+        tracer
+            .nextSpan()
+            .name("payment capture")
+            .tag("order.id", command.orderId().toString())
+            .tag("payment.method", PAYMENT_METHOD)
+            .start();
+    try (Tracer.SpanInScope ignored = tracer.withSpan(span)) {
+      return capture.capture(command);
+    } finally {
+      span.end();
+    }
   }
 
   private static BigDecimal requiredTotal(PaymentCheckoutCommand command) {

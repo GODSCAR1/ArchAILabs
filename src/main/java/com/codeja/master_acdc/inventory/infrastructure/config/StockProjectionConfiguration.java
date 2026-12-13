@@ -3,6 +3,7 @@ package com.codeja.master_acdc.inventory.infrastructure.config;
 import com.codeja.master_acdc.inventory.api.StockProjection;
 import com.codeja.master_acdc.inventory.infrastructure.adapters.out.persistence.StockOutboxProjectionAdapter;
 import com.codeja.master_acdc.inventory.infrastructure.adapters.out.persistence.StockReconciliationJob;
+import com.codeja.master_acdc.inventory.infrastructure.tracing.TraceContext;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -24,8 +25,9 @@ public class StockProjectionConfiguration {
   }
 
   @Bean
-  StockProjection stockProjection(JdbcTemplate jdbc, PlatformTransactionManager manager) {
-    StockOutboxProjectionAdapter delegate = new StockOutboxProjectionAdapter(jdbc);
+  StockProjection stockProjection(
+      JdbcTemplate jdbc, PlatformTransactionManager manager, TraceContext trace) {
+    StockOutboxProjectionAdapter delegate = new StockOutboxProjectionAdapter(jdbc, trace);
     TransactionTemplate transaction = new TransactionTemplate(manager);
     return productIds -> transaction.executeWithoutResult(status -> delegate.publish(productIds));
   }

@@ -8,6 +8,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.codeja.master_acdc.ordering.infrastructure.tracing.TraceContext;
 import java.sql.ResultSet;
 import java.util.List;
 import java.util.Map;
@@ -43,7 +44,7 @@ class OutboxKafkaRelayTest {
   private final MockProducer<Object, Object> producer =
       new MockProducer<>(true, null, BYTES, BYTES);
   private final OutboxKafkaRelay relay =
-      new OutboxKafkaRelay(jdbc, transactions, factory(producer), TOPIC);
+      new OutboxKafkaRelay(jdbc, transactions, factory(producer), TOPIC, TraceContext.noop());
 
   @BeforeEach
   void run_transaction_callback() {

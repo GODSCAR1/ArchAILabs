@@ -2,6 +2,7 @@ package com.codeja.master_acdc.inventory.infrastructure.adapters.out.persistence
 
 import com.codeja.master_acdc.inventory.domain.event.StockReservationEvent;
 import com.codeja.master_acdc.inventory.domain.port.PublishStockReservationEvents;
+import com.codeja.master_acdc.inventory.infrastructure.tracing.TraceContext;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.util.List;
@@ -16,10 +17,12 @@ public final class CheckoutReplyOutboxAdapter implements PublishStockReservation
 
   private final JdbcTemplate jdbc;
   private final Clock clock;
+  private final TraceContext trace;
 
-  public CheckoutReplyOutboxAdapter(JdbcTemplate jdbc, Clock clock) {
+  public CheckoutReplyOutboxAdapter(JdbcTemplate jdbc, Clock clock, TraceContext trace) {
     this.jdbc = jdbc;
     this.clock = clock;
+    this.trace = trace;
   }
 
   @Override
@@ -29,13 +32,15 @@ public final class CheckoutReplyOutboxAdapter implements PublishStockReservation
       var occurredAt = clock.instant();
       jdbc.update(
           """
-          insert into inventory_checkout_outbox (saga_id, event_id, occurred_at, message)
-          values (?, ?, ?, cast(? as jsonb))
+          insert into inventory_checkout_outbox
+          (saga_id, event_id, occurred_at, message, traceparent)
+          values (?, ?, ?, cast(? as jsonb), ?)
           """,
           event.sagaId(),
           eventId,
           Timestamp.from(occurredAt),
-          StockReservationReplyMapper.toMessage(eventId, occurredAt, event));
+          StockReservationReplyMapper.toMessage(eventId, occurredAt, event),
+          trace.capture());
     }
   }
 }

@@ -27,6 +27,8 @@ import com.codeja.master_acdc.ordering.infrastructure.adapters.out.observability
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.observability.InvoiceRetryWarningLogAdapter;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.CheckoutCommandOutboxAdapter;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.CheckoutSagaStoreAdapter;
+import com.codeja.master_acdc.ordering.infrastructure.tracing.TraceContext;
+import io.micrometer.observation.ObservationRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.HashMap;
@@ -107,8 +109,9 @@ public class CheckoutConfiguration {
   }
 
   @Bean
-  EnqueueCheckoutCommands enqueueCheckoutCommands(JdbcTemplate jdbc, Clock clock) {
-    return new CheckoutCommandOutboxAdapter(jdbc, clock);
+  EnqueueCheckoutCommands enqueueCheckoutCommands(
+      JdbcTemplate jdbc, Clock clock, TraceContext trace) {
+    return new CheckoutCommandOutboxAdapter(jdbc, clock, trace);
   }
 
   @Bean
@@ -195,15 +198,19 @@ public class CheckoutConfiguration {
       checkoutRepliesContainerFactory(
           KafkaProperties properties,
           KafkaConnectionDetails connectionDetails,
-          KafkaConsumerFailureHandling handling) {
+          KafkaConsumerFailureHandling handling,
+          ObservationRegistry observations) {
     ConcurrentKafkaListenerContainerFactory<String, CheckoutReplyMessage> factory =
         new ConcurrentKafkaListenerContainerFactory<>();
     factory.setConsumerFactory(consumerFactory(properties, connectionDetails));
+    factory.getContainerProperties().setObservationRegistry(observations);
     factory.setCommonErrorHandler(
         handling.handler(
-            OrderEventsDeadLetters.recoverer(connectionDetails.getBootstrapServers())));
+            OrderEventsDeadLetters.recoverer(
+                connectionDetails.getBootstrapServers(), observations)));
     factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.RECORD);
     factory.getContainerProperties().setConsumerRebalanceListener(handling);
+    factory.getContainerProperties().setObservationEnabled(true);
     return factory;
   }
 
@@ -239,8 +246,10 @@ public class CheckoutConfiguration {
   CheckoutCommandKafkaRelay checkoutCommandKafkaRelay(
       JdbcTemplate jdbc,
       PlatformTransactionManager manager,
-      @Qualifier("checkoutCommandProducerFactory") ProducerFactory<Object, Object> producerFactory) {
-    return new CheckoutCommandKafkaRelay(jdbc, new TransactionTemplate(manager), producerFactory);
+      @Qualifier("checkoutCommandProducerFactory") ProducerFactory<Object, Object> producerFactory,
+      TraceContext trace) {
+    return new CheckoutCommandKafkaRelay(
+        jdbc, new TransactionTemplate(manager), producerFactory, trace);
   }
 
   @Bean

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+  <include resource="org/springframework/boot/logging/logback/base.xml"/>
+  <!-- Lab S26: los logs dentro de un span llevan su traceId/spanId por OTLP. El appender se conecta
+       al SDK de Boot desde OpenTelemetryLoggingConfiguration; sin endpoint no exporta nada. -->
+  <appender name="OTEL" class="io.opentelemetry.instrumentation.logback.appender.v1_0.OpenTelemetryAppender">
+    <captureExperimentalAttributes>false</captureExperimentalAttributes>
+    <captureArguments>false</captureArguments>
+    <captureKeyValuePairAttributes>false</captureKeyValuePairAttributes>
+  </appender>
+  <root level="INFO">
+    <appender-ref ref="CONSOLE"/>
+    <appender-ref ref="OTEL"/>
+  </root>
+</configuration>

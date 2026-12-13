@@ -26,6 +26,7 @@ import com.codeja.master_acdc.payments.domain.port.PaymentGateway;
 import com.codeja.master_acdc.payments.domain.port.PaymentRepository;
 import com.codeja.master_acdc.payments.domain.port.PublishPaymentEvents;
 import com.codeja.master_acdc.payments.infrastructure.adapters.out.messaging.PaymentRepliesKafkaRelay;
+import io.micrometer.tracing.Tracer;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
@@ -120,7 +121,7 @@ class PaymentCheckoutConfigurationTest {
     refund.refund(new RefundPaymentCommand(SAGA, ORDER));
 
     verify(manager, times(4)).commit(status);
-    assertThat(configuration.paymentCheckoutListener(capture, refund)).isNotNull();
+    assertThat(configuration.paymentCheckoutListener(capture, refund, Tracer.NOOP)).isNotNull();
     assertThat(configuration.scheduledPaymentRepliesRelay(mock(PaymentRepliesKafkaRelay.class)))
         .isNotNull();
   }

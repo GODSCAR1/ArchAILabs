@@ -123,6 +123,7 @@ class GatewayRoutes {
           ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, "Too many requests");
       problem.setType(URI.create("https://api.master-acdc.dev/problems/too-many-requests"));
       problem.setInstance(URI.create(request.path()));
+      TraceId.add(problem, request.servletRequest());
       return ServerResponse.status(HttpStatus.TOO_MANY_REQUESTS)
           .header("Retry-After", Long.toString(LIMIT_PERIOD.toSeconds()))
           .contentType(MediaType.APPLICATION_PROBLEM_JSON)

@@ -1,5 +1,6 @@
 package com.codeja.master_acdc.catalog.infrastructure.adapters.in.web;
 
+import com.codeja.master_acdc.TraceId;
 import com.codeja.master_acdc.catalog.domain.exception.ConcurrentProductModificationException;
 import com.codeja.master_acdc.catalog.domain.exception.DuplicateSkuException;
 import com.codeja.master_acdc.catalog.domain.exception.InvalidLimitException;
@@ -105,6 +106,7 @@ public class ApiExceptionHandler {
   private ProblemDetail problem(HttpStatus status, String title, String detail) {
     ProblemDetail problemDetail = ProblemDetail.forStatusAndDetail(status, detail);
     problemDetail.setTitle(title);
+    TraceId.add(problemDetail);
     return problemDetail;
   }
 

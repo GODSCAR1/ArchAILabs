@@ -2,6 +2,7 @@ package com.codeja.master_acdc.payments.infrastructure.config;
 
 import com.codeja.master_acdc.payments.infrastructure.adapters.in.messaging.KafkaConsumerFailureHandling;
 import com.codeja.master_acdc.payments.infrastructure.adapters.out.messaging.PaymentCheckoutDeadLetters;
+import io.micrometer.observation.ObservationRegistry;
 import java.util.HashMap;
 import java.util.Map;
 import org.apache.kafka.clients.admin.NewTopic;
@@ -80,9 +81,12 @@ public class PaymentCheckoutKafkaConfiguration {
 
   @Bean
   DefaultErrorHandler paymentsCheckoutErrorHandler(
-      KafkaConsumerFailureHandling handling, KafkaConnectionDetails connectionDetails) {
+      KafkaConsumerFailureHandling handling,
+      KafkaConnectionDetails connectionDetails,
+      ObservationRegistry observations) {
     return handling.errorHandler(
-        PaymentCheckoutDeadLetters.recoverer(connectionDetails.getBootstrapServers()));
+        PaymentCheckoutDeadLetters.recoverer(
+            connectionDetails.getBootstrapServers(), observations));
   }
 
   @Bean(CONTAINER_FACTORY)
@@ -90,7 +94,8 @@ public class PaymentCheckoutKafkaConfiguration {
       KafkaProperties properties,
       KafkaConnectionDetails connectionDetails,
       DefaultErrorHandler paymentsCheckoutErrorHandler,
-      KafkaConsumerFailureHandling handling) {
+      KafkaConsumerFailureHandling handling,
+      ObservationRegistry observations) {
     JsonMapper mapper =
         JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
     Map<String, Object> config = new HashMap<>(properties.buildConsumerProperties());
@@ -110,6 +115,8 @@ public class PaymentCheckoutKafkaConfiguration {
     factory.setAutoStartup(properties.getListener().isAutoStartup());
     factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.RECORD);
     factory.getContainerProperties().setConsumerRebalanceListener(handling);
+    factory.getContainerProperties().setObservationRegistry(observations);
+    factory.getContainerProperties().setObservationEnabled(true);
     factory.setCommonErrorHandler(paymentsCheckoutErrorHandler);
     return factory;
   }

@@ -1,6 +1,8 @@
 package com.codeja.master_acdc.payments.infrastructure.adapters.out.messaging;
 
+import com.codeja.master_acdc.payments.infrastructure.tracing.TraceContext;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.core.ProducerFactory;
@@ -13,29 +15,35 @@ import tools.jackson.databind.json.JsonMapper;
  * envío. Excluye una respuesta mientras exista otra pendiente anterior de la misma saga.
  */
 public final class PaymentRepliesKafkaRelay {
+  public static final String TOPIC = "ordering.checkout-replies";
   private static final int MAX_BATCH = 100;
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private final JdbcTemplate jdbc;
   private final TransactionTemplate transactions;
   private final KafkaTemplate<Object, Object> kafka;
-  private final String topic;
+  private final TraceContext trace;
 
   public PaymentRepliesKafkaRelay(
       JdbcTemplate jdbc,
       TransactionTemplate transactions,
       ProducerFactory<Object, Object> producerFactory,
-      String topic) {
-    this(jdbc, transactions, new KafkaTemplate<>(producerFactory), topic);
+      TraceContext trace) {
+    this.jdbc = jdbc;
+    this.transactions = transactions;
+    this.trace = trace;
+    this.kafka = new KafkaTemplate<>(producerFactory);
+    this.kafka.setObservationRegistry(trace.observations());
+    this.kafka.setObservationEnabled(true);
   }
 
   PaymentRepliesKafkaRelay(
       JdbcTemplate jdbc,
       TransactionTemplate transactions,
       KafkaTemplate<Object, Object> kafka,
-      String topic) {
+      TraceContext trace) {
     this.jdbc = jdbc;
     this.transactions = transactions;
-    this.topic = topic;
+    this.trace = trace;
     this.kafka = kafka;
   }
 
@@ -45,15 +53,19 @@ public final class PaymentRepliesKafkaRelay {
 
   private void publishInTransaction() {
     for (Pending pending : claim()) {
-      send(pending);
-      markPublished(pending.id());
+      trace.inScope(
+          pending.traceparent(),
+          () -> {
+            send(pending);
+            markPublished(pending.id());
+          });
     }
   }
 
   private List<Pending> claim() {
     return jdbc.query(
         """
-        SELECT reply.id, reply.saga_id, reply.message::text AS message
+        SELECT reply.id, reply.saga_id, reply.message::text AS message, reply.traceparent
         FROM payments.checkout_reply_outbox reply
         WHERE reply.published_at IS NULL
           AND NOT EXISTS (
@@ -69,13 +81,14 @@ public final class PaymentRepliesKafkaRelay {
             new Pending(
                 row.getLong("id"),
                 row.getString("saga_id"),
-                JSON.readTree(row.getString("message"))),
+                JSON.readTree(row.getString("message")),
+                row.getString("traceparent")),
         MAX_BATCH);
   }
 
   private void send(Pending pending) {
     try {
-      kafka.send(topic, pending.sagaId(), pending.message()).get();
+      kafka.send(TOPIC, pending.sagaId(), pending.message()).get();
     } catch (InterruptedException interrupted) {
       Thread.currentThread().interrupt();
       throw new IllegalStateException("Interrupted while publishing a payment reply", interrupted);
@@ -94,5 +107,5 @@ public final class PaymentRepliesKafkaRelay {
         id);
   }
 
-  private record Pending(long id, String sagaId, JsonNode message) {}
+  private record Pending(long id, String sagaId, JsonNode message, @Nullable String traceparent) {}
 }

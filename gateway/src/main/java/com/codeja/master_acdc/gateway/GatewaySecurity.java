@@ -101,6 +101,8 @@ class GatewaySecurity {
           ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, "Authentication required");
       problem.setType(java.net.URI.create("https://api.master-acdc.dev/problems/unauthorized"));
       problem.setInstance(java.net.URI.create(request.getRequestURI()));
+      // Lab S26: TraceIdFilter corre antes que Spring Security, así que el 401 ya tiene traza.
+      TraceId.add(problem, request);
       json.writeValue(response.getOutputStream(), problem);
     }
   }

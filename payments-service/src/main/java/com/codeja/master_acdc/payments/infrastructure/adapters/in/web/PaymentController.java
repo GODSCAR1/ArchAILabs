@@ -1,5 +1,6 @@
 package com.codeja.master_acdc.payments.infrastructure.adapters.in.web;
 
+import com.codeja.master_acdc.TraceId;
 import com.codeja.master_acdc.payments.application.port.AuthorizePaymentUseCase;
 import com.codeja.master_acdc.payments.domain.model.AuthorizationResult;
 import com.codeja.master_acdc.payments.infrastructure.adapters.in.web.PaymentWebMapper.PaymentRequest;
@@ -83,6 +84,7 @@ class PaymentController {
   private static ProblemDetail problem(HttpStatus status, String type) {
     ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, type);
     problem.setType(URI.create("https://api.master-acdc.dev/problems/" + type));
+    TraceId.add(problem);
     return problem;
   }
 }

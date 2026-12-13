@@ -175,6 +175,7 @@ class GatewayCircuitBreakerIT extends IntegrationTest {
 
     assertThat(fallback.statusCode()).isEqualTo(503);
     assertThat(fallback.body()).contains(UNAVAILABLE);
+    assertThat(fallback.body()).contains("\"traceId\"");
     assertThat(fallback.headers().firstValue("Retry-After")).hasValue("10");
     ORDERING.verify(5, postRequestedFor(urlPathEqualTo("/api/orders")));
   }

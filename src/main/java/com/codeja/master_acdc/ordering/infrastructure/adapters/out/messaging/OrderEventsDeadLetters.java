@@ -1,5 +1,6 @@
 package com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging;
 
+import io.micrometer.observation.ObservationRegistry;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -27,10 +28,11 @@ public final class OrderEventsDeadLetters {
 
   private OrderEventsDeadLetters() {}
 
-  public static DeadLetterPublishingRecoverer recoverer(List<String> bootstrapServers) {
+  public static DeadLetterPublishingRecoverer recoverer(
+      List<String> bootstrapServers, ObservationRegistry observations) {
     DeadLetterPublishingRecoverer recoverer =
         new DeadLetterPublishingRecoverer(
-            template(bootstrapServers),
+            template(bootstrapServers, observations),
             (record, failure) -> new TopicPartition(record.topic() + "-dlt", record.partition()));
     recoverer.setWaitForSendResultTimeout(SEND_TIMEOUT);
     // Sin confirmación del DLT el registro no se da por recuperado y el offset no avanza.
@@ -38,7 +40,8 @@ public final class OrderEventsDeadLetters {
     return recoverer;
   }
 
-  private static KafkaTemplate<Object, Object> template(List<String> bootstrapServers) {
+  private static KafkaTemplate<Object, Object> template(
+      List<String> bootstrapServers, ObservationRegistry observations) {
     Map<Class<?>, Serializer<?>> keySerializers = new HashMap<>();
     keySerializers.put(String.class, new StringSerializer());
     // Bytes ilegibles tal cual; un mensaje ya deserializado, como JSON. Coincidencia por
@@ -58,6 +61,10 @@ public final class OrderEventsDeadLetters {
             properties,
             new DelegatingByTypeSerializer(keySerializers),
             new DelegatingByTypeSerializer(valueSerializers, true));
-    return new KafkaTemplate<>(factory);
+    KafkaTemplate<Object, Object> template = new KafkaTemplate<>(factory);
+    // Lab S26: el envío al DLT continúa la traza del registro que falló.
+    template.setObservationRegistry(observations);
+    template.setObservationEnabled(true);
+    return template;
   }
 }

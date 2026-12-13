@@ -20,12 +20,12 @@ class ActuatorSecurityIT extends AuthHttpSupport {
 
   @Test
   @DisplayName("Bearer ADMIN no autentica operaciones")
-  void should_challenge_basic_when_valid_admin_bearer_requests_metrics() throws Exception {
+  void should_challenge_basic_when_valid_admin_bearer_requests_prometheus() throws Exception {
     var token = signedToken(Map.of(), key.getKeyID(), key, JWSAlgorithm.RS256);
     assertThat(decoder.decode(token).getClaimAsStringList("roles")).containsExactly("ADMIN");
     var before = jdbc.queryForList("select * from stock order by product_id");
     problem(
-            get("/actuator/metrics").secure(true).header("Authorization", "Bearer " + token),
+            get("/actuator/prometheus").secure(true).header("Authorization", "Bearer " + token),
             401,
             "unauthorized")
         .andExpect(header().string("WWW-Authenticate", org.hamcrest.Matchers.startsWith("Basic ")));
@@ -34,9 +34,9 @@ class ActuatorSecurityIT extends AuthHttpSupport {
 
   @Test
   @DisplayName("Operador accede con Basic")
-  void should_allow_metrics_when_ops_basic_credentials_are_valid() throws Exception {
+  void should_allow_prometheus_when_ops_basic_credentials_are_valid() throws Exception {
     mvc.perform(
-            get("/actuator/metrics")
+            get("/actuator/prometheus")
                 .secure(true)
                 .with(httpBasic("identity-test-ops", "test-ops-password")))
         .andExpect(status().isOk());
@@ -54,7 +54,7 @@ class ActuatorSecurityIT extends AuthHttpSupport {
             "unauthorized")
         .andExpect(header().string("WWW-Authenticate", org.hamcrest.Matchers.startsWith("Bearer")));
     problem(
-            get("/actuator/metrics").secure(true).with(httpBasic("identity-test-ops", "wrong")),
+            get("/actuator/prometheus").secure(true).with(httpBasic("identity-test-ops", "wrong")),
             401,
             "unauthorized")
         .andExpect(header().string("WWW-Authenticate", org.hamcrest.Matchers.startsWith("Basic ")));

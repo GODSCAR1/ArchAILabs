@@ -2,6 +2,7 @@ package com.codeja.master_acdc.inventory.infrastructure.adapters.out.persistence
 
 import com.codeja.master_acdc.inventory.api.StockProjection;
 import com.codeja.master_acdc.inventory.domain.exception.StockRecordNotFoundException;
+import com.codeja.master_acdc.inventory.infrastructure.tracing.TraceContext;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
@@ -14,9 +15,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
  */
 public final class StockOutboxProjectionAdapter implements StockProjection {
   private final JdbcTemplate jdbc;
+  private final TraceContext trace;
 
-  public StockOutboxProjectionAdapter(JdbcTemplate jdbc) {
+  public StockOutboxProjectionAdapter(JdbcTemplate jdbc, TraceContext trace) {
     this.jdbc = jdbc;
+    this.trace = trace;
   }
 
   @Override
@@ -59,15 +62,17 @@ public final class StockOutboxProjectionAdapter implements StockProjection {
     jdbc.update(
         """
         insert into inventory_stock_outbox
-        (product_id, stock_version, event_id, occurred_at, message)
-        values (?, ?, ?, ?, cast(? as jsonb))
-        on conflict (product_id, stock_version) do update set published_at = null
+        (product_id, stock_version, event_id, occurred_at, message, traceparent)
+        values (?, ?, ?, ?, cast(? as jsonb), ?)
+        on conflict (product_id, stock_version)
+        do update set published_at = null, traceparent = excluded.traceparent
         """,
         snapshot.productId(),
         snapshot.stockVersion(),
         eventId,
         Timestamp.from(occurredAt),
-        message);
+        message,
+        trace.capture());
   }
 
   private record StockSnapshot(UUID productId, int available, long stockVersion) {}

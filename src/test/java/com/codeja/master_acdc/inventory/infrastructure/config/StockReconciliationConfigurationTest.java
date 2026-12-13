@@ -5,6 +5,7 @@ import static org.mockito.Mockito.mock;
 
 import com.codeja.master_acdc.inventory.api.StockProjection;
 import com.codeja.master_acdc.inventory.infrastructure.adapters.out.persistence.StockReconciliationJob;
+import com.codeja.master_acdc.inventory.infrastructure.tracing.TraceContext;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -20,6 +21,7 @@ class StockReconciliationConfigurationTest {
         .withUserConfiguration(StockProjectionConfiguration.class)
         .withBean(JdbcTemplate.class, () -> mock(JdbcTemplate.class))
         .withBean(PlatformTransactionManager.class, () -> mock(PlatformTransactionManager.class))
+        .withBean(TraceContext.class, TraceContext::noop)
         .withPropertyValues("catalog.stock-sync.enabled=false")
         .run(
             context -> {

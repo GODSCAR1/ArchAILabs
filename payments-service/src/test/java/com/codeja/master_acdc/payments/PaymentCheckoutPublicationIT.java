@@ -7,6 +7,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.reset;
 
 import com.codeja.master_acdc.payments.infrastructure.adapters.out.messaging.PaymentRepliesKafkaRelay;
+import com.codeja.master_acdc.payments.infrastructure.tracing.TraceContext;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -203,6 +204,6 @@ class PaymentCheckoutPublicationIT extends PaymentCheckoutITSupport {
     config.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, JacksonJsonSerializer.class);
     var factory = new DefaultKafkaProducerFactory<Object, Object>(config);
     return new PaymentRepliesKafkaRelay(
-        jdbc, new TransactionTemplate(manager), factory, PaymentCheckoutKafkaProbe.REPLIES);
+        jdbc, new TransactionTemplate(manager), factory, TraceContext.noop());
   }
 }

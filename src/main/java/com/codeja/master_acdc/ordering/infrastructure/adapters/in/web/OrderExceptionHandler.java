@@ -1,5 +1,6 @@
 package com.codeja.master_acdc.ordering.infrastructure.adapters.in.web;
 
+import com.codeja.master_acdc.TraceId;
 import com.codeja.master_acdc.ordering.application.InvalidOrderMinVersionException;
 import com.codeja.master_acdc.ordering.application.OrderProjectionPendingException;
 import com.codeja.master_acdc.ordering.domain.exception.CatalogCallFailedException;
@@ -88,6 +89,7 @@ class OrderExceptionHandler {
   private static ProblemDetail invalidRequest(String detail) {
     ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, detail);
     problem.setTitle("Invalid request");
+    TraceId.add(problem);
     return problem;
   }
 
@@ -158,6 +160,7 @@ class OrderExceptionHandler {
   private static ProblemDetail problem(HttpStatus status, String slug, String detail) {
     ProblemDetail problemDetail = ProblemDetail.forStatusAndDetail(status, detail);
     problemDetail.setType(URI.create(TYPE_BASE + slug));
+    TraceId.add(problemDetail);
     return problemDetail;
   }
 

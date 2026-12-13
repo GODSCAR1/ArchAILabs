@@ -83,6 +83,7 @@ class GatewayFallbackHandler {
     var problem = ProblemDetail.forStatusAndDetail(status, status.getReasonPhrase());
     problem.setType(URI.create("https://api.master-acdc.dev/problems/" + code));
     problem.setInstance(URI.create(request.getRequestURI()));
+    TraceId.add(problem, request);
     return new Unavailable(status, problem, retryAfterSeconds(retryAfter));
   }
 

@@ -66,6 +66,15 @@ final class PaymentCheckoutKafkaProbe implements AutoCloseable {
     return send(new ProducerRecord<>(COMMANDS, key, json.getBytes(UTF_8)));
   }
 
+  int sendCommand(String key, String json, String traceparent) {
+    ProducerRecord<String, byte[]> record =
+        new ProducerRecord<>(COMMANDS, key, json.getBytes(UTF_8));
+    record
+        .headers()
+        .add("traceparent", traceparent.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    return send(record);
+  }
+
   int sendCommand(int partition, String key, String json) {
     return send(new ProducerRecord<>(COMMANDS, partition, key, json.getBytes(UTF_8)));
   }

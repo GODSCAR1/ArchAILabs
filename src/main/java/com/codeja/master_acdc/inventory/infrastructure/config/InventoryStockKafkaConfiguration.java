@@ -2,6 +2,7 @@ package com.codeja.master_acdc.inventory.infrastructure.config;
 
 import com.codeja.master_acdc.inventory.infrastructure.adapters.out.messaging.InventoryStockKafkaRelay;
 import com.codeja.master_acdc.inventory.infrastructure.adapters.out.messaging.ScheduledInventoryStockRelay;
+import com.codeja.master_acdc.inventory.infrastructure.tracing.TraceContext;
 import java.util.HashMap;
 import java.util.Map;
 import org.apache.kafka.clients.admin.NewTopic;
@@ -55,9 +56,10 @@ public class InventoryStockKafkaConfiguration {
   public InventoryStockKafkaRelay inventoryStockKafkaRelay(
       JdbcTemplate jdbc,
       PlatformTransactionManager manager,
-      @Qualifier("inventoryStockProducerFactory") ProducerFactory<Object, Object> producerFactory) {
+      @Qualifier("inventoryStockProducerFactory") ProducerFactory<Object, Object> producerFactory,
+      TraceContext trace) {
     return new InventoryStockKafkaRelay(
-        jdbc, new TransactionTemplate(manager), producerFactory, STOCK_LEVELS_TOPIC);
+        jdbc, new TransactionTemplate(manager), producerFactory, STOCK_LEVELS_TOPIC, trace);
   }
 
   @Bean

@@ -10,6 +10,7 @@ import com.codeja.master_acdc.inventory.application.port.ReserveCheckoutStockCom
 import com.codeja.master_acdc.inventory.application.port.ReserveCheckoutStockUseCase;
 import com.codeja.master_acdc.inventory.domain.model.StockLine;
 import com.codeja.master_acdc.inventory.infrastructure.adapters.out.messaging.InventoryCheckoutKafkaRelay;
+import com.codeja.master_acdc.inventory.infrastructure.tracing.TraceContext;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import java.nio.file.Path;
@@ -64,7 +65,8 @@ class InventoryCheckoutRelayIT extends IntegrationTest {
             jdbc,
             new TransactionTemplate(manager),
             producerFactory("localhost:1"),
-            InventoryCheckoutKafka.REPLIES);
+            InventoryCheckoutKafka.REPLIES,
+            TraceContext.noop());
     assertThatThrownBy(unreachable::publishPending).isInstanceOf(RuntimeException.class);
     assertThat(published(sagaId)).isFalse();
 

@@ -62,6 +62,10 @@ después. Por eso la petición se sigue por su `order.id`: no hay un 503 síncro
    Kafka.
 5. **Error síncrono:** un 500 provocado devuelve `traceId` en el `ProblemDetail` (test del paso 7).
 
+Los `ProblemDetail` propios y los del dispatch de error llevan la extensión `traceId` (32 hex) del
+span de servidor. Los emisores de seguridad y las respuestas funcionales del gateway la añaden al
+construir el problema; el proxy reenvía intacto el problema remoto, incluido su `traceId`.
+
 | Traza | Qué demuestra |
 |---|---|
 | Pago durante el fallo | |

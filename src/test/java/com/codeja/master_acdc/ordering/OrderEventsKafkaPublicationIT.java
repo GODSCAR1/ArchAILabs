@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutReply;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.OutboxKafkaRelay;
+import com.codeja.master_acdc.ordering.infrastructure.tracing.TraceContext;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import java.nio.file.Path;
@@ -138,7 +139,11 @@ class OrderEventsKafkaPublicationIT extends OrderEventSupport {
     String eventId = confirmationEventId(id);
     var unreachable =
         new OutboxKafkaRelay(
-            jdbc, new TransactionTemplate(transactions), producerFactory("localhost:1"), TOPIC);
+            jdbc,
+            new TransactionTemplate(transactions),
+            producerFactory("localhost:1"),
+            TOPIC,
+            TraceContext.noop());
 
     assertThatThrownBy(unreachable::publishPending).isInstanceOf(RuntimeException.class);
     assertThat(pendingCount(id)).isEqualTo(2);

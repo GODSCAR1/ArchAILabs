@@ -36,10 +36,29 @@ public final class CheckoutKafka {
     return send(REPLIES, key, json);
   }
 
+  public RecordMetadata sendReply(String json, String key, String traceparent) {
+    return send(REPLIES, key, json, traceparent);
+  }
+
   /** Publica un mensaje contractual en un topic de participantes. */
   public RecordMetadata send(String topic, String key, String json) {
     try (KafkaProducer<String, String> producer = new KafkaProducer<>(producerProperties())) {
       return producer.send(new ProducerRecord<>(topic, key, json)).get();
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("Interrupted while sending a checkout message", interrupted);
+    } catch (java.util.concurrent.ExecutionException failure) {
+      throw new IllegalStateException("Could not send a checkout message", failure);
+    }
+  }
+
+  public RecordMetadata send(String topic, String key, String json, String traceparent) {
+    ProducerRecord<String, String> record = new ProducerRecord<>(topic, key, json);
+    record
+        .headers()
+        .add("traceparent", traceparent.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    try (KafkaProducer<String, String> producer = new KafkaProducer<>(producerProperties())) {
+      return producer.send(record).get();
     } catch (InterruptedException interrupted) {
       Thread.currentThread().interrupt();
       throw new IllegalStateException("Interrupted while sending a checkout message", interrupted);

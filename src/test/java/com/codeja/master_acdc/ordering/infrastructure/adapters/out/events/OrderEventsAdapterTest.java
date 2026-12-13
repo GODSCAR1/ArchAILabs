@@ -23,6 +23,7 @@ import com.codeja.master_acdc.ordering.domain.model.Order;
 import com.codeja.master_acdc.ordering.domain.model.OrderConfirmation;
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
 import com.codeja.master_acdc.ordering.domain.model.OrderStatus;
+import com.codeja.master_acdc.ordering.infrastructure.tracing.TraceContext;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
@@ -37,7 +38,8 @@ class OrderEventsAdapterTest {
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private final ApplicationEventPublisher publisher = mock(ApplicationEventPublisher.class);
   private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
-  private final OrderEventsAdapter adapter = new OrderEventsAdapter(publisher, jdbc);
+  private final OrderEventsAdapter adapter =
+      new OrderEventsAdapter(publisher, jdbc, TraceContext.noop());
 
   @Test
   @DisplayName("La cancelación se envía al publicador de Spring")

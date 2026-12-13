@@ -7,6 +7,7 @@ import com.codeja.master_acdc.IntegrationTest;
 import com.codeja.master_acdc.billing.application.port.IssueInvoiceCommand;
 import com.codeja.master_acdc.billing.application.port.IssueInvoiceUseCase;
 import com.codeja.master_acdc.billing.infrastructure.adapters.out.messaging.BillingCheckoutKafkaRelay;
+import com.codeja.master_acdc.billing.infrastructure.tracing.TraceContext;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.HashMap;
@@ -53,7 +54,8 @@ class BillingRelayIT extends IntegrationTest {
             jdbc,
             new TransactionTemplate(manager),
             producerFactory("localhost:1"),
-            BillingCheckoutKafka.REPLIES);
+            BillingCheckoutKafka.REPLIES,
+            TraceContext.noop());
     assertThatThrownBy(unreachable::publishPending).isInstanceOf(RuntimeException.class);
     assertThat(published(sagaId)).isFalse();
 
@@ -151,7 +153,8 @@ class BillingRelayIT extends IntegrationTest {
             jdbc,
             new TransactionTemplate(manager),
             producerFactory(kafka.getBootstrapServers()),
-            BillingCheckoutKafka.REPLIES);
+            BillingCheckoutKafka.REPLIES,
+            TraceContext.noop());
 
     recreated.publishPending();
 
