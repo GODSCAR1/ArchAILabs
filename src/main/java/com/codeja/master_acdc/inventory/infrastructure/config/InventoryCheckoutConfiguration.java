@@ -11,13 +11,16 @@ import com.codeja.master_acdc.inventory.infrastructure.adapters.out.messaging.In
 import com.codeja.master_acdc.inventory.infrastructure.adapters.out.messaging.InventoryCheckoutKafkaRelay;
 import com.codeja.master_acdc.inventory.infrastructure.adapters.out.messaging.ScheduledInventoryCheckoutRelay;
 import com.codeja.master_acdc.inventory.infrastructure.adapters.out.persistence.CheckoutReplyOutboxAdapter;
+import com.codeja.master_acdc.inventory.infrastructure.adapters.out.persistence.InventoryOutboxPendingCount;
 import com.codeja.master_acdc.inventory.infrastructure.adapters.out.persistence.StockRepositoryAdapter;
 import com.codeja.master_acdc.inventory.infrastructure.adapters.out.persistence.StockReservationRepositoryAdapter;
 import com.codeja.master_acdc.inventory.infrastructure.tracing.TraceContext;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.observation.ObservationRegistry;
 import java.time.Clock;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.LongSupplier;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.producer.ProducerConfig;
@@ -35,6 +38,7 @@ import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
+import org.springframework.kafka.core.MicrometerConsumerListener;
 import org.springframework.kafka.core.ProducerFactory;
 import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
 import org.springframework.kafka.support.serializer.JacksonJsonDeserializer;
@@ -85,6 +89,12 @@ public class InventoryCheckoutConfiguration {
     return new CheckoutReplyOutboxAdapter(jdbc, clock, trace);
   }
 
+  /** Contribución local del único gauge de pendientes (ensamblada en Pedidos). */
+  @Bean("inventoryOutboxPending")
+  public LongSupplier inventoryOutboxPending(JdbcTemplate jdbc) {
+    return new InventoryOutboxPendingCount(jdbc);
+  }
+
   @Bean
   public ReserveCheckoutStockUseCase reserveCheckoutStockUseCase(
       StockReservationRepositoryAdapter reservations,
@@ -126,10 +136,11 @@ public class InventoryCheckoutConfiguration {
           KafkaProperties kafkaProperties,
           KafkaConnectionDetails connectionDetails,
           InventoryCheckoutFailureHandling handling,
-          ObservationRegistry observations) {
+          ObservationRegistry observations,
+          MeterRegistry meterRegistry) {
     ConcurrentKafkaListenerContainerFactory<String, InventoryCheckoutMessage> factory =
         new ConcurrentKafkaListenerContainerFactory<>();
-    factory.setConsumerFactory(consumerFactory(kafkaProperties, connectionDetails));
+    factory.setConsumerFactory(consumerFactory(kafkaProperties, connectionDetails, meterRegistry));
     factory.getContainerProperties().setObservationRegistry(observations);
     factory.getContainerProperties().setObservationEnabled(true);
     factory.setCommonErrorHandler(
@@ -141,7 +152,9 @@ public class InventoryCheckoutConfiguration {
   }
 
   private static ConsumerFactory<String, InventoryCheckoutMessage> consumerFactory(
-      KafkaProperties kafkaProperties, KafkaConnectionDetails connectionDetails) {
+      KafkaProperties kafkaProperties,
+      KafkaConnectionDetails connectionDetails,
+      MeterRegistry meterRegistry) {
     Map<String, Object> config = new HashMap<>(kafkaProperties.buildConsumerProperties());
     config.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, connectionDetails.getBootstrapServers());
     config.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
@@ -152,7 +165,10 @@ public class InventoryCheckoutConfiguration {
     config.put(
         JacksonJsonDeserializer.VALUE_DEFAULT_TYPE, InventoryCheckoutMessage.class.getName());
     config.put(JacksonJsonDeserializer.USE_TYPE_INFO_HEADERS, false);
-    return new DefaultKafkaConsumerFactory<>(config);
+    DefaultKafkaConsumerFactory<String, InventoryCheckoutMessage> factory =
+        new DefaultKafkaConsumerFactory<>(config);
+    factory.addListener(new MicrometerConsumerListener<>(meterRegistry));
+    return factory;
   }
 
   @Bean

@@ -21,8 +21,14 @@ import java.util.Date;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Value;
 
 class GatewaySecurityMatrixIT extends IntegrationTest {
+  // Lab S26: health vive en el puerto de gestión (management.server.port=0 en los IT), no en el
+  // principal.
+  @Value("${local.management.port}")
+  int managementPort;
+
   private static final String[][] ROUTES = {
     {"GET", "/actuator/health"},
     {"GET", "/api/products/SKU-1"},
@@ -62,7 +68,7 @@ class GatewaySecurityMatrixIT extends IntegrationTest {
             Instant.parse("2100-01-01T00:00:00Z"));
     for (int i = 0; i < 8; i++) {
       for (var token : new String[] {"", valid}) {
-        var response = send(ROUTES[i], token);
+        var response = i == 0 ? send(managementPort, ROUTES[i], token) : send(ROUTES[i], token);
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.headers().allValues("Set-Cookie")).isEmpty();
       }
@@ -148,8 +154,12 @@ class GatewaySecurityMatrixIT extends IntegrationTest {
   }
 
   private HttpResponse<String> send(String[] route, String token) throws Exception {
+    return send(port, route, token);
+  }
+
+  private HttpResponse<String> send(int targetPort, String[] route, String token) throws Exception {
     var request =
-        HttpRequest.newBuilder(URI.create("http://localhost:" + port + route[1]))
+        HttpRequest.newBuilder(URI.create("http://localhost:" + targetPort + route[1]))
             .method(route[0], HttpRequest.BodyPublishers.noBody());
     if (!token.isEmpty()) {
       request.header("Authorization", "Bearer " + token);

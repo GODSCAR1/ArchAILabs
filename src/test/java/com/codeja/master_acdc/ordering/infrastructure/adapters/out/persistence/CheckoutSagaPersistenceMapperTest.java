@@ -9,6 +9,7 @@ import com.codeja.master_acdc.ordering.domain.checkout.CheckoutPolicy;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutReply;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutSaga;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutTimeout;
+import com.codeja.master_acdc.ordering.domain.checkout.StoredCheckoutSaga;
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -48,6 +49,19 @@ class CheckoutSagaPersistenceMapperTest {
     assertThat(restored.pullCommands()).isEmpty();
     assertThatThrownBy(() -> restored.lines().clear())
         .isInstanceOf(UnsupportedOperationException.class);
+  }
+
+  @Test
+  @DisplayName("Recargar conserva el instante de creación")
+  void should_keep_created_at_when_mapping_stored_saga() {
+    CheckoutSaga saga = fresh(new BigDecimal("25.30"));
+
+    StoredCheckoutSaga stored =
+        CheckoutSagaPersistenceMapper.toStored(CheckoutSagaPersistenceMapper.toRow(saga), 3, T0);
+
+    assertThat(stored.version()).isEqualTo(3);
+    assertThat(stored.createdAt()).isEqualTo(T0);
+    assertThat(stored.saga().snapshot()).isEqualTo(saga.snapshot());
   }
 
   @Test

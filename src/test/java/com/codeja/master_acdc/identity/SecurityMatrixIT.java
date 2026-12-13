@@ -69,8 +69,9 @@ class SecurityMatrixIT extends SecurityMatrixCheckoutCases {
     RESET_REQUEST("POST /api/auth/password-reset/request", 202, 202, 202, 202, 202),
     RESET_CONFIRM("POST /api/auth/password-reset/confirm", 204, 204, 204, 204, 204),
     EXPORT("GET /api/admin/exports?name=pedidos.csv", 401, 403, 403, 403, 200),
-    HEALTH("GET /actuator/health", 200, 200, 200, 200, 200),
-    METRICS("GET /actuator/metrics", 401, 401, 401, 401, 401);
+    // Lab S26: Actuator vive en el puerto de gestión; el principal no lo sirve a nadie.
+    HEALTH("GET /actuator/health", 404, 404, 404, 404, 404),
+    METRICS("GET /actuator/metrics", 404, 404, 404, 404, 404);
 
     private final String label;
     private final int[] codes;

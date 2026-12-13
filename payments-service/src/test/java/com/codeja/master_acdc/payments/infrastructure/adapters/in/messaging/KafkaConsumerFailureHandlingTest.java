@@ -199,6 +199,9 @@ class KafkaConsumerFailureHandlingTest {
       context.registerBean(KafkaProperties.class, KafkaProperties::new);
       context.registerBean(KafkaConnectionDetails.class, () -> connectionDetails);
       context.registerBean(ObservationRegistry.class, () -> ObservationRegistry.NOOP);
+      context.registerBean(
+          io.micrometer.core.instrument.MeterRegistry.class,
+          io.micrometer.core.instrument.simple.SimpleMeterRegistry::new);
       context.register(PaymentCheckoutKafkaConfiguration.class);
       context.refresh();
       destroyed.set(

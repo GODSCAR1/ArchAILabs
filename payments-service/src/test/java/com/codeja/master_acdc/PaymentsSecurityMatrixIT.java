@@ -7,16 +7,24 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.github.tomakehurst.wiremock.client.WireMock;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.UUID;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 
 class PaymentsSecurityMatrixIT extends IntegrationTest {
+  @Value("${local.management.port}")
+  int managementPort;
+
   @Autowired private MockMvc mvc;
   @Autowired private JdbcTemplate jdbc;
 
@@ -114,12 +122,23 @@ class PaymentsSecurityMatrixIT extends IntegrationTest {
   @Test
   @DisplayName("Health público")
   void should_expose_health_when_called_anonymously() throws Exception {
-    mvc.perform(get("/actuator/health")).andExpect(status().isOk());
+    // Lab S26: health vive en el puerto de gestión; por el principal no existe.
+    Assertions.assertThat(health("")).isEqualTo(200);
     for (String role : new String[] {"CUSTOMER", "CATALOG_MANAGER", "SUPPORT", "ADMIN"}) {
-      mvc.perform(
-              get("/actuator/health")
-                  .header("Authorization", "Bearer " + TestTokens.issue("user", role)))
-          .andExpect(status().isOk());
+      Assertions.assertThat(health("Bearer " + TestTokens.issue("user", role))).isEqualTo(200);
     }
+    mvc.perform(get("/actuator/health")).andExpect(status().isNotFound());
+  }
+
+  private int health(String authorization) throws Exception {
+    var request =
+        HttpRequest.newBuilder(
+            URI.create("http://localhost:" + managementPort + "/actuator/health"));
+    if (!authorization.isEmpty()) {
+      request.header("Authorization", authorization);
+    }
+    return HttpClient.newHttpClient()
+        .send(request.build(), HttpResponse.BodyHandlers.discarding())
+        .statusCode();
   }
 }

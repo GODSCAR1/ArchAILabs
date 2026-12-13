@@ -3,6 +3,7 @@ package com.codeja.master_acdc.payments.infrastructure.config;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.micrometer.observation.ObservationRegistry;
 import java.lang.reflect.Method;
 import java.util.Arrays;
@@ -108,7 +109,8 @@ class PaymentCheckoutKafkaConfigurationTest {
               configuration.paymentsCheckoutErrorHandler(
                   handling, connectionDetails, ObservationRegistry.NOOP),
               handling,
-              ObservationRegistry.NOOP);
+              ObservationRegistry.NOOP,
+              new SimpleMeterRegistry());
 
       DefaultKafkaConsumerFactory<String, JsonNode> consumer =
           (DefaultKafkaConsumerFactory<String, JsonNode>) factory.getConsumerFactory();
@@ -141,7 +143,8 @@ class PaymentCheckoutKafkaConfigurationTest {
               configuration.paymentsCheckoutErrorHandler(
                   handling, connectionDetails, ObservationRegistry.NOOP),
               handling,
-              ObservationRegistry.NOOP);
+              ObservationRegistry.NOOP,
+              new SimpleMeterRegistry());
       DefaultKafkaConsumerFactory<String, JsonNode> consumer =
           (DefaultKafkaConsumerFactory<String, JsonNode>) factory.getConsumerFactory();
       try (ErrorHandlingDeserializer<JsonNode> deserializer =

@@ -944,8 +944,8 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "max by (application, client_id, topic) (kafka_consumer_fetch_manager_records_lag_max)",
-          "legendFormat": "{{application}} · {{topic}}",
+          "expr": "max by (application, client_id) (kafka_consumer_fetch_manager_records_lag_max)",
+          "legendFormat": "{{application}} · {{client_id}}",
           "range": true
         }
       ]

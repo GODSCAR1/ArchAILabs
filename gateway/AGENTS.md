@@ -12,9 +12,12 @@ No modifiques código fuera de este directorio.
 | `/api/products/**` | catalog-service |
 | `/api/payments/**` | payments-service |
 | `/api/admin/**`, `/api/users/**` | ordering-service |
-| `/actuator/health` | gateway |
+| `/actuator/health`, `/actuator/prometheus` (puerto de gestión) | gateway (local; nunca se reenvía) |
 
-Las reservas preceden a productos. `/internal/**` y `/.well-known/**` no se publican.
+Las reservas preceden a productos. `/internal/**`, `/.well-known/**` y `/actuator/**` no se publican:
+health y prometheus viven solo en el puerto de gestión (8081 en Compose, no publicado) y el proxy
+responde 404 a `/actuator/**` en el puerto principal. Los healthchecks externos deben apuntar a ese
+puerto de gestión.
 
 El gateway elimina sin distinguir mayúsculas `X-Customer-Id`, `X-User-Id`, `X-User`, `X-Username`,
 `X-Authenticated-User`, `X-Principal`, `X-Role`, `X-Roles`, `X-Authorities`, `X-Permissions`,

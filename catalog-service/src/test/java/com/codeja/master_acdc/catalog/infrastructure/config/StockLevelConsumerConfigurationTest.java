@@ -5,6 +5,7 @@ import static org.mockito.Mockito.mock;
 
 import com.codeja.master_acdc.catalog.infrastructure.adapters.in.messaging.StockLevelEventMessage;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.in.messaging.StockLevelEventsListener;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.micrometer.observation.ObservationRegistry;
 import java.util.List;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -27,7 +28,8 @@ class StockLevelConsumerConfigurationTest {
                 properties,
                 () -> List.of("localhost:9092"),
                 mock(DefaultErrorHandler.class),
-                ObservationRegistry.NOOP);
+                ObservationRegistry.NOOP,
+                new SimpleMeterRegistry());
 
     assertThat(factory.getConsumerFactory().getConfigurationProperties())
         .containsEntry(ConsumerConfig.GROUP_ID_CONFIG, "catalog-service-stock")

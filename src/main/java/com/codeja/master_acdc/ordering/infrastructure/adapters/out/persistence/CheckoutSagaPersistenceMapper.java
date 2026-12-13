@@ -9,6 +9,7 @@ import com.codeja.master_acdc.ordering.domain.checkout.CheckoutSaga;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutSnapshot;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutState;
 import com.codeja.master_acdc.ordering.domain.checkout.CompensationStep;
+import com.codeja.master_acdc.ordering.domain.checkout.StoredCheckoutSaga;
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -68,6 +69,10 @@ final class CheckoutSagaPersistenceMapper {
             failure,
             row.paymentRequested());
     return CheckoutSaga.restore(new CheckoutSnapshot(data, policy, progress));
+  }
+
+  static StoredCheckoutSaga toStored(CheckoutSagaRow row, int version, Instant createdAt) {
+    return new StoredCheckoutSaga(toDomain(row), version, createdAt);
   }
 
   private static String lines(List<OrderLine> lines) {
