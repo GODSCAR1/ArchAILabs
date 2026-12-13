@@ -70,6 +70,20 @@ class HexagonalArchitectureTest {
           .areAssignableTo(java.net.URLConnection.class)
           .because("el núcleo no habla HTTP: usa un puerto con su adaptador de salida (ADR 0017)");
 
+  // Lab S26: métricas y trazas son infraestructura. application declara un puerto (OrderMetrics) y
+  // Micrometer u OpenTelemetry viven en su adaptador o en config.
+  @ArchTest
+  static final ArchRule observability_stays_out_of_domain_and_application =
+      noClasses()
+          .that()
+          .resideInAnyPackage(DOMAIN, APPLICATION)
+          .should()
+          .dependOnClassesThat()
+          .resideInAnyPackage("io.micrometer..", "io.opentelemetry..")
+          .because(
+              "métricas y trazas son infraestructura (lab S26): declara un puerto en application"
+                  + " (como OrderMetrics) e implementa el adaptador en infrastructure/adapters");
+
   // ---------- Dominio ----------
 
   @ArchTest

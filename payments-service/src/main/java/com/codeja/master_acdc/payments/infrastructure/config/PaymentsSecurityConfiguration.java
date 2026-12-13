@@ -5,6 +5,7 @@ import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -22,6 +23,7 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import tools.jackson.databind.ObjectMapper;
 
 @Configuration(proxyBeanMethods = false)
@@ -34,7 +36,8 @@ public class PaymentsSecurityConfiguration {
 
   @Bean
   SecurityFilterChain paymentsSecurity(
-      HttpSecurity http, JwtDecoder decoder, PaymentSecurityProblems problems) throws Exception {
+      HttpSecurity http, JwtDecoder decoder, PaymentSecurityProblems problems, Environment env)
+      throws Exception {
     JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
     converter.setJwtGrantedAuthoritiesConverter(
         jwt -> {
@@ -55,6 +58,8 @@ public class PaymentsSecurityConfiguration {
         .authorizeHttpRequests(
             auth ->
                 auth.requestMatchers(HttpMethod.GET, "/actuator/health")
+                    .permitAll()
+                    .requestMatchers(prometheusOnManagementPort(env))
                     .permitAll()
                     .anyRequest()
                     .authenticated())
@@ -92,5 +97,20 @@ public class PaymentsSecurityConfiguration {
         throw new BadJwtException("Invalid or unverifiable token", failure);
       }
     };
+  }
+
+  /**
+   * Lab S26: {@code GET /actuator/prometheus} sin credenciales solo si la petición entra por el
+   * puerto de gestión ({@code local.management.port}). El compose no lo publica: solo Prometheus
+   * llega a él por la red interna. Por el puerto principal, o sin puerto de gestión propio (tests
+   * con MockMvc), no coincide y la petición sigue las reglas de siempre.
+   */
+  static RequestMatcher prometheusOnManagementPort(Environment env) {
+    RequestMatcher path =
+        PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/actuator/prometheus");
+    return request ->
+        path.matches(request)
+            && String.valueOf(request.getLocalPort())
+                .equals(env.getProperty("local.management.port"));
   }
 }

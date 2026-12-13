@@ -429,6 +429,29 @@ if [[ "${1:---fast}" == "--full" && -n "$ARCH_TOUCHED" ]]; then
 else
   echo "  (modo --fast o sin cambios en docs/architecture/: se omite)"
 fi
+echo "▶ Observabilidad: reglas de Prometheus y panel de Grafana (lab S26, docs/lab-s26.md)"
+# promtool (de la imagen de Prometheus de compose.yaml) valida prometheus.yml y las reglas, y comprueba
+# que cada alerta se dispara con su condición (tests/shop-alerts-test.yml);
+# check-dashboard.py valida el panel provisionado (uid de las fuentes, unidades, filas). Solo en --full.
+if [[ "${1:---fast}" == "--full" ]]; then
+  command -v docker >/dev/null || { echo "AC/DC: falta docker; no puedo validar observability/." >&2; exit 1; }
+  OBS_PY=""
+  for c in python3 python; do command -v "$c" >/dev/null && "$c" -c 'import sys' 2>/dev/null && { OBS_PY=$c; break; }; done
+  [[ -n "$OBS_PY" ]] || { echo "AC/DC: falta python para validar el panel de Grafana." >&2; exit 1; }
+  OBS_W="$(pwd -W 2>/dev/null || pwd)/observability/prometheus"
+  MSYS_NO_PATHCONV=1 docker run --rm --entrypoint promtool -v "$OBS_W:/etc/prometheus:ro" prom/prometheus:v3.16.0 \
+    check config /etc/prometheus/prometheus.yml \
+    || { echo "AC/DC: promtool rechaza observability/prometheus/prometheus.yml." >&2; exit 1; }
+  MSYS_NO_PATHCONV=1 docker run --rm --entrypoint promtool -v "$OBS_W:/etc/prometheus:ro" prom/prometheus:v3.16.0 \
+    check rules /etc/prometheus/rules/shop.yml \
+    || { echo "AC/DC: promtool rechaza las reglas de alerta. Arregla la sintaxis; los umbrales y los for no se relajan (zona protegida)." >&2; exit 1; }
+  MSYS_NO_PATHCONV=1 docker run --rm --entrypoint promtool -v "$OBS_W:/etc/prometheus:ro" -w /etc/prometheus/tests \
+    prom/prometheus:v3.16.0 test rules shop-alerts-test.yml \
+    || { echo "AC/DC: una alerta no se dispara como espera observability/prometheus/tests/shop-alerts-test.yml." >&2; exit 1; }
+  "$OBS_PY" scripts/check-dashboard.py
+else
+  echo "  (modo --fast: se omite)"
+fi
 echo "▶ Capa 3: mutation testing de pricing (lab S15, docs/lab-s15.md)"
 # --full siempre; --fast solo si la rama toca pricing (PIT tarda < 1 min con targetTests, pero no se paga en cada turno).
 PIT_DIRS=(src/main/java/com/codeja/master_acdc/pricing src/test/java/com/codeja/master_acdc/pricing)

@@ -12,6 +12,8 @@ const PRODUCT_ID = __ENV.PRODUCT_ID;
 const ORDER_ID = __ENV.ORDER_ID;
 const ORDER_TOKEN = __ENV.ORDER_TOKEN;
 const CHECKOUT_TOKENS = (__ENV.CHECKOUT_TOKENS || '').split(',').filter(Boolean);
+// Lab S26 paso 8: el incidente dura 5 minutos (DURATION=5m); por defecto, los 2 minutos del S25.
+const DURATION = __ENV.DURATION || '2m';
 const TERMINAL = ['PAID', 'REJECTED', 'CANCELLED', 'REFUNDED'];
 
 const rateLimited = new Rate('rate_limited');
@@ -23,19 +25,19 @@ export const options = {
     catalog: {
       executor: 'constant-vus',
       vus: Number(__ENV.CATALOG_VUS || 10),
-      duration: '2m',
+      duration: DURATION,
       exec: 'catalog',
     },
     orders: {
       executor: 'constant-vus',
       vus: Number(__ENV.ORDER_VUS || 2),
-      duration: '2m',
+      duration: DURATION,
       exec: 'orders',
     },
     checkout: {
       executor: 'constant-vus',
       vus: Math.max(1, CHECKOUT_TOKENS.length),
-      duration: '2m',
+      duration: DURATION,
       exec: 'checkout',
     },
   },

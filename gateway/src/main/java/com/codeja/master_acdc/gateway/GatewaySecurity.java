@@ -3,6 +3,7 @@ package com.codeja.master_acdc.gateway;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -20,12 +21,15 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import tools.jackson.databind.ObjectMapper;
 
 @Configuration
 class GatewaySecurity {
   @Bean
-  SecurityFilterChain gatewaySecurityFilterChain(HttpSecurity http, ObjectMapper json) {
+  SecurityFilterChain gatewaySecurityFilterChain(
+      HttpSecurity http, ObjectMapper json, Environment env) {
     var entryPoint = new UnauthorizedEntryPoint(json);
     http.csrf(csrf -> csrf.disable())
         .sessionManagement(
@@ -34,6 +38,8 @@ class GatewaySecurity {
             requests ->
                 requests
                     .requestMatchers(HttpMethod.GET, "/actuator/health")
+                    .permitAll()
+                    .requestMatchers(prometheusOnManagementPort(env))
                     .permitAll()
                     .requestMatchers(HttpMethod.GET, "/api/products/**")
                     .permitAll()
@@ -97,5 +103,20 @@ class GatewaySecurity {
       problem.setInstance(java.net.URI.create(request.getRequestURI()));
       json.writeValue(response.getOutputStream(), problem);
     }
+  }
+
+  /**
+   * Lab S26: {@code GET /actuator/prometheus} sin credenciales solo si la petición entra por el
+   * puerto de gestión ({@code local.management.port}). El compose no lo publica: solo Prometheus
+   * llega a él por la red interna. Por el puerto principal, o sin puerto de gestión propio (tests
+   * con MockMvc), no coincide y la petición sigue las reglas de siempre.
+   */
+  static RequestMatcher prometheusOnManagementPort(Environment env) {
+    RequestMatcher path =
+        PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/actuator/prometheus");
+    return request ->
+        path.matches(request)
+            && String.valueOf(request.getLocalPort())
+                .equals(env.getProperty("local.management.port"));
   }
 }

@@ -29,6 +29,8 @@
     <url/>
   </scm>
   <properties>
+    <!-- Lab S26: el sufijo alpha es el de la instrumentación de OTel (nota 121) -->
+    <opentelemetry-logback-appender.version>2.34.0-alpha</opentelemetry-logback-appender.version>
     <java.version>25</java.version>
     <!-- Lab S23 paso 7: contrato OpenAPI generado desde los controladores (rama 3.x = Spring Boot 4) -->
     <springdoc.version>3.2.0</springdoc.version>
@@ -143,6 +145,31 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-actuator</artifactId>
+    </dependency>
+    <!-- Lab S26 (notas 119-121): métricas para Prometheus, trazas y logs por OTLP -->
+    <dependency>
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-registry-prometheus</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-opentelemetry</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.opentelemetry.instrumentation</groupId>
+      <artifactId>opentelemetry-logback-appender-1.0</artifactId>
+      <version>${opentelemetry-logback-appender.version}</version>
+    </dependency>
+    <!-- Lab S26 paso 7: @AutoConfigureMetrics y @AutoConfigureTracing -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-actuator-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-opentelemetry-test</artifactId>
+      <scope>test</scope>
     </dependency>
 
     <dependency>

@@ -8,6 +8,7 @@ import org.springframework.boot.security.autoconfigure.actuate.web.servlet.Endpo
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -47,7 +48,8 @@ public class HttpSecurityConfiguration {
       HttpSecurity http,
       SecurityProblems problems,
       @Value("${shop.ops.user}") String user,
-      @Value("${shop.ops.password-hash}") String hash)
+      @Value("${shop.ops.password-hash}") String hash,
+      Environment env)
       throws Exception {
     var users =
         new InMemoryUserDetailsManager(User.withUsername(user).password(hash).roles("OPS").build());
@@ -65,6 +67,8 @@ public class HttpSecurityConfiguration {
         .authorizeHttpRequests(
             auth ->
                 auth.requestMatchers(EndpointRequest.to("health"))
+                    .permitAll()
+                    .requestMatchers(prometheusOnManagementPort(env))
                     .permitAll()
                     .anyRequest()
                     .hasRole("OPS"))
@@ -160,5 +164,20 @@ public class HttpSecurityConfiguration {
     var converter = new JwtAuthenticationConverter();
     converter.setJwtGrantedAuthoritiesConverter(new RolesAndPermissionsConverter());
     return converter;
+  }
+
+  /**
+   * Lab S26: {@code GET /actuator/prometheus} sin credenciales solo si la petición entra por el
+   * puerto de gestión ({@code local.management.port}). El compose no lo publica: solo Prometheus
+   * llega a él por la red interna. Por el puerto principal, o sin puerto de gestión propio (tests
+   * con MockMvc), no coincide y la petición sigue las reglas de siempre.
+   */
+  static RequestMatcher prometheusOnManagementPort(Environment env) {
+    RequestMatcher path =
+        PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/actuator/prometheus");
+    return request ->
+        path.matches(request)
+            && String.valueOf(request.getLocalPort())
+                .equals(env.getProperty("local.management.port"));
   }
 }

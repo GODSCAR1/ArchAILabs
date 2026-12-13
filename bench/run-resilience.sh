@@ -15,6 +15,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 GATEWAY_URL="${GATEWAY_URL:-http://localhost:8000}"
+# Lab S26 paso 8: misma prueba alargada (DURATION=5m FAULT_START=120 FAULT_END=240). Por defecto, la del S25.
+DURATION="${DURATION:-2m}"
+FAULT_START="${FAULT_START:-30}"
+FAULT_END="${FAULT_END:-90}"
 PYTHON="${PYTHON:-$(command -v python3 || command -v python || true)}"
 [[ -n "$PYTHON" ]] || { echo "Falta python3/python para leer los JSON de la API" >&2; exit 1; }
 for tool in docker curl; do
@@ -164,13 +168,13 @@ gateway_admin() {
 }
 gateway_admin DELETE > /dev/null
 
-echo "Lanzando k6 (2 min) en la red de compose ($NETWORK)..."
+echo "Lanzando k6 ($DURATION) en la red de compose ($NETWORK)..."
 # Con el uid del host: el usuario de la imagen de k6 no puede escribir en bench/results/.
 docker run --rm --network "$NETWORK" --user "$(id -u):$(id -g)" \
   -v "$ROOT/bench:/bench:ro" -v "$RUN_DIR:/results" \
   -e BASE_URL=http://gateway:8080 \
   -e PRODUCT_ID="$PRODUCT_ID" -e ORDER_ID="$ORDER_ID" \
-  -e ORDER_TOKEN="${TOKENS[3]}" -e CHECKOUT_TOKENS="$CHECKOUT_TOKENS" \
+  -e ORDER_TOKEN="${TOKENS[3]}" -e CHECKOUT_TOKENS="$CHECKOUT_TOKENS" -e DURATION="$DURATION" \
   grafana/k6 run --summary-export /results/summary.json --out csv=/results/raw.csv \
   /bench/k6-resilience.js > "$RUN_DIR/k6.txt" 2>&1 &
 K6_PID=$!
@@ -181,12 +185,12 @@ SAMPLER_PIDS+=("$!")
 sample_lag "$RUN_DIR/payments-lag.csv" &
 SAMPLER_PIDS+=("$!")
 
-sleep 30
-echo "Inyectando 30 s de latencia en la pasarela (fase 'durante', 60 s)..."
+sleep "$FAULT_START"
+echo "Inyectando 30 s de latencia en la pasarela (fase 'durante', $((FAULT_END - FAULT_START)) s)..."
 docker compose exec -T toxiproxy \
   /toxiproxy-cli toxic add -t latency -n "$TOXIC" -a latency=30000 payment_gateway > /dev/null
 echo "fault=$(date +%s)" >> "$RUN_DIR/phases.txt"
-sleep 60
+sleep "$((FAULT_END - FAULT_START))"
 echo "Retirando la latencia (fase 'después': recuperación)..."
 docker compose exec -T toxiproxy /toxiproxy-cli toxic remove -n "$TOXIC" payment_gateway > /dev/null
 echo "recovery=$(date +%s)" >> "$RUN_DIR/phases.txt"
