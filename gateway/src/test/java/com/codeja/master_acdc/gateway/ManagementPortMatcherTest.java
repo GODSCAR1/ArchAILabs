@@ -1,0 +1,36 @@
+package com.codeja.master_acdc.gateway;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.mock.env.MockEnvironment;
+import org.springframework.mock.web.MockHttpServletRequest;
+
+/** Lab S26: el gateway solo sirve /actuator/prometheus anónimo por su puerto de gestión. */
+class ManagementPortMatcherTest {
+  @ParameterizedTest(name = "{0} {1} por el puerto {2} (gestión: {3}) → {4}")
+  @CsvSource(
+      nullValues = "-",
+      value = {
+        "GET, /actuator/prometheus, 8081, 8081, true",
+        "GET, /actuator/prometheus, 8080, 8081, false",
+        "GET, /actuator/prometheus, 8080, -, false",
+        "GET, /actuator/health, 8081, 8081, false"
+      })
+  @DisplayName("Prometheus anónimo solo por el puerto de gestión del gateway")
+  void should_match_only_prometheus_when_request_enters_through_management_port(
+      String method, String path, int port, String managementPort, boolean expected) {
+    var environment = new MockEnvironment();
+    if (managementPort != null) {
+      environment.setProperty("local.management.port", managementPort);
+    }
+    var request = new MockHttpServletRequest(method, path);
+    request.setLocalPort(port);
+
+    var matcher = GatewaySecurity.prometheusOnManagementPort(environment);
+
+    assertThat(matcher.matches(request)).isEqualTo(expected);
+  }
+}
