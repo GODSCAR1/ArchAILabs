@@ -116,14 +116,14 @@ class ServiceMetricsContractIT extends CheckoutHttpSupport {
     UUID saga = UUID.randomUUID();
     insertPending(product, saga);
 
-    assertThat(gauge()).isEqualTo(6.0);
+    assertThat(gauge()).isEqualTo(5.0);
 
     runSql(
         "update outbox_event set published_at = now() where aggregate_id = '"
             + product
             + "' and aggregate_version = 1");
 
-    assertThat(gauge()).isEqualTo(5.0);
+    assertThat(gauge()).isEqualTo(4.0);
   }
 
   @Test
@@ -247,14 +247,17 @@ class ServiceMetricsContractIT extends CheckoutHttpSupport {
             + "', now(), '{}'::jsonb)");
   }
 
+  // Lab S26: ya publicada. El relay de Facturación tiene su planificador activo en los IT y una
+  // fila pendiente podía publicarse entre la inserción y el scrape; el conteo de Facturación ya lo
+  // prueba OutboxPendingCountIT.
   private void insertBillingPending(UUID saga) {
     runSql(
-        "insert into billing_checkout_outbox (saga_id, event_id, occurred_at, message)"
-            + " values ('"
+        "insert into billing_checkout_outbox"
+            + " (saga_id, event_id, occurred_at, message, published_at) values ('"
             + saga
             + "', '"
             + UUID.randomUUID()
-            + "', now(), '{}'::jsonb)");
+            + "', now(), '{}'::jsonb, now())");
   }
 
   private double gauge() throws Exception {
