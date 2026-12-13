@@ -64,8 +64,7 @@ class TraceContextTest {
         "00-" + TRACE + "-0000000000000000-01"
       })
   @DisplayName("Sin contexto válido se inicia una traza nueva, nunca la guardada")
-  void should_start_new_trace_when_traceparent_is_missing_or_invalid(
-      @Nullable String traceparent) {
+  void should_start_new_trace_when_traceparent_is_missing_or_invalid(@Nullable String traceparent) {
     String captured = captureInside(traceparent);
 
     assertThat(captured).matches("00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]").doesNotContain(TRACE);
