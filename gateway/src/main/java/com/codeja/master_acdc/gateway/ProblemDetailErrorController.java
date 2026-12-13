@@ -7,17 +7,20 @@ import org.springframework.boot.webmvc.error.ErrorController;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
-import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Errores que llegan al dispatch de error: ProblemDetail con el traceId y sin detalles internos.
+ * Es el manejador de /error (como el BasicErrorController de Boot), no una API del gateway: por
+ * eso es un @Controller y el gateway sigue sin contrato OpenAPI propio. ResponseEntity escribe el
+ * cuerpo.
  */
-@RestController
+@Controller
 public class ProblemDetailErrorController implements ErrorController {
   private static final String ERROR_PATH = "${server.error.path:${error.path:/error}}";
 
