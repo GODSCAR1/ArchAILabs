@@ -9,7 +9,7 @@ real verificado por `ServiceMetricsContractIT` en cada proyecto; no de supuestos
 (`management.server.port`, 8081 en Compose, no publicado) sin JWT ni Basic. El puerto principal no
 sirve métricas y el gateway nunca reenvía `/actuator/**` con token válido (el proxy responde 404).
 `/actuator/metrics`, `/actuator/env` y `/actuator/configprops` no se exponen
-(`management.endpoints.web.exposure.include=health,prometheus`); sin credenciales en el puerto de
+(la exposición web solo incluye `health` y `prometheus`); sin credenciales en el puerto de
 gestión, ordering responde 404 y los demás servicios 401 con challenge.
 
 En los tests de integración el puerto de gestión es aleatorio (`management.server.port=0` en las

@@ -71,3 +71,15 @@ construir el problema; el proxy reenvía intacto el problema remoto, incluido su
 | Pago durante el fallo | |
 | Pago con el circuito abierto | |
 | Pago correcto anterior al fallo | |
+
+## Triaje de la capa 2
+
+Semgrep (`spring-actuator-dangerous-endpoints-enabled`) marca la exposición `health,prometheus` en las
+properties de ordering, catalog y payments. Clasificado como **falso positivo** por la persona
+(2026-12-13): el lab exige el scrape de `/actuator/prometheus`; Actuator solo vive en el puerto de
+gestión 8081, que el compose no publica, y `prometheusOnManagementPort` solo deja pasar prometheus
+anónimo por ese puerto (por el principal, 404; `ServiceMetricsContractIT` y las matrices de seguridad
+lo comprueban). Supresión con `nosemgrep` justificada en cada fichero y registrada en
+`scripts/security-suppressions.txt`. Alternativas descartadas: métricas por OTLP (rompe el scrape, los
+destinos `UP` y la alerta `ServiceDown`) y pasar las properties a YAML (esquiva la regla sin cambiar el
+riesgo).

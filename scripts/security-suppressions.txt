@@ -1,6 +1,9 @@
 # Supresiones (nosemgrep, gitleaks:allow) aprobadas por una persona. Una ruta por línea.
 # verify-quality.sh falla si aparece una supresión en cualquier otro archivo (lab S13).
-# S-10: metrics del Actuator protegido por la cadena actuatorSecurity (docs/lab-s13.md, triaje).
+# S-10 (lab S13), revisado en S26: metrics ya no se expone; prometheus solo por el puerto de gestión.
 src/main/resources/application.properties
+# Lab S26: prometheus del Actuator solo por el puerto de gestión, no publicado (docs/lab-s26.md, triaje).
+catalog-service/src/main/resources/application.properties
+payments-service/src/main/resources/application.properties
 # Lab S16b (capa 1): @SuppressWarnings("PMD.GodClass") en la matriz de seguridad (docs/lab-s16b.md, triage).
 src/test/java/com/codeja/master_acdc/identity/SecurityMatrixIT.java
