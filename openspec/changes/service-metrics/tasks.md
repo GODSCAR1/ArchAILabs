@@ -41,7 +41,7 @@ Solo planificación: las casillas se ejecutan tras revisión humana y una nueva 
 
 ## 6. Verificación conjunta del encargo
 
-- [ ] 6.1 Ejecutar unitarios afectados y los tests de contrato de los cuatro proyectos, todos los IT de ordering e identity y los IT afectados de billing/inventory; ejecutar IT de los otros servicios según lo tocado. Verificación: informes Surefire/Failsafe verdes usando `scripts/remote-run.sh` para IT y cualquier test delegado por homelab, secuencialmente; si homelab no responde, detenerse sin ejecutar localmente.
+- [x] 6.1 Ejecutar unitarios afectados y los tests de contrato de los cuatro proyectos, todos los IT de ordering e identity y los IT afectados de billing/inventory; ejecutar IT de los otros servicios según lo tocado. Verificación: informes Surefire/Failsafe verdes usando `scripts/remote-run.sh` para IT y cualquier test delegado por homelab, secuencialmente; si homelab no responde, detenerse sin ejecutar localmente.
 - [x] 6.2 Aplicar formato, actualizar el grafo tras modificar código y ejecutar `bash ./verify-quality.sh --fast` con timeout mínimo 600 s. Verificación: salida verde del Verify sin cambiar reglas, scripts, umbrales ni tests guardianes; registrar cualquier bloqueo de entorno y no presentarlo como aprobación.
 - [x] 6.3 Validar el change con `openspec validate service-metrics --strict` y revisar que el diff implementado coincide con el alcance y autorizaciones. Verificación: validación OpenSpec, tests de las secciones anteriores y revisión humana de archivos protegidos; entregar los resultados y las acciones externas de despliegue pendientes.
 
