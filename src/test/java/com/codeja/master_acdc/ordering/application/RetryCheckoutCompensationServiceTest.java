@@ -50,7 +50,8 @@ class RetryCheckoutCompensationServiceTest {
   @Test
   void should_relaunch_refund_when_saga_is_stuck_and_preserve_reason() {
     when(store.loadByOrderId(ORDER))
-        .thenReturn(Optional.of(new StoredCheckoutSaga(saga(CompensationStep.REFUND_PAYMENT), 7)));
+        .thenReturn(
+            Optional.of(new StoredCheckoutSaga(saga(CompensationStep.REFUND_PAYMENT), 7, NOW)));
     when(store.save(any(), eq(7))).thenReturn(8);
 
     var detail = service.retry(ORDER);
@@ -85,7 +86,8 @@ class RetryCheckoutCompensationServiceTest {
   @Test
   void should_relaunch_release_when_stuck_on_stock_step() {
     when(store.loadByOrderId(ORDER))
-        .thenReturn(Optional.of(new StoredCheckoutSaga(saga(CompensationStep.RELEASE_STOCK), 4)));
+        .thenReturn(
+            Optional.of(new StoredCheckoutSaga(saga(CompensationStep.RELEASE_STOCK), 4, NOW)));
     when(store.save(any(), eq(4))).thenReturn(5);
 
     service.retry(ORDER);
@@ -102,7 +104,7 @@ class RetryCheckoutCompensationServiceTest {
   @Test
   void should_reject_when_saga_is_not_stuck() {
     when(store.loadByOrderId(ORDER))
-        .thenReturn(Optional.of(new StoredCheckoutSaga(completed(), 2)));
+        .thenReturn(Optional.of(new StoredCheckoutSaga(completed(), 2, NOW)));
 
     assertThatThrownBy(() -> service.retry(ORDER))
         .isInstanceOf(CheckoutCompensationNotStuckException.class);

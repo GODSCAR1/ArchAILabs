@@ -130,7 +130,7 @@ class CancelOrderServiceTest {
                 Duration.ofSeconds(30)),
             NOW);
     given(checkout.loadByOrderId(ORDER_ID))
-        .willReturn(Optional.of(new StoredCheckoutSaga(saga, 1)));
+        .willReturn(Optional.of(new StoredCheckoutSaga(saga, 1, NOW)));
     var before = saga.snapshot();
 
     assertThatThrownBy(() -> service.cancel(new CancelOrderCommand(ORDER_ID, CUSTOMER_ID)))

@@ -2,6 +2,7 @@ package com.codeja.master_acdc.payments.infrastructure.config;
 
 import com.codeja.master_acdc.payments.infrastructure.adapters.in.messaging.KafkaConsumerFailureHandling;
 import com.codeja.master_acdc.payments.infrastructure.adapters.out.messaging.PaymentCheckoutDeadLetters;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.util.HashMap;
 import java.util.Map;
 import org.apache.kafka.clients.admin.NewTopic;
@@ -18,6 +19,7 @@ import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
+import org.springframework.kafka.core.MicrometerConsumerListener;
 import org.springframework.kafka.core.ProducerFactory;
 import org.springframework.kafka.listener.ContainerProperties;
 import org.springframework.kafka.listener.DefaultErrorHandler;
@@ -90,7 +92,8 @@ public class PaymentCheckoutKafkaConfiguration {
       KafkaProperties properties,
       KafkaConnectionDetails connectionDetails,
       DefaultErrorHandler paymentsCheckoutErrorHandler,
-      KafkaConsumerFailureHandling handling) {
+      KafkaConsumerFailureHandling handling,
+      MeterRegistry meterRegistry) {
     JsonMapper mapper =
         JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
     Map<String, Object> config = new HashMap<>(properties.buildConsumerProperties());
@@ -101,11 +104,13 @@ public class PaymentCheckoutKafkaConfiguration {
     config.put(ConsumerConfig.ALLOW_AUTO_CREATE_TOPICS_CONFIG, false);
     ConcurrentKafkaListenerContainerFactory<String, JsonNode> factory =
         new ConcurrentKafkaListenerContainerFactory<>();
-    factory.setConsumerFactory(
+    DefaultKafkaConsumerFactory<String, JsonNode> consumerFactory =
         new DefaultKafkaConsumerFactory<>(
             config,
             new StringDeserializer(),
-            new ErrorHandlingDeserializer<>(jsonDeserializer(mapper))));
+            new ErrorHandlingDeserializer<>(jsonDeserializer(mapper)));
+    consumerFactory.addListener(new MicrometerConsumerListener<>(meterRegistry));
+    factory.setConsumerFactory(consumerFactory);
     factory.setConcurrency(CONCURRENCY);
     factory.setAutoStartup(properties.getListener().isAutoStartup());
     factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.RECORD);

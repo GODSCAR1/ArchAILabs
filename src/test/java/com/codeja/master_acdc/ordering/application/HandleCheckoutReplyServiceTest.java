@@ -3,6 +3,7 @@ package com.codeja.master_acdc.ordering.application;
 import static com.codeja.master_acdc.ordering.OrderFixtures.NOW;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -11,6 +12,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.codeja.master_acdc.ordering.application.port.OrderMetrics;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutCommand;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutData;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutFailureReason;
@@ -34,6 +36,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 class HandleCheckoutReplyServiceTest {
@@ -41,6 +44,7 @@ class HandleCheckoutReplyServiceTest {
   private static final UUID ORDER = UUID.fromString("22222222-2222-2222-2222-222222222222");
   private static final UUID PRODUCT = UUID.fromString("33333333-3333-3333-3333-333333333333");
   private static final Currency EUR = Currency.getInstance("EUR");
+  private static final java.time.Instant CREATED = NOW.minusSeconds(90);
   private static final CheckoutPolicy POLICY =
       new CheckoutPolicy(
           Duration.ofSeconds(10),
@@ -52,9 +56,14 @@ class HandleCheckoutReplyServiceTest {
   private final CheckoutSagaStore store = mock(CheckoutSagaStore.class);
   private final CheckoutCommandProcessor processor = mock(CheckoutCommandProcessor.class);
   private final PublishCheckoutEvents checkoutEvents = mock(PublishCheckoutEvents.class);
+  private final OrderMetrics metrics = mock(OrderMetrics.class);
   private final HandleCheckoutReplyService service =
       new HandleCheckoutReplyService(
-          store, processor, checkoutEvents, com.codeja.master_acdc.ordering.OrderFixtures.CLOCK);
+          store,
+          processor,
+          checkoutEvents,
+          com.codeja.master_acdc.ordering.OrderFixtures.CLOCK,
+          metrics);
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("replies")
@@ -65,7 +74,7 @@ class HandleCheckoutReplyServiceTest {
       CheckoutReply reply,
       CheckoutState expectedState,
       List<CheckoutCommand> expectedCommands) {
-    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(saga, 7)));
+    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(saga, 7, CREATED)));
 
     service.handle(reply);
 
@@ -79,7 +88,7 @@ class HandleCheckoutReplyServiceTest {
   void should_publish_accepted_steps_when_reply_advances_the_saga() {
     CheckoutSaga saga = placed();
     saga.pullEvents();
-    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(saga, 1)));
+    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(saga, 1, CREATED)));
     when(store.save(same(saga), eq(1))).thenReturn(2);
 
     service.handle(new CheckoutReply.StockReserved(SAGA));
@@ -103,7 +112,7 @@ class HandleCheckoutReplyServiceTest {
   @DisplayName("Respuesta duplicada no repite efectos")
   void should_ignore_duplicate_when_no_progress_or_commands_are_new() {
     CheckoutSaga saga = reserved();
-    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(saga, 2)));
+    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(saga, 2, CREATED)));
 
     service.handle(new CheckoutReply.StockReserved(SAGA));
 
@@ -111,6 +120,7 @@ class HandleCheckoutReplyServiceTest {
         .save(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyInt());
     verifyNoInteractions(processor);
     verifyNoInteractions(checkoutEvents);
+    verifyNoInteractions(metrics);
   }
 
   @Test
@@ -118,7 +128,7 @@ class HandleCheckoutReplyServiceTest {
   void should_enqueue_refund_when_late_payment_is_captured() {
     CheckoutSaga saga = failedAfterRelease(CheckoutFailureReason.PAYMENT_DECLINED);
     CheckoutState before = saga.state();
-    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(saga, 5)));
+    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(saga, 5, CREATED)));
 
     service.handle(new CheckoutReply.PaymentCaptured(SAGA));
 
@@ -126,6 +136,87 @@ class HandleCheckoutReplyServiceTest {
     verify(store).save(same(saga), eq(5));
     verify(processor)
         .apply(same(saga), eq(List.of(new CheckoutCommand.RefundPayment(SAGA, ORDER))), eq(NOW));
+    verifyNoInteractions(metrics);
+  }
+
+  @Test
+  @DisplayName("Captura aceptada cuenta antes de completar la compra")
+  void should_count_paid_when_capture_advances_before_the_invoice() {
+    CheckoutSaga saga = reserved();
+    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(saga, 2, CREATED)));
+
+    service.handle(new CheckoutReply.PaymentCaptured(SAGA));
+
+    verify(metrics).paid(PaymentMethod.CARD);
+    verify(metrics, never()).checkoutFinished(any(), any());
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(
+      value = CheckoutFailureReason.class,
+      names = {
+        "PAYMENT_DECLINED",
+        "PAYMENT_TIMEOUT",
+        "PAYMENT_GATEWAY_UNAVAILABLE",
+        "PAYMENT_CAPACITY_EXCEEDED"
+      })
+  @DisplayName("Fallo de pago cuenta tras terminar la compensación")
+  void should_count_rejected_when_failed_by_a_payment_reason(CheckoutFailureReason reason) {
+    CheckoutSaga saga = releasable(reason);
+    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(saga, 3, CREATED)));
+
+    service.handle(new CheckoutReply.StockReleased(SAGA));
+
+    assertThat(saga.state()).isEqualTo(CheckoutState.FAILED);
+    assertThat(saga.reason()).contains(reason);
+    verify(metrics).paymentRejected(PaymentMethod.CARD, reason);
+    verify(metrics).checkoutFinished(PaymentMethod.CARD, Duration.ofSeconds(90));
+    verify(metrics, never()).paid(any());
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(
+      value = CheckoutFailureReason.class,
+      names = {"INSUFFICIENT_STOCK", "UNKNOWN_PRODUCT", "INVENTORY_TIMEOUT"})
+  @DisplayName("Inventario y compensación incompleta no cuentan como rechazo de pago")
+  void should_not_count_rejected_when_failure_is_not_a_payment_reason(
+      CheckoutFailureReason reason) {
+    CheckoutSaga saga = placed();
+    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(saga, 1, CREATED)));
+
+    service.handle(new CheckoutReply.StockRejected(SAGA, reason));
+
+    verify(metrics, never()).paymentRejected(any(), any());
+    verify(metrics).checkoutFinished(PaymentMethod.CARD, Duration.ofSeconds(90));
+  }
+
+  @Test
+  @DisplayName("Duración sobrevive a la reconstrucción de la SAGA")
+  void should_measure_duration_when_completed_from_persisted_creation() {
+    CheckoutSaga saga = issuing();
+    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(saga, 4, CREATED)));
+
+    service.handle(new CheckoutReply.InvoiceIssued(SAGA));
+
+    assertThat(saga.state()).isEqualTo(CheckoutState.COMPLETED);
+    verify(metrics).checkoutFinished(PaymentMethod.CARD, Duration.ofSeconds(90));
+    verify(metrics, never()).paid(any());
+  }
+
+  @Test
+  @DisplayName("Estados no terminales y duplicados no añaden duración")
+  void should_not_measure_duration_when_state_is_intermediate_or_duplicated() {
+    CheckoutSaga intermediate = reserved();
+    when(store.load(SAGA))
+        .thenReturn(Optional.of(new StoredCheckoutSaga(intermediate, 1, CREATED)));
+    service.handle(new CheckoutReply.StockReserved(SAGA));
+
+    CheckoutSaga finished = issuing();
+    finished.on(new CheckoutReply.InvoiceIssued(SAGA), NOW);
+    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(finished, 2, CREATED)));
+    service.handle(new CheckoutReply.InvoiceIssued(SAGA));
+
+    verify(metrics, never()).checkoutFinished(any(), any());
   }
 
   @Test
@@ -244,6 +335,27 @@ class HandleCheckoutReplyServiceTest {
   private static CheckoutSaga releasing() {
     CheckoutSaga saga = reserved();
     saga.on(new CheckoutReply.PaymentDeclined(SAGA), NOW);
+    saga.pullCommands();
+    return saga;
+  }
+
+  private static CheckoutSaga releasable(CheckoutFailureReason reason) {
+    CheckoutSaga saga =
+        switch (reason) {
+          case PAYMENT_TIMEOUT -> {
+            CheckoutSaga refunding = refunding();
+            refunding.on(new CheckoutReply.PaymentRefunded(SAGA), NOW);
+            yield refunding;
+          }
+          case PAYMENT_DECLINED -> releasing();
+          case PAYMENT_GATEWAY_UNAVAILABLE, PAYMENT_CAPACITY_EXCEEDED -> {
+            CheckoutSaga reserved = reserved();
+            reserved.on(new CheckoutReply.PaymentUnavailable(SAGA, reason), NOW);
+            yield reserved;
+          }
+          case INSUFFICIENT_STOCK, UNKNOWN_PRODUCT, INVENTORY_TIMEOUT ->
+              throw new IllegalArgumentException("not a payment reason: " + reason);
+        };
     saga.pullCommands();
     return saga;
   }

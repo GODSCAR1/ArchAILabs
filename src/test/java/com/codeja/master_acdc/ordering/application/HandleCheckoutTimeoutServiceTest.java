@@ -278,7 +278,7 @@ class HandleCheckoutTimeoutServiceTest {
 
   private void given(CheckoutSaga saga, int version, Instant at) {
     when(store.loadOverdue(SAGA, at))
-        .thenReturn(Optional.of(new StoredCheckoutSaga(saga, version)));
+        .thenReturn(Optional.of(new StoredCheckoutSaga(saga, version, NOW)));
   }
 
   private static Stream<Arguments> compensations() {

@@ -21,7 +21,7 @@ import org.springframework.orm.ObjectOptimisticLockingFailureException;
 public final class CheckoutSagaStoreAdapter implements CheckoutSagaStore {
   private static final String COLUMNS =
       "id, order_id, lines::text as lines, total, currency, policy::text as policy, state,"
-          + " deadline, retries, reason, compensation_step, payment_requested, version";
+          + " deadline, retries, reason, compensation_step, payment_requested, version, created_at";
 
   private final JdbcTemplate jdbc;
 
@@ -153,8 +153,8 @@ public final class CheckoutSagaStoreAdapter implements CheckoutSagaStore {
             row.getString("reason"),
             row.getString("compensation_step"),
             row.getBoolean("payment_requested"));
-    return new StoredCheckoutSaga(
-        CheckoutSagaPersistenceMapper.toDomain(value), row.getInt("version"));
+    return CheckoutSagaPersistenceMapper.toStored(
+        value, row.getInt("version"), row.getTimestamp("created_at").toInstant());
   }
 
   private static @Nullable Timestamp timestamp(@Nullable Instant instant) {

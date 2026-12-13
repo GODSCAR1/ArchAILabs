@@ -26,6 +26,22 @@ Las reglas marcadas "(pendiente: … Sxx)" aún NO tienen verificador automátic
 - Un cambio que añade, quita o mueve un contenedor, componente o relación entre módulos actualiza `workspace.dsl` en el mismo PR, con cambios mínimos (sin reordenar ni cambiar claves de vistas) y justificando cada relación con un fichero. (verificador: `validate` de Structurizr en `verify-quality.sh --full`)
 - Los diagramas de `docs/architecture/diagrams/` se regeneran con export; no se editan a mano.
 
+## Métricas de negocio (lab S26) — guía: [docs/metrics.md](docs/metrics.md)
+- Son telemetría de proceso, no un registro contable durable: un rollback no publica y un reinicio las pierde. La SAGA y los mensajes conservan su durabilidad.
+- La identidad de la raíz es `management.metrics.tags.application=ordering-service` (no `spring.application.name`).
+- Valores cerrados: `method=card`; `reason` solo `PAYMENT_DECLINED`, `PAYMENT_TIMEOUT`, `PAYMENT_GATEWAY_UNAVAILABLE` o `PAYMENT_CAPACITY_EXCEEDED`. NUNCA uses ids, tokens, datos personales ni textos libres como etiquetas. (verificador: `MicrometerOrderMetricsAdapterTest` y `ServiceMetricsContractIT`)
+
+| Nombre | Tipo | Etiquetas propias | Disparador/fuente |
+|---|---|---|---|
+| `shop.orders.paid` | Counter | `method=card` | captura válida aplicada y confirmada, antes de la factura |
+| `shop.payments.rejected` | Counter | `method=card`, `reason` | primera entrada confirmada en FAILED por un motivo de pago |
+| `shop.checkout.duration` | Timer con histograma | `method=card` | primera entrada confirmada en COMPLETED o FAILED |
+| `shop.outbox.pending` | Gauge | ninguna | suma actual de pendientes locales en cada scrape |
+
+- La duración se mide desde `checkout_saga.created_at` con el `Clock` inyectado; `COMPENSATION_STUCK` y los estados intermedios no añaden muestras. Un duplicado no vuelve a contar.
+- `shop.outbox.pending` suma solo las contribuciones aprobadas (ordering, billing e inventory), cada una sobre sus tablas; un ensamblado técnico de Pedidos registra el único gauge. Los dueños y predicados están en `docs/metrics.md`.
+- Las observaciones se difieren a `afterCommit` en infraestructura; `domain` y `application` no conocen Micrometer ni transacciones.
+
 ## Arquitectura (hexagonal estricta) — ADR `docs/adr/0012-arquitectura-hexagonal.md`, referencia: `ordering`
 - Antes de refactorizar un módulo: tests de caracterización de su API con `isStrictlyEqualTo` y en verde. Si uno cambia durante el refactor, has cambiado el comportamiento: vuelve atrás. Arrays sin orden garantizado → comparación sin orden, nunca laxa en campos.
 - Agregados: clase `final`, constructor privado, `place(...)` con las invariantes y `restore(...)` para persistencia. Las transiciones son métodos del negocio en el agregado; ni servicios, ni `@Bean`, ni adaptadores deciden estados ni hacen `new` de un agregado en un estado concreto.

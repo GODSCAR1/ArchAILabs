@@ -3,6 +3,7 @@ package com.codeja.master_acdc.catalog.infrastructure.config;
 import com.codeja.master_acdc.catalog.application.port.ProjectCatalogStockUseCase;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.in.messaging.StockLevelEventMessage;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.in.messaging.StockLevelEventsListener;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.util.HashMap;
 import java.util.Map;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -13,6 +14,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
+import org.springframework.kafka.core.MicrometerConsumerListener;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
 import org.springframework.kafka.support.serializer.JacksonJsonDeserializer;
@@ -29,7 +31,8 @@ public class StockLevelEventsConsumerConfiguration {
       stockLevelEventsContainerFactory(
           KafkaProperties properties,
           KafkaConnectionDetails connectionDetails,
-          DefaultErrorHandler orderEventsErrorHandler) {
+          DefaultErrorHandler orderEventsErrorHandler,
+          MeterRegistry meterRegistry) {
     Map<String, Object> consumer = new HashMap<>(properties.buildConsumerProperties());
     consumer.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, connectionDetails.getBootstrapServers());
     consumer.put(ConsumerConfig.GROUP_ID_CONFIG, StockLevelEventsListener.STOCK_LEVELS_GROUP);
@@ -46,7 +49,10 @@ public class StockLevelEventsConsumerConfiguration {
         "com.codeja.master_acdc.catalog.infrastructure.adapters.in.messaging");
     ConcurrentKafkaListenerContainerFactory<String, StockLevelEventMessage> factory =
         new ConcurrentKafkaListenerContainerFactory<>();
-    factory.setConsumerFactory(new DefaultKafkaConsumerFactory<>(consumer));
+    DefaultKafkaConsumerFactory<String, StockLevelEventMessage> consumerFactory =
+        new DefaultKafkaConsumerFactory<>(consumer);
+    consumerFactory.addListener(new MicrometerConsumerListener<>(meterRegistry));
+    factory.setConsumerFactory(consumerFactory);
     factory.setCommonErrorHandler(orderEventsErrorHandler);
     return factory;
   }
