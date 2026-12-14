@@ -1,6 +1,6 @@
 # Runbook · PaymentGatewayCircuitOpen
 
-**Qué significa:** el circuit breaker `paymentGateway` de payments-service lleva más de 1 minuto abierto. Pagos no llama a la pasarela y responde enseguida `PAYMENT_GATEWAY_UNAVAILABLE`: los checkouts fallan rápido, sin cargo y con el stock liberado (ADR 0023).
+**Qué significa:** el circuit breaker `paymentGateway` de payments-service lleva más de 1 minuto sin cerrarse (en `open` o en `half_open`: con la pasarela caída, alterna entre los dos cada ~20 s). Pagos no llama a la pasarela y responde enseguida `PAYMENT_GATEWAY_UNAVAILABLE`: los checkouts fallan rápido, sin cargo y con el stock liberado (ADR 0023).
 
 **Qué mirar primero en `Shop · overview`:**
 1. *Dependencias › Estado de los circuit breakers*: desde cuándo está `open` y si pasa a `half_open` sin volver a cerrarse (la pasarela sigue mal).

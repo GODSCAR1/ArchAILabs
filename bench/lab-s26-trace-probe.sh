@@ -60,26 +60,65 @@ done
 echo "$BODY" > "$OUT/order.json"
 echo "▶ Pedido $ORDER_ID → $STATUS"
 
-# Jaeger: la traza del pago, buscada por la etiqueta order.id (la pone el span de pago de Pagos).
+# Jaeger 2.x solo sirve la API v3 (/api/v3). Se buscan las trazas recientes de payments-service y se
+# elige la que lleva order.id = el pedido (la etiqueta la pone el span de pago); después se pide la
+# traza completa.
 sleep 5
-TAGS="$("$PY" -c 'import json,sys,urllib.parse; print(urllib.parse.quote(json.dumps({"order.id": sys.argv[1]})))' "$ORDER_ID")"
-curl -fsS "$JAEGER_URL/api/traces?service=payments-service&tags=$TAGS&limit=1&lookback=1h" \
-  > "$OUT/jaeger.json"
-"$PY" - "$OUT/jaeger.json" <<'PYEOF' | tee "$OUT/spans.txt"
-import json, sys
-data = json.load(open(sys.argv[1])).get("data", [])
-if not data:
-    print("Sin traza en Jaeger para ese order.id (¿muestreo o exportación OTLP?)")
+FROM="$(date -u -d '-15 min' +%Y-%m-%dT%H:%M:%SZ)"
+TO="$(date -u -d '+1 min' +%Y-%m-%dT%H:%M:%SZ)"
+curl -fsS -G "$JAEGER_URL/api/v3/traces" \
+  --data-urlencode "query.service_name=payments-service" \
+  --data-urlencode "query.start_time_min=$FROM" \
+  --data-urlencode "query.start_time_max=$TO" \
+  --data-urlencode "query.search_depth=50" > "$OUT/search.json"
+"$PY" - "$OUT/search.json" "$ORDER_ID" "$JAEGER_URL" "$OUT" <<'PYEOF' | tee "$OUT/spans.txt"
+import base64, json, sys, urllib.request
+
+def chunks(text):
+    decoder, i, text = json.JSONDecoder(), 0, text.strip()
+    while i < len(text):
+        obj, end = decoder.raw_decode(text, i)
+        yield obj
+        i = end
+        while i < len(text) and text[i].isspace():
+            i += 1
+
+def spans_of(text):
+    for chunk in chunks(text):
+        for rs in chunk.get("result", chunk).get("resourceSpans", []):
+            attrs = {a["key"]: a["value"] for a in rs.get("resource", {}).get("attributes", [])}
+            service = attrs.get("service.name", {}).get("stringValue", "?")
+            for ss in rs.get("scopeSpans", []):
+                for span in ss.get("spans", []):
+                    yield service, span
+
+def hexid(value):
+    if len(value) in (16, 32) and all(c in "0123456789abcdefABCDEF" for c in value):
+        return value.lower()
+    return base64.b64decode(value).hex()
+
+def attr(span, key):
+    for a in span.get("attributes", []):
+        if a["key"] == key:
+            return next(iter(a["value"].values()), None)
+    return None
+
+search, order_id, jaeger, out = sys.argv[1:5]
+trace_id = next((hexid(s["traceId"]) for _, s in spans_of(open(search).read())
+                 if attr(s, "order.id") == order_id), None)
+if trace_id is None:
+    print("Sin traza con order.id=" + order_id + " en los últimos 15 min de payments-service")
     sys.exit(0)
-trace = data[0]
-procs = {k: v["serviceName"] for k, v in trace["processes"].items()}
-spans = sorted(trace["spans"], key=lambda s: s["startTime"])
-start = spans[0]["startTime"]
-print(f"traceId {trace['traceID']} · {len(spans)} spans · servicios: {sorted(set(procs.values()))}")
-for s in spans:
-    tags = {t["key"]: t["value"] for t in s.get("tags", [])}
-    error = " ERROR" if tags.get("error") in (True, "true") or tags.get("otel.status_code") == "ERROR" else ""
-    print(f"+{(s['startTime'] - start) / 1000:9.1f} ms {s['duration'] / 1000:9.1f} ms  "
-          f"{procs[s['processID']]:<17} {s['operationName']}{error}")
+full = urllib.request.urlopen(f"{jaeger}/api/v3/traces/{trace_id}").read().decode()
+open(f"{out}/trace.json", "w").write(full)
+spans = sorted(spans_of(full), key=lambda x: int(x[1]["startTimeUnixNano"]))
+t0 = int(spans[0][1]["startTimeUnixNano"])
+print(f"traceId {trace_id} · {len(spans)} spans · servicios: {sorted({s for s, _ in spans})}")
+for service, s in spans:
+    start = (int(s["startTimeUnixNano"]) - t0) / 1e6
+    took = (int(s["endTimeUnixNano"]) - int(s["startTimeUnixNano"])) / 1e6
+    code = s.get("status", {}).get("code")
+    error = " ERROR" if code in (2, "STATUS_CODE_ERROR") else ""
+    print(f"+{start:9.1f} ms {took:9.1f} ms  {service:<17} {s['name']}{error}")
 PYEOF
 echo "▶ Resultados en $OUT"

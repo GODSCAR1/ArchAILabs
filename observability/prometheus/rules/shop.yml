@@ -22,13 +22,16 @@ groups:
           summary: "Más del 5 % de los cobros fallan por un motivo técnico ({{ $value | humanizePercentage }})"
           runbook: "docs/runbooks/checkout-errors.md"
 
+      # Lab S26 (incidente): con state="open" la alerta no se disparaba nunca. Durante el fallo el
+      # circuito alterna open → half_open → open cada ~20 s, y cada half_open reiniciaba el for. Lo que
+      # importa al operador es que el circuito no se haya cerrado: open o half_open.
       - alert: PaymentGatewayCircuitOpen
-        expr: max(resilience4j_circuitbreaker_state{application="payments-service",name="paymentGateway",state="open"}) == 1
+        expr: max(resilience4j_circuitbreaker_state{application="payments-service",name="paymentGateway",state=~"open|half_open"}) == 1
         for: 1m
         labels:
           severity: warning
         annotations:
-          summary: "El circuit breaker de la pasarela de pagos lleva abierto más de un minuto"
+          summary: "El circuit breaker de la pasarela de pagos lleva más de un minuto sin cerrarse"
           runbook: "docs/runbooks/payment-gateway-circuit-open.md"
 
       - alert: ServiceDown
