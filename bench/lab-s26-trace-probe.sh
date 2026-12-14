@@ -6,6 +6,7 @@
 #
 # Requisitos: stack de compose arriba (con jaeger), curl, docker y python3, en la misma máquina.
 # Uso: bash bench/lab-s26-trace-probe.sh <etiqueta>   (p. ej. antes, durante, circuito-abierto)
+#      ORDER_ID=<id> bash bench/lab-s26-trace-probe.sh <etiqueta>   (solo la traza de un pedido ya creado)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -28,6 +29,9 @@ sql() {
   docker compose exec -T postgres psql -U acdc -d acdc -v ON_ERROR_STOP=1 -tA "${@:2}" <<< "$1"
 }
 
+if [[ -n "${ORDER_ID:-}" ]]; then
+  echo "▶ Solo la traza del pedido existente $ORDER_ID"
+else
 SUFFIX="$(date +%s)-$RANDOM"
 PASSWORD="Lab26-$SUFFIX-$(date +%s%N)"
 CUSTOMER="lab26-probe-$SUFFIX@example.invalid"
@@ -59,18 +63,29 @@ for _ in $(seq 1 60); do
 done
 echo "$BODY" > "$OUT/order.json"
 echo "▶ Pedido $ORDER_ID → $STATUS"
+fi
 
 # Jaeger 2.x solo sirve la API v3 (/api/v3). Se buscan las trazas recientes de payments-service y se
 # elige la que lleva order.id = el pedido (la etiqueta la pone el span de pago); después se pide la
 # traza completa.
 sleep 5
-FROM="$(date -u -d '-15 min' +%Y-%m-%dT%H:%M:%SZ)"
+# Los relays programados abren una traza en cada pasada: sin filtro, las más recientes son ruido.
+FROM="$(date -u -d '-60 min' +%Y-%m-%dT%H:%M:%SZ)"
 TO="$(date -u -d '+1 min' +%Y-%m-%dT%H:%M:%SZ)"
 curl -fsS -G "$JAEGER_URL/api/v3/traces" \
   --data-urlencode "query.service_name=payments-service" \
+  --data-urlencode "query.attributes[order.id]=$ORDER_ID" \
   --data-urlencode "query.start_time_min=$FROM" \
   --data-urlencode "query.start_time_max=$TO" \
-  --data-urlencode "query.search_depth=50" > "$OUT/search.json"
+  --data-urlencode "query.search_depth=20" > "$OUT/search.json" || true
+if ! grep -q "$ORDER_ID" "$OUT/search.json" 2>/dev/null; then
+  curl -fsS -G "$JAEGER_URL/api/v3/traces" \
+    --data-urlencode "query.service_name=payments-service" \
+    --data-urlencode "query.operation_name=payment capture" \
+    --data-urlencode "query.start_time_min=$FROM" \
+    --data-urlencode "query.start_time_max=$TO" \
+    --data-urlencode "query.search_depth=1000" > "$OUT/search.json"
+fi
 "$PY" - "$OUT/search.json" "$ORDER_ID" "$JAEGER_URL" "$OUT" <<'PYEOF' | tee "$OUT/spans.txt"
 import base64, json, sys, urllib.request
 
@@ -107,7 +122,7 @@ search, order_id, jaeger, out = sys.argv[1:5]
 trace_id = next((hexid(s["traceId"]) for _, s in spans_of(open(search).read())
                  if attr(s, "order.id") == order_id), None)
 if trace_id is None:
-    print("Sin traza con order.id=" + order_id + " en los últimos 15 min de payments-service")
+    print("Sin traza con order.id=" + order_id + " en la última hora de payments-service")
     sys.exit(0)
 full = urllib.request.urlopen(f"{jaeger}/api/v3/traces/{trace_id}").read().decode()
 open(f"{out}/trace.json", "w").write(full)

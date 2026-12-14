@@ -143,3 +143,8 @@ management:
   tracing:
     sampling:
       probability: 1.0
+  # Las métricas las recoge Prometheus (pull); el exportador OTLP de métricas que trae el starter sobra.
+  otlp:
+    metrics:
+      export:
+        enabled: false

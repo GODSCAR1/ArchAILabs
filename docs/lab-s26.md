@@ -6,20 +6,27 @@ todo provisionado desde `observability/`.
 
 ## Cómo levantarlo (homelab)
 
-1. Una sola vez, añadir a `~/.acdc-secrets/compose.env.sh` (en el PC y en el homelab):
-   `export GRAFANA_ADMIN_PASSWORD='<una contraseña>'`.
-2. Empaquetar los cuatro proyectos y arrancar el stack (los Dockerfile copian los JAR de `target/`):
-   `source ~/.acdc-secrets/compose.env.sh && COMPOSE_DISABLE_ENV_FILE=1 docker compose up -d --build --wait`
-3. Las interfaces solo escuchan en el loopback del homelab. Desde el PC, túnel SSH:
-   `ssh -N -L 3000:localhost:3000 -L 9090:localhost:9090 -L 16686:localhost:16686 -L 3100:localhost:3100 homelab-ts`
+Todo desde `master-acdc` (no desde otro worktree: el stack es el de esta carpeta en el homelab).
+
+1. Una sola vez, la contraseña de Grafana, generada en el propio homelab:
+   `ssh homelab 'grep -q GRAFANA_ADMIN_PASSWORD ~/.acdc-secrets/compose.env.sh || echo "export GRAFANA_ADMIN_PASSWORD=\"$(openssl rand -base64 18 | tr -d /+=)\"" >> ~/.acdc-secrets/compose.env.sh'`
+2. Liberar memoria, empaquetar los cuatro proyectos (los Dockerfile copian los JAR de `target/`) y levantar:
+   `bash scripts/clean-test-containers.sh --all` y
+   `bash scripts/remote-run.sh 'for d in . catalog-service payments-service gateway; do (cd $d && ./mvnw -q -DskipTests package) || exit 1; done && source ~/.acdc-secrets/compose.env.sh && COMPOSE_DISABLE_ENV_FILE=1 docker compose up -d --build --wait'`.
+   En un arranque en frío con todo a la vez, catalog-service puede caer por el `connect-timeout` de 200 ms
+   de Redis (homelab saturado); basta repetir `docker compose up -d --wait`.
+3. Túnel desde el PC (se queda sin salida mientras está abierto):
+   `ssh -N -L 3000:localhost:3000 -L 9090:localhost:9090 -L 16686:localhost:16686 -L 3100:localhost:3100 homelab`
 4. Comprobar: `http://localhost:9090/targets` (los cuatro destinos `UP`), `http://localhost:3000`
-   (usuario `admin`; carpeta *Shop* con el panel y fuentes Prometheus, Jaeger y Loki),
+   (usuario `admin`; carpeta *Shop* con el panel; fuentes Prometheus, Jaeger y Loki),
    `http://localhost:16686` (Jaeger) y `curl http://localhost:3100/ready` (Loki).
 5. Provisionado: `docker compose rm -sf grafana && docker volume rm "$(docker volume ls -q | grep grafana-data)"
    && docker compose up -d grafana`. El panel tiene que volver a aparecer solo.
 
-Memoria: Prometheus, Grafana, Jaeger y Loki suman alrededor de 1–1,5 GB. Antes de un `--full`, parar
-el stack (`docker compose down`); `ACDC_MIN_FREE_MEMORY_MB` no se baja.
+Cualquier `docker compose` en el homelab necesita antes `source ~/.acdc-secrets/compose.env.sh` y
+`COMPOSE_DISABLE_ENV_FILE=1`; para leer logs sin eso, `docker logs <contenedor>`. Jaeger 2.x solo sirve la
+API v3 (`/api/v3/...`). Memoria: Prometheus, Grafana, Jaeger y Loki suman ~1–1,5 GB; antes de un `--full`,
+`docker compose down`; `ACDC_MIN_FREE_MEMORY_MB` no se baja.
 
 ## Paso 8 — El incidente
 
@@ -27,8 +34,11 @@ Panel proyectado con refresco de 5 s y rango *Last 15 minutes*. Misma carga que 
 5 minutos, con la latencia de 30 s en la pasarela del minuto 2 al 4:
 
 ```bash
-DURATION=5m FAULT_START=120 FAULT_END=240 bash bench/run-resilience.sh
+ssh homelab 'cd ~/acdc/master-acdc && source ~/.acdc-secrets/compose.env.sh && export COMPOSE_DISABLE_ENV_FILE=1 && DURATION=5m FAULT_START=120 FAULT_END=240 bash bench/run-resilience.sh'
 ```
+
+Por `ssh` directo y no por `remote-run`: `remote-run` resetea el worktree remoto al empezar y rompería un
+script que ya está corriendo.
 
 `bench/results/<fecha>/phases.txt` guarda los instantes de inicio, fallo y recuperación, para medir
 el retraso de las alertas.
@@ -58,30 +68,34 @@ Capturas del panel durante el incidente: `docs/evidencias/lab-s26-panel-negocio-
 
 ## Paso 9 — De un punto del gráfico a una petición real
 
-En este repo el pago es asíncrono (SAGA, ADR 0021): `POST /api/orders` responde 202 y el cobro falla
-después. Por eso la petición se sigue por su `order.id`: no hay un 503 síncrono del pago.
-
-1. **Durante el fallo:** crear un pedido con curl (`POST /api/orders`), guardar la respuesta y, cuando
-   termine, `GET /api/orders/{id}` (`FAILED` con su motivo). En Jaeger, buscar por la etiqueta
-   `order.id=<id>`: anotar el árbol de spans, cuántos intentos contra la pasarela, cuánto duró cada
-   uno y dónde está marcado el error.
-2. **Logs:** Grafana → Explore → Loki: `{service_name=~".+"} | trace_id="<traceId>"`. Tienen que
-   contar la misma historia que la traza. Probar los dos botones: *Ver traza* y logs del span.
-3. **Con el circuito abierto:** otro pedido. La traza no debe tener ninguna llamada a la pasarela, y
-   el cobro tiene que responder en milisegundos.
-4. **Antes del fallo:** por `order.id`, la traza de un pago correcto con el consumo del evento en
-   Kafka.
-5. **Error síncrono:** un 500 provocado devuelve `traceId` en el `ProblemDetail` (test del paso 7).
-
-Los `ProblemDetail` propios y los del dispatch de error llevan la extensión `traceId` (32 hex) del
-span de servidor. Los emisores de seguridad y las respuestas funcionales del gateway la añaden al
-construir el problema; el proxy reenvía intacto el problema remoto, incluido su `traceId`.
+En este repo el pago es asíncrono (SAGA, ADR 0021): `POST /api/orders` responde 202 y el cobro termina
+después, así que no hay un 503 síncrono del pago. La petición se sigue por su `order.id` (etiqueta del
+span de pago). Herramientas: `bench/lab-s26-trace-probe.sh` (crea un pedido real por el gateway y saca su
+árbol de spans de Jaeger, API v3) y `bench/lab-s26-paso9.sh` (traza, estado de la SAGA y logs de la traza
+en Loki para varios pedidos; informe en `bench/results/lab26-paso9-*.md`).
 
 | Traza | Qué demuestra |
 |---|---|
-| Pago durante el fallo | |
-| Pago con el circuito abierto | |
-| Pago correcto anterior al fallo | |
+| **Pago correcto anterior al fallo** — pedido `39dc0b51…`, traceId `65dde217…`, 99 spans, SAGA `COMPLETED` | Una sola traza cruza HTTP (gateway → ordering → catalog, 202 en 43 ms), el outbox (el relay restaura el padre a los 585 ms) y Kafka (reserva de stock, `payment capture` con su `http post` de 12,5 ms a la pasarela, respuesta, factura y las proyecciones de ordering y catalog), unos 3,6 s de punta a punta. |
+| **Pago durante el fallo, circuito cerrado** — pedido `a778591b…`, traceId `20706f3d…`, SAGA `COMPENSATION_STUCK / PAYMENT_TIMEOUT` | `payment capture` dura 6,7 s y contiene **tres intentos `http post` de ~2 s, los tres marcados `ERROR`**: el retry, cortado por el timeout del cliente (no los 30 s de la pasarela). El cobro queda incierto, la SAGA intenta devolverlo y la devolución también choca con la pasarela lenta: queda en `COMPENSATION_STUCK`, el estado previsto para que soporte lo reintente (`POST /api/orders/{id}/checkout/compensation-retry`). |
+| **Pago con el circuito abierto** — pedido `9603f1ae…`, traceId `a78995c3…`, SAGA `FAILED / PAYMENT_GATEWAY_UNAVAILABLE` | `payment capture` dura **4 ms** y **no tiene ningún `http post`**: el circuito rechaza sin llamar a la pasarela y la SAGA falla rápido, sin cargo. |
+
+**Logs ↔ trazas (Grafana, sin salir de la herramienta).** Los logs llegan a Loki por OTLP con `trace_id`
+y `span_id` como metadatos estructurados (en una hora: 84 líneas de payments-service y 23 de
+ordering-service con `trace_id`). Desde Explore → Loki, `{service_name=~".+"} |= "a778591b…"` encuentra
+los `WARN Refund for saga … left pending: the payment gateway call failed` y el botón *Ver traza* abre en
+Jaeger la traza de esa devolución: raíz `ordering-service · task checkoutTimeout`, outbox y Kafka hasta
+payments-service y un `http post` de 2 s en error con la misma `ResourceAccessException` del log
+(`docs/evidencias/lab-s26-log-a-traza.png`). El plugin de Jaeger de Grafana funciona con Jaeger 2.23 aunque
+este ya solo sirve la API v3.
+
+**Hallazgo — el cobro no escribe logs en su traza.** Las tres trazas del pedido no tienen ninguna línea en
+Loki: ni la captura con sus intentos fallidos ni el rechazo por circuito abierto registran nada; los
+únicos logs del pedido son los de las devoluciones y la compensación, que lanza el job de timeouts en
+trazas nuevas (decisión del change `distributed-tracing`: una operación autónoma no hereda la petición
+original). Deuda: un log `WARN` con `order.id` al fallar un intento de captura, al quedar la captura
+incierta y al rechazar por circuito abierto, para que la traza del pedido y sus logs cuenten la misma
+historia.
 
 ## Triaje de la capa 2
 
