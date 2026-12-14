@@ -15,10 +15,9 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 
 /**
- * Errores que llegan al dispatch de error: ProblemDetail con el traceId y sin detalles internos.
- * Es el manejador de /error (como el BasicErrorController de Boot), no una API del gateway: por
- * eso es un @Controller y el gateway sigue sin contrato OpenAPI propio. ResponseEntity escribe el
- * cuerpo.
+ * Errores que llegan al dispatch de error: ProblemDetail con el traceId y sin detalles internos. Es
+ * el manejador de /error (como el BasicErrorController de Boot), no una API del gateway: por eso es
+ * un @Controller y el gateway sigue sin contrato OpenAPI propio. ResponseEntity escribe el cuerpo.
  */
 @Controller
 public class ProblemDetailErrorController implements ErrorController {
