@@ -1,6 +1,8 @@
 package com.codeja.master_acdc.inventory.infrastructure.adapters.out.messaging;
 
+import com.codeja.master_acdc.inventory.infrastructure.tracing.TraceContext;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.core.ProducerFactory;
@@ -20,16 +22,21 @@ public final class InventoryStockKafkaRelay {
   private final TransactionTemplate transactions;
   private final KafkaTemplate<Object, Object> kafka;
   private final String topic;
+  private final TraceContext trace;
 
   public InventoryStockKafkaRelay(
       JdbcTemplate jdbc,
       TransactionTemplate transactions,
       ProducerFactory<Object, Object> producerFactory,
-      String topic) {
+      String topic,
+      TraceContext trace) {
     this.jdbc = jdbc;
     this.transactions = transactions;
     this.topic = topic;
+    this.trace = trace;
     this.kafka = new KafkaTemplate<>(producerFactory);
+    this.kafka.setObservationRegistry(trace.observations());
+    this.kafka.setObservationEnabled(true);
   }
 
   public void publishPending() {
@@ -38,15 +45,20 @@ public final class InventoryStockKafkaRelay {
 
   private void publishInTransaction() {
     for (Pending pending : claim()) {
-      send(pending);
-      markPublished(pending);
+      trace.inScope(
+          pending.traceparent(),
+          () -> {
+            send(pending);
+            markPublished(pending);
+          });
     }
   }
 
   private List<Pending> claim() {
     return jdbc.query(
         """
-        select pending.product_id, pending.stock_version, pending.message::text as message
+        select pending.product_id, pending.stock_version, pending.message::text as message,
+               pending.traceparent
         from inventory_stock_outbox pending
         where pending.published_at is null
           and not exists (
@@ -62,7 +74,8 @@ public final class InventoryStockKafkaRelay {
             new Pending(
                 row.getObject("product_id", java.util.UUID.class),
                 row.getLong("stock_version"),
-                JSON.readTree(row.getString("message"))),
+                JSON.readTree(row.getString("message")),
+                row.getString("traceparent")),
         MAX_BATCH);
   }
 
@@ -91,5 +104,9 @@ public final class InventoryStockKafkaRelay {
     }
   }
 
-  private record Pending(java.util.UUID productId, long stockVersion, JsonNode message) {}
+  private record Pending(
+      java.util.UUID productId,
+      long stockVersion,
+      JsonNode message,
+      @Nullable String traceparent) {}
 }

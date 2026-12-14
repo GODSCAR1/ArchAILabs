@@ -5,6 +5,8 @@ import static org.mockito.Mockito.mock;
 
 import com.codeja.master_acdc.catalog.infrastructure.adapters.in.messaging.StockLevelEventMessage;
 import com.codeja.master_acdc.catalog.infrastructure.adapters.in.messaging.StockLevelEventsListener;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.observation.ObservationRegistry;
 import java.util.List;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.junit.jupiter.api.Test;
@@ -23,7 +25,11 @@ class StockLevelConsumerConfigurationTest {
     var factory =
         new StockLevelEventsConsumerConfiguration()
             .stockLevelEventsContainerFactory(
-                properties, () -> List.of("localhost:9092"), mock(DefaultErrorHandler.class));
+                properties,
+                () -> List.of("localhost:9092"),
+                mock(DefaultErrorHandler.class),
+                ObservationRegistry.NOOP,
+                new SimpleMeterRegistry());
 
     assertThat(factory.getConsumerFactory().getConfigurationProperties())
         .containsEntry(ConsumerConfig.GROUP_ID_CONFIG, "catalog-service-stock")
@@ -36,6 +42,9 @@ class StockLevelConsumerConfigurationTest {
         .containsEntry(
             JacksonJsonDeserializer.VALUE_DEFAULT_TYPE, StockLevelEventMessage.class.getName())
         .containsEntry(JacksonJsonDeserializer.USE_TYPE_INFO_HEADERS, false);
+    assertThat(factory.getContainerProperties().getObservationRegistry())
+        .isSameAs(ObservationRegistry.NOOP);
+    assertThat(factory.getContainerProperties().isObservationEnabled()).isTrue();
   }
 
   @Test

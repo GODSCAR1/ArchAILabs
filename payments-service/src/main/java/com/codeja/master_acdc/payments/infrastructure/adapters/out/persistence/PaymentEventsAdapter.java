@@ -2,6 +2,7 @@ package com.codeja.master_acdc.payments.infrastructure.adapters.out.persistence;
 
 import com.codeja.master_acdc.payments.domain.event.PaymentEvent;
 import com.codeja.master_acdc.payments.domain.port.PublishPaymentEvents;
+import com.codeja.master_acdc.payments.infrastructure.tracing.TraceContext;
 import java.sql.Timestamp;
 import java.util.List;
 import java.util.UUID;
@@ -13,9 +14,11 @@ public final class PaymentEventsAdapter implements PublishPaymentEvents {
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
   private final JdbcTemplate jdbc;
+  private final TraceContext trace;
 
-  public PaymentEventsAdapter(JdbcTemplate jdbc) {
+  public PaymentEventsAdapter(JdbcTemplate jdbc, TraceContext trace) {
     this.jdbc = jdbc;
+    this.trace = trace;
   }
 
   @Override
@@ -25,13 +28,14 @@ public final class PaymentEventsAdapter implements PublishPaymentEvents {
       jdbc.update(
           """
           INSERT INTO payments.checkout_reply_outbox
-            (event_id, saga_id, occurred_at, message)
-          VALUES (?, ?, ?, cast(? as jsonb))
+            (event_id, saga_id, occurred_at, message, traceparent)
+          VALUES (?, ?, ?, cast(? as jsonb), ?)
           """,
           eventId,
           event.sagaId(),
           Timestamp.from(event.occurredAt()),
-          JSON.writeValueAsString(PaymentReplyMessageMapper.message(event, eventId)));
+          JSON.writeValueAsString(PaymentReplyMessageMapper.message(event, eventId)),
+          trace.capture());
     }
   }
 }

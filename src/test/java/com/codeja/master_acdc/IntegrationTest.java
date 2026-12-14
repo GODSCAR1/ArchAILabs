@@ -43,6 +43,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.micrometer.metrics.test.autoconfigure.AutoConfigureMetrics;
+import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
@@ -65,6 +67,10 @@ import org.testcontainers.containers.GenericContainer;
  * restablece después de cada test. No sustituyen lo que se prueba: los tokens usan el emisor y el
  * verificador reales con la clave efímera de {@link GlobalIdentityTestExtension}.
  */
+// Lab S26: en los tests Boot no configura métricas ni trazado por defecto. Sin endpoints OTLP
+// (solo los pone el compose) no se exporta nada a la red.
+@AutoConfigureMetrics
+@AutoConfigureTracing
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
 @ActiveProfiles("test")

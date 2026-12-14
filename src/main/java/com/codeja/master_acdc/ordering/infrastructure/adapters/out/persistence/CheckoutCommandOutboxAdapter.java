@@ -2,6 +2,7 @@ package com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence;
 
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutCommand;
 import com.codeja.master_acdc.ordering.domain.port.EnqueueCheckoutCommands;
+import com.codeja.master_acdc.ordering.infrastructure.tracing.TraceContext;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
@@ -18,10 +19,12 @@ public final class CheckoutCommandOutboxAdapter implements EnqueueCheckoutComman
 
   private final JdbcTemplate jdbc;
   private final Clock clock;
+  private final TraceContext trace;
 
-  public CheckoutCommandOutboxAdapter(JdbcTemplate jdbc, Clock clock) {
+  public CheckoutCommandOutboxAdapter(JdbcTemplate jdbc, Clock clock, TraceContext trace) {
     this.jdbc = jdbc;
     this.clock = clock;
+    this.trace = trace;
   }
 
   @Override
@@ -38,13 +41,15 @@ public final class CheckoutCommandOutboxAdapter implements EnqueueCheckoutComman
         CheckoutCommandMessageMapper.toMessage(eventId, occurredAt, command);
     jdbc.update(
         """
-        insert into checkout_command_outbox (saga_id, event_id, occurred_at, topic, message)
-        values (?, ?, ?, ?, cast(? as jsonb))
+        insert into checkout_command_outbox
+        (saga_id, event_id, occurred_at, topic, message, traceparent)
+        values (?, ?, ?, ?, cast(? as jsonb), ?)
         """,
         command.sagaId(),
         eventId,
         Timestamp.from(occurredAt),
         message.topic(),
-        message.message());
+        message.message(),
+        trace.capture());
   }
 }

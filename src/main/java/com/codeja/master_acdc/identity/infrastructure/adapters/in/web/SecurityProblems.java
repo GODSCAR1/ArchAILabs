@@ -1,5 +1,6 @@
 package com.codeja.master_acdc.identity.infrastructure.adapters.in.web;
 
+import com.codeja.master_acdc.TraceId;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -36,6 +37,7 @@ public final class SecurityProblems {
     var problem = ProblemDetail.forStatusAndDetail(status, code);
     problem.setType(URI.create("https://api.master-acdc.dev/problems/" + code));
     problem.setInstance(URI.create(request.getRequestURI()));
+    TraceId.add(problem, request);
     response.setStatus(status.value());
     response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
     json.writeValue(response.getOutputStream(), problem);

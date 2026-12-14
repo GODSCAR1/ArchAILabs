@@ -1,5 +1,6 @@
 package com.codeja.master_acdc.payments.infrastructure.adapters.out.messaging;
 
+import io.micrometer.observation.ObservationRegistry;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -27,8 +28,9 @@ public final class PaymentCheckoutDeadLetters {
 
   private PaymentCheckoutDeadLetters() {}
 
-  public static DeadLetterPublishingRecoverer recoverer(List<String> bootstrapServers) {
-    return recoverer(template(bootstrapServers));
+  public static DeadLetterPublishingRecoverer recoverer(
+      List<String> bootstrapServers, ObservationRegistry observations) {
+    return recoverer(template(bootstrapServers, observations));
   }
 
   static DeadLetterPublishingRecoverer recoverer(KafkaOperations<Object, Object> operations) {
@@ -42,7 +44,8 @@ public final class PaymentCheckoutDeadLetters {
     return recoverer;
   }
 
-  private static KafkaTemplate<Object, Object> template(List<String> bootstrapServers) {
+  private static KafkaTemplate<Object, Object> template(
+      List<String> bootstrapServers, ObservationRegistry observations) {
     Map<Class<?>, Serializer<?>> keySerializers = new HashMap<>();
     keySerializers.put(String.class, new StringSerializer());
     // Bytes ilegibles tal cual; un mensaje ya deserializado, como JSON. Coincidencia por
@@ -61,6 +64,9 @@ public final class PaymentCheckoutDeadLetters {
             properties,
             new DelegatingByTypeSerializer(keySerializers),
             new DelegatingByTypeSerializer(valueSerializers, true));
-    return new KafkaTemplate<>(factory);
+    KafkaTemplate<Object, Object> template = new KafkaTemplate<>(factory);
+    template.setObservationRegistry(observations);
+    template.setObservationEnabled(true);
+    return template;
   }
 }

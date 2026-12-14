@@ -1,0 +1,76 @@
+# Lab S26 paso 5: las alertas se disparan con su condición y no antes del for.
+# promtool test rules (verify-quality.sh --full).
+rule_files: [../rules/shop.yml]
+evaluation_interval: 15s
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'shop_orders_paid_total{application="ordering-service",method="card"}'
+        values: '0+10x40'
+      - series: 'shop_payments_rejected_total{application="ordering-service",method="card",reason="PAYMENT_GATEWAY_UNAVAILABLE"}'
+        values: '0+0x8 0+2x32'
+      - series: 'resilience4j_circuitbreaker_state{application="payments-service",name="paymentGateway",state="open"}'
+        values: '0x4 1x20'
+      - series: 'up{job="shop",instance="gateway:8081"}'
+        values: '1x4 0x8'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: CheckoutErrorRateHigh
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: CheckoutErrorRateHigh
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "Más del 5 % de los cobros fallan por un motivo técnico (16.67%)"
+              runbook: docs/runbooks/checkout-errors.md
+      - eval_time: 3m
+        alertname: PaymentGatewayCircuitOpen
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "El circuit breaker de la pasarela de pagos lleva más de un minuto sin cerrarse"
+              runbook: docs/runbooks/payment-gateway-circuit-open.md
+      - eval_time: 1m30s
+        alertname: ServiceDown
+        exp_alerts: []
+      - eval_time: 2m30s
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: shop, instance: "gateway:8081"}
+            exp_annotations:
+              summary: "gateway:8081 no responde al scrape"
+              runbook: docs/runbooks/service-down.md
+
+  # Lab S26 (incidente del 2026-12-13): durante el fallo el circuito alterna open y half_open cada
+  # ~20 s. Con state="open" la alerta se quedaba en pending; ahora cuenta el tiempo sin cerrarse.
+  - interval: 15s
+    input_series:
+      - series: 'resilience4j_circuitbreaker_state{application="payments-service",name="paymentGateway",state="open"}'
+        values: '0x1 1 1 0 1 1 0 1 1 0 1 1 0 0 0'
+      - series: 'resilience4j_circuitbreaker_state{application="payments-service",name="paymentGateway",state="half_open"}'
+        values: '0x1 0 0 1 0 0 1 0 0 1 0 0 1 0 0'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: PaymentGatewayCircuitOpen
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: PaymentGatewayCircuitOpen
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "El circuit breaker de la pasarela de pagos lleva más de un minuto sin cerrarse"
+              runbook: docs/runbooks/payment-gateway-circuit-open.md
+      - eval_time: 3m30s
+        alertname: PaymentGatewayCircuitOpen
+        exp_alerts: []
+
+  # Un circuito que se abre y vuelve a cerrarse antes de un minuto no alerta.
+  - interval: 15s
+    input_series:
+      - series: 'resilience4j_circuitbreaker_state{application="payments-service",name="paymentGateway",state="open"}'
+        values: '0x1 1 1 1 0x10'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: PaymentGatewayCircuitOpen
+        exp_alerts: []

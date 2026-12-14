@@ -154,10 +154,12 @@ abstract class SecurityMatrixCheckoutSupport extends IdentityIntegrationSupport 
 
   private void assertReserveStock(Map<String, Object> command, UUID orderId, UUID productId) {
     assertThat(command)
-        .hasSize(7)
+        .hasSize(8)
         .containsEntry("saga_id", orderId)
         .containsEntry("topic", "inventory.checkout-commands")
         .containsEntry("published_at", null);
+    // Lab S26 (V23): el comando guarda el contexto W3C de la petición que creó la compra.
+    assertThat((String) command.get("traceparent")).matches("00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]");
     assertThat(((Number) command.get("id")).longValue()).isPositive();
     assertThat(command.get("event_id")).isInstanceOf(UUID.class);
     assertThat(command.get("occurred_at")).isInstanceOf(Timestamp.class);

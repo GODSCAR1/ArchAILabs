@@ -99,6 +99,10 @@ services:
     build: ./catalog-service
     environment:
       SERVER_PORT: 8080
+      # Lab S26: Actuator (health y prometheus) solo en el puerto de gestión, que no se publica.
+      MANAGEMENT_SERVER_PORT: 8081
+      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
+      MANAGEMENT_OPENTELEMETRY_LOGGING_EXPORT_OTLP_ENDPOINT: http://loki:3100/otlp/v1/logs
       SPRING_MONGODB_URI: mongodb://mongo:27017/acdc?replicaSet=rs0
       SPRING_DATA_REDIS_HOST: redis-catalog
       SHOP_SERVICES_ORDERING: http://ordering-service:8080
@@ -112,7 +116,7 @@ services:
       kafka:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://localhost:8080/actuator/health"]
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://localhost:8081/actuator/health"]
       interval: 10s
       timeout: 5s
       retries: 18
@@ -150,6 +154,10 @@ services:
     build: ./payments-service
     environment:
       SERVER_PORT: 8080
+      # Lab S26: Actuator (health y prometheus) solo en el puerto de gestión, que no se publica.
+      MANAGEMENT_SERVER_PORT: 8081
+      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
+      MANAGEMENT_OPENTELEMETRY_LOGGING_EXPORT_OTLP_ENDPOINT: http://loki:3100/otlp/v1/logs
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/acdc
       SPRING_DATASOURCE_USERNAME: payments
       SPRING_DATASOURCE_PASSWORD: ${PAYMENTS_DB_PASSWORD:?PAYMENTS_DB_PASSWORD requerido}
@@ -166,7 +174,7 @@ services:
       toxiproxy:
         condition: service_started
     healthcheck:
-      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://localhost:8080/actuator/health"]
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://localhost:8081/actuator/health"]
       interval: 10s
       timeout: 5s
       retries: 18
@@ -176,6 +184,10 @@ services:
     build: .
     environment:
       SERVER_PORT: 8080
+      # Lab S26: Actuator (health y prometheus) solo en el puerto de gestión, que no se publica.
+      MANAGEMENT_SERVER_PORT: 8081
+      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
+      MANAGEMENT_OPENTELEMETRY_LOGGING_EXPORT_OTLP_ENDPOINT: http://loki:3100/otlp/v1/logs
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/acdc
       SPRING_DATASOURCE_USERNAME: ordering
       SPRING_DATASOURCE_PASSWORD: ${ORDERING_DB_PASSWORD:?ORDERING_DB_PASSWORD requerido}
@@ -210,7 +222,7 @@ services:
       payments-service:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://localhost:8080/actuator/health"]
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://localhost:8081/actuator/health"]
       interval: 10s
       timeout: 5s
       retries: 18
@@ -220,6 +232,10 @@ services:
     build: ./gateway
     environment:
       SERVER_PORT: 8080
+      # Lab S26: Actuator (health y prometheus) solo en el puerto de gestión, que no se publica.
+      MANAGEMENT_SERVER_PORT: 8081
+      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
+      MANAGEMENT_OPENTELEMETRY_LOGGING_EXPORT_OTLP_ENDPOINT: http://loki:3100/otlp/v1/logs
       SHOP_SERVICES_ORDERING: http://ordering-service:8080
       SHOP_SERVICES_CATALOG: http://catalog-service:8080
       SHOP_SERVICES_PAYMENTS: http://payments-service:8080
@@ -233,14 +249,66 @@ services:
       payments-service:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://localhost:8080/actuator/health"]
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://localhost:8081/actuator/health"]
       interval: 10s
       timeout: 5s
       retries: 18
       start_period: 90s
+
+  # Lab S26: observabilidad (notas 119-121). Las interfaces solo se publican en el loopback del host:
+  # desde el PC, túnel SSH al homelab (docs/lab-s26.md). Configuración versionada en observability/.
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    container_name: acdc-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=2d
+    volumes:
+      - ./observability/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    container_name: acdc-jaeger
+    ports:
+      - "127.0.0.1:16686:16686"
+
+  loki:
+    image: grafana/loki:3.7.11
+    container_name: acdc-loki
+    command: -config.file=/etc/loki/loki.yaml
+    volumes:
+      - ./observability/loki/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki-data:/loki
+    ports:
+      - "127.0.0.1:3100:3100"
+
+  grafana:
+    image: grafana/grafana:13.3.1
+    container_name: acdc-grafana
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD requerido}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_MIN_REFRESH_INTERVAL: 5s
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+      - jaeger
+      - loki
 
 volumes:
   postgres-data:
   mongo-data:
   redis-ordering-data:
   kafka-data:
+  prometheus-data:
+  loki-data:
+  grafana-data:

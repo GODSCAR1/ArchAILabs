@@ -197,7 +197,7 @@ class GatewayProxyIT extends IntegrationTest {
   @Test
   @DisplayName("Contratos internos no se exponen")
   void should_not_proxy_internal_paths_when_authenticated() throws Exception {
-    assertThat(send("GET", "/actuator/health", "", true).statusCode()).isEqualTo(200);
+    assertThat(send("GET", "/actuator/health", "", true).statusCode()).isEqualTo(404); // S26
     ORDERING.resetRequests();
     for (var path :
         new String[] {"/internal/catalog/stock", "/.well-known/jwks.json", "/api/categories"}) {

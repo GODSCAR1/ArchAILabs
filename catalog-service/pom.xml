@@ -29,6 +29,8 @@
     <url/>
   </scm>
   <properties>
+    <!-- Lab S26: 2.28.1-alpha está compilado contra OpenTelemetry 1.62.0, el que gestiona Boot 4.1.1 (2.34 arrastra api-incubator 1.68 y rompe el appender) -->
+    <opentelemetry-logback-appender.version>2.28.1-alpha</opentelemetry-logback-appender.version>
     <java.version>25</java.version>
     <!-- Lab S23 paso 7: contrato OpenAPI generado desde los controladores (rama 3.x = Spring Boot 4) -->
     <springdoc.version>3.2.0</springdoc.version>
@@ -143,6 +145,31 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-actuator</artifactId>
+    </dependency>
+    <!-- Lab S26 (notas 119-121): métricas para Prometheus, trazas y logs por OTLP -->
+    <dependency>
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-registry-prometheus</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-opentelemetry</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.opentelemetry.instrumentation</groupId>
+      <artifactId>opentelemetry-logback-appender-1.0</artifactId>
+      <version>${opentelemetry-logback-appender.version}</version>
+    </dependency>
+    <!-- Lab S26 paso 7: @AutoConfigureMetrics y @AutoConfigureTracing -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-actuator-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-opentelemetry-test</artifactId>
+      <scope>test</scope>
     </dependency>
 
     <dependency>

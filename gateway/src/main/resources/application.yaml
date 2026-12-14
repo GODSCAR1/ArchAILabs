@@ -122,12 +122,29 @@ resilience4j:
       payments:
         base-config: gateway-route
 
-# Actuator: health público sin detalles (lo usa el healthcheck de Compose)
+# Actuator: health público sin detalles (lo usa el healthcheck de Compose).
+# Lab S26 (notas 119-121): también prometheus, anónimo solo por el puerto de gestión (8081, lo fija el
+# compose y no se publica). Trazas y logs por OTLP: los endpoints solo los pone el compose.
 management:
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,prometheus
   endpoint:
     health:
       show-details: never
+  metrics:
+    tags:
+      application: gateway
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+        http.client.requests: true
+  tracing:
+    sampling:
+      probability: 1.0
+  # Las métricas las recoge Prometheus (pull); el exportador OTLP de métricas que trae el starter sobra.
+  otlp:
+    metrics:
+      export:
+        enabled: false

@@ -172,7 +172,7 @@ class StartCheckoutServiceTest {
   void should_return_existing_progress_when_repeating_a_compatible_start(
       String name, CheckoutSaga existing) {
     givenOrder(ORDER, OrderStatus.PAID);
-    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(existing, 4)));
+    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(existing, 4, NOW)));
     when(orders.findVisibleById(ORDER, OrderReadScope.Global.INSTANCE))
         .thenReturn(Optional.of(order(ORDER, OrderStatus.PAID)));
 
@@ -187,7 +187,7 @@ class StartCheckoutServiceTest {
   @DisplayName("Inicio incompatible no altera la compra")
   void should_reject_start_when_existing_identity_is_incompatible() {
     givenOrder(ORDER, OrderStatus.PENDING);
-    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(placed(), 1)));
+    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(placed(), 1, NOW)));
     when(orders.findVisibleById(ORDER, OrderReadScope.Global.INSTANCE))
         .thenReturn(Optional.of(order(ORDER, OrderStatus.PENDING)));
 
@@ -203,7 +203,8 @@ class StartCheckoutServiceTest {
   void should_reject_start_when_another_saga_exists_for_the_order() {
     givenPendingOrder(ORDER);
     when(store.load(SAGA)).thenReturn(Optional.empty());
-    when(store.loadByOrderId(ORDER)).thenReturn(Optional.of(new StoredCheckoutSaga(placed(), 1)));
+    when(store.loadByOrderId(ORDER))
+        .thenReturn(Optional.of(new StoredCheckoutSaga(placed(), 1, NOW)));
 
     assertThatThrownBy(() -> service.start(command(SAGA, ORDER, new BigDecimal("25.30"), EUR)))
         .isInstanceOf(InvalidCheckoutException.class);
@@ -217,7 +218,7 @@ class StartCheckoutServiceTest {
     givenOrder(ORDER, OrderStatus.PENDING);
     Order differentLines =
         Order.restore(ORDER, CUSTOMER, OrderStatus.PENDING, List.of(new OrderLine(PRODUCT, 5)), 1);
-    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(placed(), 1)));
+    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(placed(), 1, NOW)));
     when(orders.findVisibleById(ORDER, OrderReadScope.Global.INSTANCE))
         .thenReturn(Optional.of(differentLines));
 
@@ -250,7 +251,7 @@ class StartCheckoutServiceTest {
   @DisplayName("Inicio repetido no vuelve a registrar pasos")
   void should_not_publish_events_when_start_is_repeated() {
     givenPendingOrder(ORDER);
-    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(placed(), 1)));
+    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(placed(), 1, NOW)));
 
     service.start(command(SAGA, ORDER, new BigDecimal("25.30"), EUR));
 

@@ -6,6 +6,7 @@ import com.codeja.master_acdc.inventory.domain.model.StockBalance;
 import com.codeja.master_acdc.inventory.domain.port.CheckoutStock;
 import com.codeja.master_acdc.inventory.domain.port.StockRepository;
 import com.codeja.master_acdc.inventory.domain.port.StockReservationRepository;
+import com.codeja.master_acdc.inventory.infrastructure.tracing.TraceContext;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -28,10 +29,13 @@ public final class StockRepositoryAdapter
 
   private final StockJpaRepository stockJpaRepository;
   private final JdbcTemplate jdbc;
+  private final TraceContext trace;
 
-  public StockRepositoryAdapter(StockJpaRepository stockJpaRepository, JdbcTemplate jdbc) {
+  public StockRepositoryAdapter(
+      StockJpaRepository stockJpaRepository, JdbcTemplate jdbc, TraceContext trace) {
     this.stockJpaRepository = stockJpaRepository;
     this.jdbc = jdbc;
+    this.trace = trace;
   }
 
   @Override
@@ -151,8 +155,8 @@ public final class StockRepositoryAdapter
     jdbc.batchUpdate(
         """
         insert into inventory_stock_outbox
-        (product_id, stock_version, event_id, occurred_at, message)
-        values (?, ?, ?, ?, cast(? as jsonb))
+        (product_id, stock_version, event_id, occurred_at, message, traceparent)
+        values (?, ?, ?, ?, cast(? as jsonb), ?)
         """,
         events,
         100,
@@ -167,6 +171,7 @@ public final class StockRepositoryAdapter
               5,
               StockEventMessageMapper.toMessage(
                   eventId, event.productId(), event.available(), event.stockVersion(), occurredAt));
+          statement.setString(6, trace.capture());
         });
   }
 
@@ -194,13 +199,14 @@ public final class StockRepositoryAdapter
     jdbc.update(
         """
         insert into inventory_stock_outbox
-        (product_id, stock_version, event_id, occurred_at, message)
-        values (?, ?, ?, ?, cast(? as jsonb))
+        (product_id, stock_version, event_id, occurred_at, message, traceparent)
+        values (?, ?, ?, ?, cast(? as jsonb), ?)
         """,
         productId,
         stockVersion,
         eventId,
         Timestamp.from(occurredAt),
-        message);
+        message,
+        trace.capture());
   }
 }

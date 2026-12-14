@@ -18,6 +18,7 @@ class GatewayTransportProblems {
     var problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, "Not Found");
     problem.setType(URI.create("about:blank"));
     problem.setInstance(URI.create(request.getRequestURI()));
+    TraceId.add(problem, request);
     return problem;
   }
 
@@ -37,6 +38,7 @@ class GatewayTransportProblems {
     var problem = ProblemDetail.forStatusAndDetail(status, status.getReasonPhrase());
     problem.setType(URI.create("https://api.master-acdc.dev/problems/" + code));
     problem.setInstance(URI.create(request.getRequestURI()));
+    TraceId.add(problem, request);
     return problem;
   }
 }

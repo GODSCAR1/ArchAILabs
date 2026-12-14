@@ -30,6 +30,21 @@ leen las proyecciones del ADR 0018 y, desde la migración V15, tres columnas de 
 | `event_id` | UUID estable de la identidad de integración, generado una sola vez al persistir el evento. |
 | `message` | Sobre completo del contrato; `null` en filas históricas anteriores a V15. |
 | `published_at` | Momento en que el relay recibió la confirmación del broker; `null` mientras está pendiente. |
+| `traceparent` | Contexto W3C de la operación que encoló el mensaje (V23); `null` en filas históricas o escrituras sin span. |
+
+Desde el lab S26 todas las tablas de outbox activas guardan el mismo metadato `traceparent` (V23 en la
+raíz y V4 en payments-service), nullable y sin backfill. El relay lo usa como padre del span productor
+y no lo escribe en el sobre de negocio. Una fila sin contexto (histórica o escritura sin span) se
+publica igualmente e inicia una traza nueva.
+
+| Outbox | Dueño | Relay |
+|---|---|---|
+| `outbox_event` | ordering | `OutboxKafkaRelay` |
+| `checkout_command_outbox` | ordering | `CheckoutCommandKafkaRelay` |
+| `inventory_stock_outbox` | inventory | `InventoryStockKafkaRelay` |
+| `inventory_checkout_outbox` | inventory | `InventoryCheckoutKafkaRelay` |
+| `billing_checkout_outbox` | billing | `BillingCheckoutKafkaRelay` |
+| `payments.checkout_reply_outbox` | payments | `PaymentRepliesKafkaRelay` |
 
 `OrderEventsAdapter` traduce el evento de dominio al sobre en la misma transacción que confirma el
 pedido. Una confirmación sin `fixedAmount` o un reembolso sin líneas lanzan una excepción y revierten
@@ -51,6 +66,14 @@ envío y antes del commit puede reenviar el mismo mensaje; los consumidores dedu
 
 Las propiedades del productor (`acks=all`, `JacksonJsonSerializer`, sin cabeceras de tipo,
 idempotencia y `max.in.flight.requests.per.connection=1`) viven en `application.properties`.
+
+### Contexto de traza al consumir
+
+Cada consumidor activo extrae `traceparent` del registro antes de invocar su caso de uso, así los
+outboxes de respuesta y los logs comparten el traceId de origen. Si el registro no trae contexto o es
+inválido, el consumidor inicia una traza nueva: nunca hereda el hilo del contenedor ni la traza de un
+mensaje anterior. Los relays cierran el scope por registro tanto en éxito como en fallo; un reenvío
+del mismo mensaje conserva su `eventId` y su traceId.
 
 ## Tipos y archivos
 

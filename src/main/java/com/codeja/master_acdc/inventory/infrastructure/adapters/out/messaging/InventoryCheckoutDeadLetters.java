@@ -1,5 +1,6 @@
 package com.codeja.master_acdc.inventory.infrastructure.adapters.out.messaging;
 
+import io.micrometer.observation.ObservationRegistry;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -26,17 +27,19 @@ public final class InventoryCheckoutDeadLetters {
 
   private InventoryCheckoutDeadLetters() {}
 
-  public static DeadLetterPublishingRecoverer recoverer(List<String> bootstrapServers) {
+  public static DeadLetterPublishingRecoverer recoverer(
+      List<String> bootstrapServers, ObservationRegistry observations) {
     DeadLetterPublishingRecoverer recoverer =
         new DeadLetterPublishingRecoverer(
-            template(bootstrapServers),
+            template(bootstrapServers, observations),
             (record, failure) -> new TopicPartition(record.topic() + "-dlt", record.partition()));
     recoverer.setWaitForSendResultTimeout(SEND_TIMEOUT);
     recoverer.setFailIfSendResultIsError(true);
     return recoverer;
   }
 
-  private static KafkaTemplate<Object, Object> template(List<String> bootstrapServers) {
+  private static KafkaTemplate<Object, Object> template(
+      List<String> bootstrapServers, ObservationRegistry observations) {
     Map<Class<?>, Serializer<?>> keySerializers = new HashMap<>();
     keySerializers.put(String.class, new StringSerializer());
     Map<Class<?>, Serializer<?>> valueSerializers = new LinkedHashMap<>();
@@ -53,6 +56,9 @@ public final class InventoryCheckoutDeadLetters {
             properties,
             new DelegatingByTypeSerializer(keySerializers),
             new DelegatingByTypeSerializer(valueSerializers, true));
-    return new KafkaTemplate<>(factory);
+    KafkaTemplate<Object, Object> template = new KafkaTemplate<>(factory);
+    template.setObservationRegistry(observations);
+    template.setObservationEnabled(true);
+    return template;
   }
 }

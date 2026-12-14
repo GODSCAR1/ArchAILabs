@@ -10,6 +10,7 @@ import static org.mockito.Mockito.spy;
 import com.codeja.master_acdc.ordering.domain.model.Order;
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.CheckoutCommandKafkaRelay;
+import com.codeja.master_acdc.ordering.infrastructure.tracing.TraceContext;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -104,7 +105,8 @@ class CheckoutCommandRelayIT extends CheckoutSupport {
   }
 
   private CheckoutCommandKafkaRelay relay(ProducerFactory<Object, Object> factory) {
-    return new CheckoutCommandKafkaRelay(jdbc, new TransactionTemplate(manager), factory);
+    return new CheckoutCommandKafkaRelay(
+        jdbc, new TransactionTemplate(manager), factory, TraceContext.noop());
   }
 
   private void insertCommand(UUID sagaId, String type) {
@@ -126,7 +128,7 @@ class CheckoutCommandRelayIT extends CheckoutSupport {
 
   private CheckoutCommandKafkaRelay relay(JdbcTemplate template) {
     return new CheckoutCommandKafkaRelay(
-        template, new TransactionTemplate(manager), producerFactory);
+        template, new TransactionTemplate(manager), producerFactory, TraceContext.noop());
   }
 
   private UUID newSaga() {

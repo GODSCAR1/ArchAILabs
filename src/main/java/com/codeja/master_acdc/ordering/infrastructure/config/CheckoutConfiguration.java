@@ -6,6 +6,7 @@ import com.codeja.master_acdc.ordering.application.HandleCheckoutReplyService;
 import com.codeja.master_acdc.ordering.application.RetryCheckoutCompensationService;
 import com.codeja.master_acdc.ordering.application.StartCheckoutService;
 import com.codeja.master_acdc.ordering.application.port.HandleCheckoutReplyUseCase;
+import com.codeja.master_acdc.ordering.application.port.OrderMetrics;
 import com.codeja.master_acdc.ordering.application.port.RetryCheckoutCompensationUseCase;
 import com.codeja.master_acdc.ordering.application.port.StartCheckoutUseCase;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutPolicy;
@@ -27,6 +28,9 @@ import com.codeja.master_acdc.ordering.infrastructure.adapters.out.observability
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.observability.InvoiceRetryWarningLogAdapter;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.CheckoutCommandOutboxAdapter;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.CheckoutSagaStoreAdapter;
+import com.codeja.master_acdc.ordering.infrastructure.tracing.TraceContext;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.observation.ObservationRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.HashMap;
@@ -48,6 +52,7 @@ import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
+import org.springframework.kafka.core.MicrometerConsumerListener;
 import org.springframework.kafka.core.ProducerFactory;
 import org.springframework.kafka.listener.ContainerProperties;
 import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
@@ -107,8 +112,9 @@ public class CheckoutConfiguration {
   }
 
   @Bean
-  EnqueueCheckoutCommands enqueueCheckoutCommands(JdbcTemplate jdbc, Clock clock) {
-    return new CheckoutCommandOutboxAdapter(jdbc, clock);
+  EnqueueCheckoutCommands enqueueCheckoutCommands(
+      JdbcTemplate jdbc, Clock clock, TraceContext trace) {
+    return new CheckoutCommandOutboxAdapter(jdbc, clock, trace);
   }
 
   @Bean
@@ -155,14 +161,25 @@ public class CheckoutConfiguration {
   }
 
   @Bean
-  HandleCheckoutReplyUseCase handleCheckoutReplyUseCase(
+  CheckoutReplyDependencies checkoutReplyDependencies(
       CheckoutSagaStore store,
       CheckoutCommandProcessor processor,
       PublishCheckoutEvents checkoutEvents,
       Clock clock,
-      PlatformTransactionManager manager) {
+      OrderMetrics metrics) {
+    return new CheckoutReplyDependencies(store, processor, checkoutEvents, clock, metrics);
+  }
+
+  @Bean
+  HandleCheckoutReplyUseCase handleCheckoutReplyUseCase(
+      CheckoutReplyDependencies dependencies, PlatformTransactionManager manager) {
     HandleCheckoutReplyService service =
-        new HandleCheckoutReplyService(store, processor, checkoutEvents, clock);
+        new HandleCheckoutReplyService(
+            dependencies.store(),
+            dependencies.processor(),
+            dependencies.checkoutEvents(),
+            dependencies.clock(),
+            dependencies.metrics());
     return new TransactionalHandleCheckoutReply(service, new TransactionTemplate(manager));
   }
 
@@ -195,20 +212,27 @@ public class CheckoutConfiguration {
       checkoutRepliesContainerFactory(
           KafkaProperties properties,
           KafkaConnectionDetails connectionDetails,
-          KafkaConsumerFailureHandling handling) {
+          KafkaConsumerFailureHandling handling,
+          ObservationRegistry observations,
+          MeterRegistry meterRegistry) {
     ConcurrentKafkaListenerContainerFactory<String, CheckoutReplyMessage> factory =
         new ConcurrentKafkaListenerContainerFactory<>();
-    factory.setConsumerFactory(consumerFactory(properties, connectionDetails));
+    factory.setConsumerFactory(consumerFactory(properties, connectionDetails, meterRegistry));
+    factory.getContainerProperties().setObservationRegistry(observations);
     factory.setCommonErrorHandler(
         handling.handler(
-            OrderEventsDeadLetters.recoverer(connectionDetails.getBootstrapServers())));
+            OrderEventsDeadLetters.recoverer(
+                connectionDetails.getBootstrapServers(), observations)));
     factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.RECORD);
     factory.getContainerProperties().setConsumerRebalanceListener(handling);
+    factory.getContainerProperties().setObservationEnabled(true);
     return factory;
   }
 
   private static DefaultKafkaConsumerFactory<String, CheckoutReplyMessage> consumerFactory(
-      KafkaProperties properties, KafkaConnectionDetails connectionDetails) {
+      KafkaProperties properties,
+      KafkaConnectionDetails connectionDetails,
+      MeterRegistry meterRegistry) {
     Map<String, Object> config = new HashMap<>(properties.buildConsumerProperties());
     config.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, connectionDetails.getBootstrapServers());
     config.put(ConsumerConfig.GROUP_ID_CONFIG, GROUP_ID);
@@ -222,7 +246,10 @@ public class CheckoutConfiguration {
         JacksonJsonDeserializer.class.getName());
     config.put(JacksonJsonDeserializer.VALUE_DEFAULT_TYPE, CheckoutReplyMessage.class.getName());
     config.put(JacksonJsonDeserializer.USE_TYPE_INFO_HEADERS, false);
-    return new DefaultKafkaConsumerFactory<>(config);
+    DefaultKafkaConsumerFactory<String, CheckoutReplyMessage> factory =
+        new DefaultKafkaConsumerFactory<>(config);
+    factory.addListener(new MicrometerConsumerListener<>(meterRegistry));
+    return factory;
   }
 
   @Bean
@@ -239,8 +266,10 @@ public class CheckoutConfiguration {
   CheckoutCommandKafkaRelay checkoutCommandKafkaRelay(
       JdbcTemplate jdbc,
       PlatformTransactionManager manager,
-      @Qualifier("checkoutCommandProducerFactory") ProducerFactory<Object, Object> producerFactory) {
-    return new CheckoutCommandKafkaRelay(jdbc, new TransactionTemplate(manager), producerFactory);
+      @Qualifier("checkoutCommandProducerFactory") ProducerFactory<Object, Object> producerFactory,
+      TraceContext trace) {
+    return new CheckoutCommandKafkaRelay(
+        jdbc, new TransactionTemplate(manager), producerFactory, trace);
   }
 
   @Bean
@@ -255,3 +284,10 @@ record StartCheckoutDependencies(
     OrderRepository orders,
     CheckoutContext context,
     PublishCheckoutEvents checkoutEvents) {}
+
+record CheckoutReplyDependencies(
+    CheckoutSagaStore store,
+    CheckoutCommandProcessor processor,
+    PublishCheckoutEvents checkoutEvents,
+    Clock clock,
+    OrderMetrics metrics) {}

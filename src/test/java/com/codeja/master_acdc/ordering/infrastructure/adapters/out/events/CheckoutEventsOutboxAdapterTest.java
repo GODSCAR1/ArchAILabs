@@ -15,6 +15,7 @@ import com.codeja.master_acdc.ordering.domain.checkout.CheckoutData;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutPolicy;
 import com.codeja.master_acdc.ordering.domain.checkout.CheckoutSaga;
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
+import com.codeja.master_acdc.ordering.infrastructure.tracing.TraceContext;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
@@ -30,7 +31,8 @@ class CheckoutEventsOutboxAdapterTest {
   private static final Instant AT = Instant.parse("2026-12-07T10:15:30Z");
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
-  private final CheckoutEventsOutboxAdapter adapter = new CheckoutEventsOutboxAdapter(jdbc);
+  private final CheckoutEventsOutboxAdapter adapter =
+      new CheckoutEventsOutboxAdapter(jdbc, TraceContext.noop());
 
   @Test
   void should_write_one_row_per_accepted_step_when_checkout_starts() {

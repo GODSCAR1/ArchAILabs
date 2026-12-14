@@ -7,6 +7,7 @@ import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -26,6 +27,8 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import tools.jackson.databind.ObjectMapper;
 
 @Configuration(proxyBeanMethods = false)
@@ -41,7 +44,8 @@ public class CatalogSecurityConfiguration {
       HttpSecurity http,
       NimbusJwtDecoder decoder,
       CatalogSecurityProblems problems,
-      @Value("${shop.jwt.audience}") String userAudience)
+      @Value("${shop.jwt.audience}") String userAudience,
+      Environment env)
       throws Exception {
     JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
     converter.setJwtGrantedAuthoritiesConverter(CatalogSecurityConfiguration::authorities);
@@ -57,6 +61,8 @@ public class CatalogSecurityConfiguration {
                         "/api/products/**",
                         "/api/categories/**",
                         "/actuator/health")
+                    .permitAll()
+                    .requestMatchers(prometheusOnManagementPort(env))
                     .permitAll()
                     // Lab S24 (ADR 0020): el stock llega por inventory.stock-levels; la antigua
                     // ruta de
@@ -127,5 +133,20 @@ public class CatalogSecurityConfiguration {
       }
     }
     return authorities;
+  }
+
+  /**
+   * Lab S26: {@code GET /actuator/prometheus} sin credenciales solo si la petición entra por el
+   * puerto de gestión ({@code local.management.port}). El compose no lo publica: solo Prometheus
+   * llega a él por la red interna. Por el puerto principal, o sin puerto de gestión propio (tests
+   * con MockMvc), no coincide y la petición sigue las reglas de siempre.
+   */
+  static RequestMatcher prometheusOnManagementPort(Environment env) {
+    RequestMatcher path =
+        PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/actuator/prometheus");
+    return request ->
+        path.matches(request)
+            && String.valueOf(request.getLocalPort())
+                .equals(env.getProperty("local.management.port"));
   }
 }

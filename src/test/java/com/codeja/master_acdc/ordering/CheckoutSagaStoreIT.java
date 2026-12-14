@@ -18,6 +18,7 @@ import com.codeja.master_acdc.ordering.domain.model.Order;
 import com.codeja.master_acdc.ordering.domain.model.OrderLine;
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Currency;
 import java.util.List;
 import java.util.UUID;
@@ -87,12 +88,14 @@ class CheckoutSagaStoreIT extends IntegrationTest {
     UUID order = persistedOrder();
     CheckoutSaga saga = placed(order);
     assertThat(spiedCheckoutSagas.save(saga, 0)).isEqualTo(1);
+    Instant createdAt = spiedCheckoutSagas.load(SAGA).orElseThrow().createdAt();
 
     saga.on(new CheckoutReply.StockReserved(SAGA), NOW);
 
     assertThat(spiedCheckoutSagas.save(saga, 1)).isEqualTo(2);
     StoredCheckoutSaga stored = spiedCheckoutSagas.load(SAGA).orElseThrow();
     assertThat(stored.version()).isEqualTo(2);
+    assertThat(stored.createdAt()).isEqualTo(createdAt);
     assertThat(stored.saga().state()).isEqualTo(CheckoutState.CAPTURING_PAYMENT);
   }
 

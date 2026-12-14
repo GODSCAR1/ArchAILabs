@@ -1,5 +1,6 @@
 package com.codeja.master_acdc.exports.infrastructure.adapters.in.web;
 
+import com.codeja.master_acdc.TraceId;
 import com.codeja.master_acdc.exports.domain.model.ExportException;
 import java.net.URI;
 import org.springframework.http.ProblemDetail;
@@ -20,6 +21,7 @@ public class ExportExceptionHandler {
         ProblemDetail.forStatusAndDetail(
             org.springframework.http.HttpStatusCode.valueOf(status), exception.code());
     detail.setType(URI.create("https://api.master-acdc.dev/problems/" + exception.code()));
+    TraceId.add(detail);
     return detail;
   }
 }

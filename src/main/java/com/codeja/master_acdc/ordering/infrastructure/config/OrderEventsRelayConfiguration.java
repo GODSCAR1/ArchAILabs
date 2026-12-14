@@ -2,6 +2,7 @@ package com.codeja.master_acdc.ordering.infrastructure.config;
 
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.OutboxKafkaRelay;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.ScheduledOrderEventsRelay;
+import com.codeja.master_acdc.ordering.infrastructure.tracing.TraceContext;
 import java.util.HashMap;
 import java.util.Map;
 import org.apache.kafka.clients.producer.ProducerConfig;
@@ -34,12 +35,14 @@ public class OrderEventsRelayConfiguration {
   public OutboxKafkaRelay outboxKafkaRelay(
       JdbcTemplate jdbc,
       PlatformTransactionManager manager,
-      @org.springframework.beans.factory.annotation.Qualifier("orderEventsProducerFactory") ProducerFactory<Object, Object> producerFactory) {
+      @org.springframework.beans.factory.annotation.Qualifier("orderEventsProducerFactory") ProducerFactory<Object, Object> producerFactory,
+      TraceContext trace) {
     return new OutboxKafkaRelay(
         jdbc,
         new TransactionTemplate(manager),
         producerFactory,
-        OrderEventsKafkaConfiguration.ORDER_EVENTS_TOPIC);
+        OrderEventsKafkaConfiguration.ORDER_EVENTS_TOPIC,
+        trace);
   }
 
   @Bean

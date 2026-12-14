@@ -6,6 +6,7 @@ import static org.mockito.Mockito.when;
 
 import com.codeja.master_acdc.payments.infrastructure.adapters.in.messaging.KafkaConsumerFailurePolicy.RetryKey;
 import com.codeja.master_acdc.payments.infrastructure.config.PaymentCheckoutKafkaConfiguration;
+import io.micrometer.observation.ObservationRegistry;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.kafka.clients.consumer.Consumer;
@@ -197,6 +198,10 @@ class KafkaConsumerFailureHandlingTest {
       KafkaConnectionDetails connectionDetails = () -> List.of("broker:9092");
       context.registerBean(KafkaProperties.class, KafkaProperties::new);
       context.registerBean(KafkaConnectionDetails.class, () -> connectionDetails);
+      context.registerBean(ObservationRegistry.class, () -> ObservationRegistry.NOOP);
+      context.registerBean(
+          io.micrometer.core.instrument.MeterRegistry.class,
+          io.micrometer.core.instrument.simple.SimpleMeterRegistry::new);
       context.register(PaymentCheckoutKafkaConfiguration.class);
       context.refresh();
       destroyed.set(

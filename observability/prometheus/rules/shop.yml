@@ -1,0 +1,44 @@
+# Lab S26 paso 5. ZONA PROTEGIDA: un agente no relaja una alerta para que deje de dispararse.
+# Validación: promtool check rules (verify-quality.sh --full).
+groups:
+  - name: shop
+    rules:
+      # El cobro es asíncrono (SAGA, ADR 0021): no hay un 5xx HTTP del pago. El equivalente es la
+      # proporción de checkouts que fallan por un motivo técnico del cobro (no por un rechazo del banco).
+      - alert: CheckoutErrorRateHigh
+        expr: |
+          (
+            sum(rate(shop_payments_rejected_total{application="ordering-service",reason=~"PAYMENT_TIMEOUT|PAYMENT_GATEWAY_UNAVAILABLE|PAYMENT_CAPACITY_EXCEEDED"}[1m]))
+            /
+            (
+              sum(rate(shop_orders_paid_total{application="ordering-service"}[1m]))
+              + sum(rate(shop_payments_rejected_total{application="ordering-service"}[1m]))
+            )
+          ) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Más del 5 % de los cobros fallan por un motivo técnico ({{ $value | humanizePercentage }})"
+          runbook: "docs/runbooks/checkout-errors.md"
+
+      # Lab S26 (incidente): con state="open" la alerta no se disparaba nunca. Durante el fallo el
+      # circuito alterna open → half_open → open cada ~20 s, y cada half_open reiniciaba el for. Lo que
+      # importa al operador es que el circuito no se haya cerrado: open o half_open.
+      - alert: PaymentGatewayCircuitOpen
+        expr: max(resilience4j_circuitbreaker_state{application="payments-service",name="paymentGateway",state=~"open|half_open"}) == 1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "El circuit breaker de la pasarela de pagos lleva más de un minuto sin cerrarse"
+          runbook: "docs/runbooks/payment-gateway-circuit-open.md"
+
+      - alert: ServiceDown
+        expr: up{job="shop"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }} no responde al scrape"
+          runbook: "docs/runbooks/service-down.md"

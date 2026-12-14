@@ -1,5 +1,6 @@
 package com.codeja.master_acdc.inventory.infrastructure.adapters.in.web;
 
+import com.codeja.master_acdc.TraceId;
 import com.codeja.master_acdc.inventory.domain.exception.InsufficientStockException;
 import com.codeja.master_acdc.inventory.domain.exception.StockBusyException;
 import com.codeja.master_acdc.inventory.domain.exception.StockRecordNotFoundException;
@@ -34,6 +35,7 @@ public class StockReservationExceptionHandler {
   private static ProblemDetail invalidRequest(String detail) {
     ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, detail);
     problem.setTitle("Invalid request");
+    TraceId.add(problem);
     return problem;
   }
 
@@ -64,6 +66,7 @@ public class StockReservationExceptionHandler {
     ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, exception.getMessage());
     problem.setTitle(title);
     problem.setType(URI.create("https://api.master-acdc.dev/problems/" + type));
+    TraceId.add(problem);
     return problem;
   }
 }

@@ -15,7 +15,9 @@ import com.codeja.master_acdc.payments.infrastructure.adapters.out.gateway.Payme
 import com.codeja.master_acdc.payments.infrastructure.adapters.out.messaging.PaymentRepliesKafkaRelay;
 import com.codeja.master_acdc.payments.infrastructure.adapters.out.persistence.PaymentEventsAdapter;
 import com.codeja.master_acdc.payments.infrastructure.adapters.out.persistence.PaymentRepositoryAdapter;
+import com.codeja.master_acdc.payments.infrastructure.tracing.TraceContext;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import io.micrometer.tracing.Tracer;
 import java.net.http.HttpClient;
 import java.time.Clock;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -69,8 +71,8 @@ public class PaymentCheckoutConfiguration {
   }
 
   @Bean
-  PublishPaymentEvents publishPaymentEvents(JdbcTemplate jdbc) {
-    return new PaymentEventsAdapter(jdbc);
+  PublishPaymentEvents publishPaymentEvents(JdbcTemplate jdbc, TraceContext trace) {
+    return new PaymentEventsAdapter(jdbc, trace);
   }
 
   @Bean
@@ -109,20 +111,20 @@ public class PaymentCheckoutConfiguration {
 
   @Bean
   PaymentCheckoutListener paymentCheckoutListener(
-      CapturePaymentUseCase capturePaymentUseCase, RefundPaymentUseCase refundPaymentUseCase) {
-    return new PaymentCheckoutListener(capturePaymentUseCase, refundPaymentUseCase);
+      CapturePaymentUseCase capturePaymentUseCase,
+      RefundPaymentUseCase refundPaymentUseCase,
+      Tracer tracer) {
+    return new PaymentCheckoutListener(capturePaymentUseCase, refundPaymentUseCase, tracer);
   }
 
   @Bean
   PaymentRepliesKafkaRelay paymentRepliesKafkaRelay(
       JdbcTemplate jdbc,
       PlatformTransactionManager manager,
-      @Qualifier("paymentRepliesProducerFactory") ProducerFactory<Object, Object> producerFactory) {
+      @Qualifier("paymentRepliesProducerFactory") ProducerFactory<Object, Object> producerFactory,
+      TraceContext trace) {
     return new PaymentRepliesKafkaRelay(
-        jdbc,
-        new TransactionTemplate(manager),
-        producerFactory,
-        PaymentCheckoutKafkaConfiguration.REPLIES_TOPIC);
+        jdbc, new TransactionTemplate(manager), producerFactory, trace);
   }
 
   @Bean

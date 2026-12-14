@@ -2,6 +2,7 @@ package com.codeja.master_acdc.ordering.infrastructure.config;
 
 import com.codeja.master_acdc.ordering.infrastructure.adapters.in.messaging.KafkaConsumerFailureHandling;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.messaging.OrderEventsDeadLetters;
+import io.micrometer.observation.ObservationRegistry;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.springframework.boot.kafka.autoconfigure.KafkaConnectionDetails;
 import org.springframework.context.annotation.Bean;
@@ -27,8 +28,9 @@ public class OrderProjectionsConsumerConfiguration {
   }
 
   @Bean
-  DefaultErrorHandler orderProjectionsErrorHandler(KafkaConnectionDetails connectionDetails) {
+  DefaultErrorHandler orderProjectionsErrorHandler(
+      KafkaConnectionDetails connectionDetails, ObservationRegistry observations) {
     return KafkaConsumerFailureHandling.errorHandler(
-        OrderEventsDeadLetters.recoverer(connectionDetails.getBootstrapServers()));
+        OrderEventsDeadLetters.recoverer(connectionDetails.getBootstrapServers(), observations));
   }
 }

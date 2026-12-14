@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.codeja.master_acdc.IntegrationTest;
 import com.codeja.master_acdc.inventory.api.StockProjection;
 import com.codeja.master_acdc.inventory.infrastructure.adapters.out.messaging.InventoryStockKafkaRelay;
+import com.codeja.master_acdc.inventory.infrastructure.tracing.TraceContext;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import java.nio.file.Path;
@@ -98,7 +99,11 @@ class InventoryStockKafkaPublicationIT extends IntegrationTest {
 
     var unreachable =
         new InventoryStockKafkaRelay(
-            jdbc, new TransactionTemplate(transactions), producerFactory("localhost:1"), TOPIC);
+            jdbc,
+            new TransactionTemplate(transactions),
+            producerFactory("localhost:1"),
+            TOPIC,
+            TraceContext.noop());
     assertThatThrownBy(unreachable::publishPending).isInstanceOf(RuntimeException.class);
     assertThat(isPublished(productId, 1)).isFalse();
 
@@ -120,7 +125,11 @@ class InventoryStockKafkaPublicationIT extends IntegrationTest {
 
     var unreachable =
         new InventoryStockKafkaRelay(
-            jdbc, new TransactionTemplate(transactions), producerFactory("localhost:1"), TOPIC);
+            jdbc,
+            new TransactionTemplate(transactions),
+            producerFactory("localhost:1"),
+            TOPIC,
+            TraceContext.noop());
     assertThatThrownBy(unreachable::publishPending).isInstanceOf(RuntimeException.class);
     assertThat(isPublished(productId, 2)).isFalse();
     assertThat(available(productId)).isEqualTo(6);

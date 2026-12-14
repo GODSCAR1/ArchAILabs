@@ -8,11 +8,17 @@ import com.codeja.master_acdc.billing.infrastructure.adapters.in.messaging.Billi
 import com.codeja.master_acdc.billing.infrastructure.adapters.out.messaging.BillingCheckoutDeadLetters;
 import com.codeja.master_acdc.billing.infrastructure.adapters.out.messaging.BillingCheckoutKafkaRelay;
 import com.codeja.master_acdc.billing.infrastructure.adapters.out.messaging.ScheduledBillingCheckoutRelay;
+import com.codeja.master_acdc.billing.infrastructure.adapters.out.persistence.BillingOutboxPendingCount;
 import com.codeja.master_acdc.billing.infrastructure.adapters.out.persistence.BillingReplyOutboxAdapter;
 import com.codeja.master_acdc.billing.infrastructure.adapters.out.persistence.InvoiceRepositoryAdapter;
+import com.codeja.master_acdc.billing.infrastructure.tracing.TraceContext;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.tracing.Tracer;
 import java.time.Clock;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.LongSupplier;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.producer.ProducerConfig;
@@ -30,6 +36,7 @@ import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
+import org.springframework.kafka.core.MicrometerConsumerListener;
 import org.springframework.kafka.core.ProducerFactory;
 import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
 import org.springframework.kafka.support.serializer.JacksonJsonDeserializer;
@@ -75,8 +82,20 @@ public class BillingCheckoutConfiguration {
   }
 
   @Bean
-  public BillingReplyOutboxAdapter billingReplyOutbox(JdbcTemplate jdbc, Clock clock) {
-    return new BillingReplyOutboxAdapter(jdbc, clock);
+  public TraceContext billingTraceContext(Tracer tracer, ObservationRegistry observations) {
+    return new TraceContext(tracer, observations);
+  }
+
+  @Bean
+  public BillingReplyOutboxAdapter billingReplyOutbox(
+      JdbcTemplate jdbc, Clock clock, TraceContext trace) {
+    return new BillingReplyOutboxAdapter(jdbc, clock, trace);
+  }
+
+  /** Contribución local del único gauge de pendientes (ensamblada en Pedidos). */
+  @Bean("billingOutboxPending")
+  public LongSupplier billingOutboxPending(JdbcTemplate jdbc) {
+    return new BillingOutboxPendingCount(jdbc);
   }
 
   @Bean
@@ -105,19 +124,26 @@ public class BillingCheckoutConfiguration {
       billingCheckoutContainerFactory(
           KafkaProperties kafkaProperties,
           KafkaConnectionDetails connectionDetails,
-          BillingCheckoutFailureHandling handling) {
+          BillingCheckoutFailureHandling handling,
+          ObservationRegistry observations,
+          MeterRegistry meterRegistry) {
     ConcurrentKafkaListenerContainerFactory<String, BillingCheckoutMessage> factory =
         new ConcurrentKafkaListenerContainerFactory<>();
-    factory.setConsumerFactory(consumerFactory(kafkaProperties, connectionDetails));
+    factory.setConsumerFactory(consumerFactory(kafkaProperties, connectionDetails, meterRegistry));
+    factory.getContainerProperties().setObservationRegistry(observations);
+    factory.getContainerProperties().setObservationEnabled(true);
     factory.setCommonErrorHandler(
         handling.errorHandler(
-            BillingCheckoutDeadLetters.recoverer(connectionDetails.getBootstrapServers())));
+            BillingCheckoutDeadLetters.recoverer(
+                connectionDetails.getBootstrapServers(), observations)));
     factory.getContainerProperties().setConsumerRebalanceListener(handling);
     return factory;
   }
 
   private static ConsumerFactory<String, BillingCheckoutMessage> consumerFactory(
-      KafkaProperties kafkaProperties, KafkaConnectionDetails connectionDetails) {
+      KafkaProperties kafkaProperties,
+      KafkaConnectionDetails connectionDetails,
+      MeterRegistry meterRegistry) {
     Map<String, Object> config = new HashMap<>(kafkaProperties.buildConsumerProperties());
     config.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, connectionDetails.getBootstrapServers());
     config.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
@@ -127,7 +153,10 @@ public class BillingCheckoutConfiguration {
         JacksonJsonDeserializer.class.getName());
     config.put(JacksonJsonDeserializer.VALUE_DEFAULT_TYPE, BillingCheckoutMessage.class.getName());
     config.put(JacksonJsonDeserializer.USE_TYPE_INFO_HEADERS, false);
-    return new DefaultKafkaConsumerFactory<>(config);
+    DefaultKafkaConsumerFactory<String, BillingCheckoutMessage> factory =
+        new DefaultKafkaConsumerFactory<>(config);
+    factory.addListener(new MicrometerConsumerListener<>(meterRegistry));
+    return factory;
   }
 
   @Bean
@@ -144,9 +173,10 @@ public class BillingCheckoutConfiguration {
   public BillingCheckoutKafkaRelay billingCheckoutKafkaRelay(
       JdbcTemplate jdbc,
       PlatformTransactionManager manager,
-      @Qualifier("billingCheckoutProducerFactory") ProducerFactory<Object, Object> producerFactory) {
+      @Qualifier("billingCheckoutProducerFactory") ProducerFactory<Object, Object> producerFactory,
+      TraceContext trace) {
     return new BillingCheckoutKafkaRelay(
-        jdbc, new TransactionTemplate(manager), producerFactory, REPLIES_TOPIC);
+        jdbc, new TransactionTemplate(manager), producerFactory, REPLIES_TOPIC, trace);
   }
 
   @Bean

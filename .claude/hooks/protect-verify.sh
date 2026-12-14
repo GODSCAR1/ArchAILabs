@@ -147,6 +147,7 @@ case "$REL" in
   gateway/src/main/java/com/codeja/master_acdc/gateway/GatewayRoutes.java|gateway/src/main/java/com/codeja/master_acdc/gateway/GatewaySecurity.java|\
   gateway/src/main/java/com/codeja/master_acdc/gateway/GatewayIdentityHeadersFilter.java|\
   api/events/*|*/api/oasdiff-accepted.txt|\
+  observability/prometheus/rules/*|observability/prometheus/tests/*|observability/grafana/provisioning/datasources/*|\
   src/main/java/com/codeja/master_acdc/ordering/infrastructure/config/OrderProjectionsConsumerConfiguration.java|\
   src/main/java/com/codeja/master_acdc/ordering/infrastructure/adapters/out/messaging/OrderEventsDeadLetters.java|\
   */src/main/java/com/codeja/master_acdc/catalog/infrastructure/config/OrderEventsConsumerConfiguration.java)

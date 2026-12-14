@@ -73,7 +73,7 @@ class OrderEventMigrationIT extends IntegrationTest {
                 """,
                 Integer.class))
         .isZero();
-    migrateLegacySchema("16");
+    migrateLegacySchema("23");
     useLegacySchemaInsideCancellation(id, customer);
     mvc.perform(
             post("/api/orders/{id}/cancellation", id).header("Authorization", "Bearer " + bearer))

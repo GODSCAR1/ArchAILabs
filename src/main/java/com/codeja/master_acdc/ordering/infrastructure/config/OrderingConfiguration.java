@@ -45,11 +45,14 @@ import com.codeja.master_acdc.ordering.infrastructure.adapters.out.inventory.Ord
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.CustomerNameJdbcAdapter;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.OrderJpaRepository;
 import com.codeja.master_acdc.ordering.infrastructure.adapters.out.persistence.OrderRepositoryAdapter;
+import com.codeja.master_acdc.ordering.infrastructure.tracing.TraceContext;
 import com.codeja.master_acdc.pricing.domain.model.OrderPricing;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.tracing.Tracer;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.util.UUID;
@@ -154,14 +157,19 @@ public class OrderingConfiguration {
   }
 
   @Bean
-  public PublishOrderEvents orderEvents(
-      ApplicationEventPublisher applicationEventPublisher, JdbcTemplate jdbc) {
-    return new OrderEventsAdapter(applicationEventPublisher, jdbc);
+  public TraceContext orderingTraceContext(Tracer tracer, ObservationRegistry observations) {
+    return new TraceContext(tracer, observations);
   }
 
   @Bean
-  public PublishCheckoutEvents publishCheckoutEvents(JdbcTemplate jdbc) {
-    return new CheckoutEventsOutboxAdapter(jdbc);
+  public PublishOrderEvents orderEvents(
+      ApplicationEventPublisher applicationEventPublisher, JdbcTemplate jdbc, TraceContext trace) {
+    return new OrderEventsAdapter(applicationEventPublisher, jdbc, trace);
+  }
+
+  @Bean
+  public PublishCheckoutEvents publishCheckoutEvents(JdbcTemplate jdbc, TraceContext trace) {
+    return new CheckoutEventsOutboxAdapter(jdbc, trace);
   }
 
   @Bean

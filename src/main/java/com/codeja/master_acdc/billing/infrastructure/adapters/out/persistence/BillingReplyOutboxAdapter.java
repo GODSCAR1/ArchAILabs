@@ -2,6 +2,7 @@ package com.codeja.master_acdc.billing.infrastructure.adapters.out.persistence;
 
 import com.codeja.master_acdc.billing.domain.event.InvoiceEvent;
 import com.codeja.master_acdc.billing.domain.port.PublishInvoiceEvents;
+import com.codeja.master_acdc.billing.infrastructure.tracing.TraceContext;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.util.List;
@@ -16,10 +17,12 @@ public final class BillingReplyOutboxAdapter implements PublishInvoiceEvents {
 
   private final JdbcTemplate jdbc;
   private final Clock clock;
+  private final TraceContext trace;
 
-  public BillingReplyOutboxAdapter(JdbcTemplate jdbc, Clock clock) {
+  public BillingReplyOutboxAdapter(JdbcTemplate jdbc, Clock clock, TraceContext trace) {
     this.jdbc = jdbc;
     this.clock = clock;
+    this.trace = trace;
   }
 
   @Override
@@ -29,13 +32,15 @@ public final class BillingReplyOutboxAdapter implements PublishInvoiceEvents {
       var occurredAt = clock.instant();
       jdbc.update(
           """
-          insert into billing_checkout_outbox (saga_id, event_id, occurred_at, message)
-          values (?, ?, ?, cast(? as jsonb))
+          insert into billing_checkout_outbox
+          (saga_id, event_id, occurred_at, message, traceparent)
+          values (?, ?, ?, cast(? as jsonb), ?)
           """,
           event.sagaId(),
           eventId,
           Timestamp.from(occurredAt),
-          InvoiceReplyMapper.toMessage(eventId, occurredAt, event));
+          InvoiceReplyMapper.toMessage(eventId, occurredAt, event),
+          trace.capture());
     }
   }
 }

@@ -410,8 +410,15 @@ class AuthFlowIT extends AuthUserManagementScenarios {
     long families = count("refresh_token");
     var unknown = login(email(), "wrong").andExpect(status().isUnauthorized()).andReturn();
     var incorrect = login(email, "wrong").andExpect(status().isUnauthorized()).andReturn();
-    assertThat(unknown.getResponse().getContentAsString())
-        .isEqualTo(incorrect.getResponse().getContentAsString());
+    var unknownProblem =
+        (tools.jackson.databind.node.ObjectNode)
+            json.readTree(unknown.getResponse().getContentAsString());
+    var incorrectProblem =
+        (tools.jackson.databind.node.ObjectNode)
+            json.readTree(incorrect.getResponse().getContentAsString());
+    unknownProblem.remove("traceId");
+    incorrectProblem.remove("traceId");
+    assertThat(unknownProblem.toString()).isEqualTo(incorrectProblem.toString());
     assertThat(json.readTree(unknown.getResponse().getContentAsString()).get("type").asString())
         .isEqualTo("https://api.master-acdc.dev/problems/invalid-credentials");
     assertThat(count("refresh_token")).isEqualTo(families);

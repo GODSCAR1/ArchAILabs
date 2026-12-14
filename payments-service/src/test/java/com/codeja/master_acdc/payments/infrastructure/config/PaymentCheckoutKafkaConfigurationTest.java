@@ -3,6 +3,8 @@ package com.codeja.master_acdc.payments.infrastructure.config;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.observation.ObservationRegistry;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.List;
@@ -73,6 +75,7 @@ class PaymentCheckoutKafkaConfigurationTest {
             "paymentRepliesProducerFactory",
             "paymentsCheckoutFailureHandling",
             "paymentsCheckoutErrorHandler",
+            "kafkaTelemetry",
             "paymentsCheckoutContainerFactory");
   }
 
@@ -104,8 +107,11 @@ class PaymentCheckoutKafkaConfigurationTest {
           configuration.paymentsCheckoutContainerFactory(
               properties,
               connectionDetails,
-              configuration.paymentsCheckoutErrorHandler(handling, connectionDetails),
-              handling);
+              configuration.paymentsCheckoutErrorHandler(
+                  handling, connectionDetails, ObservationRegistry.NOOP),
+              handling,
+              new PaymentCheckoutKafkaConfiguration.KafkaTelemetry(
+                  ObservationRegistry.NOOP, new SimpleMeterRegistry()));
 
       DefaultKafkaConsumerFactory<String, JsonNode> consumer =
           (DefaultKafkaConsumerFactory<String, JsonNode>) factory.getConsumerFactory();
@@ -121,6 +127,9 @@ class PaymentCheckoutKafkaConfigurationTest {
           .isEqualTo(ContainerProperties.AckMode.RECORD);
       assertThat(factory.getContainerProperties().getConsumerRebalanceListener())
           .isSameAs(handling);
+      assertThat(factory.getContainerProperties().getObservationRegistry())
+          .isSameAs(ObservationRegistry.NOOP);
+      assertThat(factory.getContainerProperties().isObservationEnabled()).isTrue();
     }
   }
 
@@ -132,8 +141,11 @@ class PaymentCheckoutKafkaConfigurationTest {
           configuration.paymentsCheckoutContainerFactory(
               properties,
               connectionDetails,
-              configuration.paymentsCheckoutErrorHandler(handling, connectionDetails),
-              handling);
+              configuration.paymentsCheckoutErrorHandler(
+                  handling, connectionDetails, ObservationRegistry.NOOP),
+              handling,
+              new PaymentCheckoutKafkaConfiguration.KafkaTelemetry(
+                  ObservationRegistry.NOOP, new SimpleMeterRegistry()));
       DefaultKafkaConsumerFactory<String, JsonNode> consumer =
           (DefaultKafkaConsumerFactory<String, JsonNode>) factory.getConsumerFactory();
       try (ErrorHandlingDeserializer<JsonNode> deserializer =
