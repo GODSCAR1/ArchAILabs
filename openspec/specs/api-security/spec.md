@@ -46,7 +46,7 @@ El sistema SHALL exigir en POST refresh/logout la cookie XSRF-TOKEN y su valor c
 - **THEN** registro responde HTTP 201 y login HTTP 200 con cookie XSRF-TOKEN materializada
 
 ### Requirement: Errores de seguridad interoperables
-El sistema SHALL devolver los errores 401/403 como application/problem+json con type, title, status, detail e instance. SHALL conservar WWW-Authenticate donde el protocolo requiera challenge, incluido Bearer en API y Basic en operaciones, y no revelar secretos ni datos personales en errores o logs.
+El sistema SHALL devolver los errores 401/403 como application/problem+json con type, title, status, detail e instance. SHALL conservar WWW-Authenticate donde el protocolo requiera challenge, incluido Bearer en API, y no revelar secretos ni datos personales en errores o logs.
 
 #### Scenario: Error bearer conserva challenge y formato
 - **WHEN** se llama GET `/api/orders?status=PAID` con bearer inválido
@@ -57,21 +57,25 @@ El sistema SHALL devolver los errores 401/403 como application/problem+json con 
 - **WHEN** se solicita logout sin protección CSRF válida
 - **THEN** responde HTTP 403 con type `https://api.master-acdc.dev/problems/forbidden` y los cinco campos en application/problem+json, sin modificar familias, pedidos ni stock
 
-### Requirement: Operaciones aisladas de los bearer de API
-El sistema SHALL permitir health de Actuator públicamente y exigir Basic con ROLE_OPS en los demás endpoints de Actuator, usando SHOP_OPS_USER y SHOP_OPS_PASSWORD_HASH externos. SHALL no autenticar esas peticiones mediante bearer de API ni aceptar las credenciales Basic de operaciones para la API.
+### Requirement: Actuator expuesto únicamente por el puerto de gestión
+Los cuatro servicios SHALL exponer GET `/actuator/health` y GET `/actuator/prometheus` en un puerto de gestión propio (8081 en despliegue), sin exigir JWT ni Basic. GET `/actuator/prometheus` SHALL ser anónimo solo cuando la petición entra por el puerto de gestión. El puerto principal SHALL no servir prometheus. SHALL no exponerse otros endpoints de gestión. Las credenciales Basic de operaciones SHALL no autenticar la API.
 
 #### Scenario: Health público
 - **WHEN** se consulta GET `/actuator/health` sin credenciales y las dependencias están sanas
-- **THEN** responde HTTP 200
+- **THEN** responde HTTP 200 sin detalles internos
 
-#### Scenario: Bearer ADMIN no autentica operaciones
-- **WHEN** se consulta GET `/actuator/metrics` con un JWT ADMIN válido de la API y sin Basic
-- **THEN** responde HTTP 401 con type `https://api.master-acdc.dev/problems/unauthorized` y WWW-Authenticate Basic; pedidos y stock permanecen sin cambios
+#### Scenario: Prometheus anónimo solo por el puerto de gestión
+- **WHEN** se consulta GET `/actuator/prometheus` sin credenciales por el puerto de gestión de cualquiera de los cuatro servicios
+- **THEN** responde HTTP 200 con métricas y sin challenge de autenticación
 
-#### Scenario: Operador accede con Basic
-- **WHEN** se consulta GET `/actuator/metrics` con las credenciales Basic válidas de OPS
-- **THEN** responde HTTP 200
+#### Scenario: El puerto principal no sirve prometheus
+- **WHEN** se consulta GET `/actuator/prometheus` sin credenciales por el puerto principal
+- **THEN** no expone métricas: ordering-service responde HTTP 404 porque Actuator vive solo en el puerto de gestión, y los demás servicios responden HTTP 401 con challenge de autenticación; pedidos y stock permanecen sin cambios
 
-#### Scenario: Basic de operaciones no autentica API
-- **WHEN** se consulta GET `/api/orders?status=PAID` con Basic de OPS pero sin bearer
+#### Scenario: Otros endpoints de gestión no se exponen
+- **WHEN** se consulta GET `/actuator/env`, GET `/actuator/configprops` o GET `/actuator/metrics` en el puerto de gestión
+- **THEN** no devuelve configuración ni métricas: ordering-service responde HTTP 404 y los demás servicios responden HTTP 401 con challenge porque su cadena de seguridad intercepta antes de que falte el handler; pedidos y stock permanecen sin cambios
+
+#### Scenario: Basic de operaciones no autentica la API
+- **WHEN** se consulta GET `/api/orders?status=PAID` con Basic de OPS pero sin bearer en el puerto principal
 - **THEN** responde HTTP 401 con type `https://api.master-acdc.dev/problems/unauthorized` y challenge Bearer, sin modificar pedidos ni stock
