@@ -4,6 +4,7 @@ import static com.codeja.master_acdc.ordering.OrderFixtures.NOW;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -152,6 +153,21 @@ class HandleCheckoutReplyServiceTest {
   }
 
   @ParameterizedTest(name = "{0}")
+  @MethodSource("repeatedCaptures")
+  @DisplayName("Captura duplicada o tardía no vuelve a contar")
+  void should_not_count_paid_when_capture_is_duplicated_or_late(String name, CheckoutSaga saga) {
+    CheckoutState before = saga.state();
+    when(store.load(SAGA)).thenReturn(Optional.of(new StoredCheckoutSaga(saga, 4, CREATED)));
+
+    service.handle(new CheckoutReply.PaymentCaptured(SAGA));
+
+    assertThat(saga.state()).isEqualTo(before);
+    verify(metrics, never()).paid(any());
+    verify(metrics, never()).checkoutFinished(any(), any());
+    verify(processor, never()).apply(any(), argThat(this::changesOrderOrStock), any());
+  }
+
+  @ParameterizedTest(name = "{0}")
   @EnumSource(
       value = CheckoutFailureReason.class,
       names = {
@@ -230,6 +246,19 @@ class HandleCheckoutReplyServiceTest {
     verify(store, never())
         .save(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyInt());
     verifyNoInteractions(processor);
+  }
+
+  private static Stream<Arguments> repeatedCaptures() {
+    return Stream.of(
+        Arguments.of("duplicada mientras espera la factura", issuing()),
+        Arguments.of("tardía mientras se reembolsa por timeout", refunding()),
+        Arguments.of("tardía mientras se libera el stock", releasing()));
+  }
+
+  /** Solo la anulación del cobro puede salir de una captura repetida: nada toca pedido ni stock. */
+  private boolean changesOrderOrStock(List<CheckoutCommand> commands) {
+    return commands.stream()
+        .anyMatch(command -> !(command instanceof CheckoutCommand.RefundPayment));
   }
 
   private static Stream<Arguments> replies() {
