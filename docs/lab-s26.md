@@ -54,7 +54,7 @@ Contraste con `run-resilience.sh`: circuito abierto a los 15 s del fallo (136 s)
 SAGA durante el fallo 1 `COMPLETED`, 6 `FAILED/PAYMENT_GATEWAY_UNAVAILABLE` y 6 `FAILED/PAYMENT_TIMEOUT`;
 0 `idle in transaction`; recuperación en 5 s.
 
-Capturas del panel durante el incidente: `docs/evidencias/lab-s26-panel-negocio-red.png`, `lab-s26-panel-endpoints-dependencias.png`, `lab-s26-panel-salientes-recursos.png` y `lab-s26-panel-alertas.png`.
+Capturas del panel durante el incidente: `docs/evidencias/lab-s26-panel-negocio-red.png`, `lab-s26-panel-endpoints-dependencias.png`, `lab-s26-panel-salientes-recursos.png` y `lab-s26-panel-alertas.png`. La serie `PaymentGatewayCircuitOpen · pending` aislada (dos tramos de 15 s y 45 s cortados por `half_open`, sin `firing`): `lab-s26-alerta-circuito-solo-pending.png`.
 
 ## Paso 9 — De un punto del gráfico a una petición real
 
