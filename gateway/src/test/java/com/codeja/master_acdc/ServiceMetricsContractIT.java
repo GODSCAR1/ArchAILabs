@@ -40,6 +40,17 @@ class ServiceMetricsContractIT extends IntegrationTest {
   }
 
   @Test
+  @DisplayName("Scrape identifica cada servicio")
+  void should_label_every_series_with_the_service_when_scraped() throws Exception {
+    HttpResponse<String> response = get(managementPort, "/actuator/prometheus", "");
+
+    assertThat(response.statusCode()).isEqualTo(200);
+    assertThat(series(response.body()))
+        .isNotEmpty()
+        .allSatisfy(line -> assertThat(line).contains("application=\"gateway\""));
+  }
+
+  @Test
   @DisplayName("El puerto principal no sirve prometheus")
   void should_challenge_when_prometheus_is_requested_on_the_main_port() throws Exception {
     HttpResponse<String> response = get(port, "/actuator/prometheus", "");
@@ -127,5 +138,10 @@ class ServiceMetricsContractIT extends IntegrationTest {
       builder.header("Authorization", "Bearer " + token);
     }
     return HttpClient.newHttpClient().send(builder.build(), HttpResponse.BodyHandlers.ofString());
+  }
+
+  /** Líneas de serie del scrape: sin comentarios HELP/TYPE ni líneas en blanco. */
+  private static List<String> series(String scrape) {
+    return scrape.lines().filter(line -> !line.isBlank() && !line.startsWith("#")).toList();
   }
 }
