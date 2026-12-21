@@ -66,6 +66,8 @@ class CheckoutProgressRebuildIT extends OrderProjectionTestSupport {
   void should_keep_offset_pending_when_detail_fails_after_support_metadata() throws Exception {
     seedPlaced();
     awaitOrderProjections();
+    publishRawOrderPlaced(0, java.util.UUID.randomUUID(), AT);
+    awaitDetailOffsetCaughtUp();
     var unavailable = new AtomicBoolean(true);
     doAnswer(
             call -> {
@@ -96,6 +98,13 @@ class CheckoutProgressRebuildIT extends OrderProjectionTestSupport {
     assertDetailOffset(true);
     assertThat(detail()).containsEntry("status", "REJECTED").containsEntry("version", 2);
     assertThat(detail().getList("eventHistory", Document.class)).hasSize(1);
+  }
+
+  private void awaitDetailOffsetCaughtUp() {
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofMillis(500))
+        .untilAsserted(() -> assertDetailOffset(true));
   }
 
   private void awaitDetailFailureProjection() {
