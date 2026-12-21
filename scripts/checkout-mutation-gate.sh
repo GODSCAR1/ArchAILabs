@@ -34,6 +34,7 @@ for m in alive:
 PYEOF
 }
 
+mkdir -p target/pit-history   # lab S47: historial de PIT (historyInputFile/historyOutputFile en pom.xml; cache en CI)
 if ! PIT_OUT=$(./mvnw -B -ntp test-compile org.pitest:pitest-maven:mutationCoverage@pit-checkout 2>&1); then
   grep -aE '^>> (Generated|Line Coverage)|did not pass the mutation|threshold' <<<"$PIT_OUT" >&2 || true
   if ! grep -qaE '^>> Generated [0-9]+ mutations' <<<"$PIT_OUT"; then

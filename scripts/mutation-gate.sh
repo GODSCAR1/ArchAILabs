@@ -11,6 +11,7 @@ PIT_MIN=$(tr -d '\r' < pom.xml | sed -n 's:.*<pit.mutationThreshold>\([0-9]*\)</
 if grep -qsE 'mutationThreshold|pitest|mutators' <<<"${MAVEN_OPTS:-} ${MAVEN_ARGS:-} $(cat .mvn/maven.config 2>/dev/null)"; then
   echo "AC/DC: MAVEN_OPTS, MAVEN_ARGS o .mvn/maven.config tocan la configuración de PIT. El umbral de mutation testing no se cambia por entorno." >&2; exit 1
 fi
+mkdir -p target/pit-history   # lab S47: historial de PIT (historyInputFile/historyOutputFile en pom.xml; cache en CI)
 if ! PIT_OUT=$(./mvnw -B -ntp test-compile org.pitest:pitest-maven:mutationCoverage@pit-pricing 2>&1); then
   bash scripts/pit-survivors.sh >/dev/null 2>&1 || true
   grep -aE '^>> (Generated|Line Coverage)|did not pass the mutation|threshold' <<<"$PIT_OUT" >&2 || true
