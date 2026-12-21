@@ -58,7 +58,7 @@ estable, de ahí que el check obligatorio sea el job resumen `acdc-verify` (paso
   `historyInputFile`/`historyOutputFile` fallan con *History has been enabled but no history plugin has been
   installed/activated*, y el plugin de historial es el comercial de Arcmutate. Se retiraron la
   configuración del pom y el paso de cache. El PIT de pricing tarda menos de un minuto: no compensa.
-  Alternativa descartada: bajar a PIT 1.22.x (la última con historial en el núcleo). Obligaría a comprobar
+  Alternativa descartada: bajar a PIT 1.22.0 (las posteriores sacan el historial del núcleo). Obligaría a comprobar
   que su ASM lee el bytecode de Java 25, a volver a medir los umbrales de la capa 3 y a reclasificar los
   supervivientes aceptados, y dejaría una herramienta fijada a una versión vieja contra Dependabot.
 
@@ -81,12 +81,18 @@ estable, de ahí que el check obligatorio sea el job resumen `acdc-verify` (paso
 
 Tiempo por pata (la variación entre runners es de 2–3 min en ordering: diferencias menores no significan nada).
 
-| Pata | Línea base (#49) | Caches vacías | Cache de dependencias restaurada | Todas las caches |
-|---|---|---|---|---|
-| gateway | 2 min | 2 min 44 s | 2 min 23 s | |
-| payments-service | 5 min | 5 min 00 s | 5 min 25 s | |
-| catalog-service | 8 min | 9 min 06 s | 8 min 47 s | |
-| ordering-service | 35 min | ✗ (IT intermitente) | ✗ (IT intermitente) | |
+| Pata | Línea base (#49) | Caches vacías | Dependencias restauradas | A: ordering sin cache | B: todas las caches |
+|---|---|---|---|---|---|
+| gateway | 2 min | 2 min 44 s | 2 min 23 s | 2 min 52 s | ≈ 2 min |
+| payments-service | 5 min | 5 min 00 s | 5 min 25 s | 4 min 47 s | ≈ 4 min |
+| catalog-service | 8 min | 9 min 06 s | 8 min 47 s | 9 min 20 s | ≈ 8 min |
+| ordering-service | 35 min | ✗ (IT intermitente) | ✗ (IT intermitente) | 35 min 42 s | ≈ 36 min |
+
+(B con los tiempos redondeados de la página del PR.) **Conclusión:** las caches no cambian el tiempo de forma
+apreciable; la diferencia queda dentro del ruido entre runners. Lo que sí aportan es robustez: con la distribución
+de Maven en cache, la pata ya no depende de que `repo.maven.apache.org` responda en cada ejecución. El tiempo del PR
+lo marca la pata de ordering (IT con Testcontainers), que solo bajaría repartiendo sus IT entre varios runners
+(shards) o reduciendo contextos y contenedores, no con caches.
 
 Las caches ahorran la descarga de dependencias (segundos en un runner de GitHub); el tiempo de cada pata se va
 en compilar, en los tests y en arrancar Testcontainers, que ninguna cache toca.
