@@ -24,6 +24,16 @@ npm install -g "@fission-ai/openspec@${OPENSPEC_VERSION}"
 sudo apt-get update -q
 sudo apt-get install -y -q --no-install-recommends python3-defusedxml
 
+# La distribución de Maven que usa ./mvnw (la misma 3.10.0 en los cuatro servicios). Se descarga aquí, con
+# reintentos, y no a mitad del script: una descarga fallida de repo.maven.apache.org dejaba la capa 1 en rojo
+# sin que Maven llegara a arrancar (lab S47, paso 3). Con la cache de ~/.m2/wrapper suele ser instantáneo.
+for attempt in 1 2 3 4; do
+  ./mvnw -B -q --version && break
+  (( attempt < 4 )) || { echo "No se pudo descargar la distribución de Maven tras $attempt intentos." >&2; exit 1; }
+  echo "Descarga de Maven fallida (intento $attempt); reintento en $((attempt * 20)) s." >&2
+  sleep $((attempt * 20))
+done
+
 SEMGREP_ENABLE_VERSION_CHECK=0 semgrep --version
 gitleaks version
 openspec --version

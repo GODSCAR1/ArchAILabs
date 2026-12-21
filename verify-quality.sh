@@ -260,6 +260,8 @@ L1_EXTRA=$(comm -23 <(echo "$L1_SUPPRESSED") <(echo "$L1_ALLOWED") | sed '/^$/d'
 if out_of_scope .; then :
 elif ! L1=$(./mvnw -B spotless:check checkstyle:check test-compile spotbugs:check pmd:check 2>&1); then
   grep -aE '^\[ERROR\]|PMD Failure' <<<"$L1" | grep -avE 'Re-run Maven|full stack trace|\[Help 1\]|For more information|^\[ERROR\][[:space:]]*$' >&2 || true
+  # Lab S47: si Maven ni llegó a arrancar (wrapper, descarga de la distribución, JVM), no hay líneas [ERROR].
+  grep -qaE '^\[ERROR\]|PMD Failure' <<<"$L1" || { echo "  (Maven no informó errores; últimas líneas de su salida:)" >&2; tail -n 20 <<<"$L1" >&2; }
   echo "AC/DC: la capa 1 falló. Corrige cada línea de arriba (archivo, línea, regla o patrón); no suprimas avisos ni toques config/, pom.xml o .mvn/." >&2
   exit 1
 fi
@@ -369,6 +371,7 @@ for svc_pom in */pom.xml; do
   if ! SVC_OUT=$(cd "$svc" && ./mvnw -B "${SVC_ARGS[@]}" -Dmaven.test.redirectTestOutputToFile=true verify 2>&1); then
     grep -aE '^\[ERROR\]|PMD Failure|Rule violated|Tests run:.*(Failures: [1-9]|Errors: [1-9])' <<<"$SVC_OUT" \
       | grep -avE 'Re-run Maven|full stack trace|\[Help 1\]|For more information|^\[ERROR\][[:space:]]*$' >&2 || true
+    grep -qaE '^\[ERROR\]' <<<"$SVC_OUT" || { echo "  (Maven no informó errores; últimas líneas de su salida:)" >&2; tail -n 20 <<<"$SVC_OUT" >&2; }
     echo "AC/DC: falla el pipeline de $svc (salida de cada IT en $svc/target/failsafe-reports/*-output.txt). Corrige la causa; no toques su pom.xml, config/ ni los guardianes, y no bajes el umbral." >&2
     exit 1
   fi

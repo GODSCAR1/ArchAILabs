@@ -101,6 +101,16 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
+          # Paso 3: ~/.m2/repository por servicio; la clave cambia cuando cambia su pom.xml.
+          cache: maven
+          cache-dependency-path: ${{ matrix.service == 'ordering-service' && 'pom.xml' || format('{0}/pom.xml', matrix.service) }}
+      # Paso 3: la distribución de Maven que descarga ./mvnw (~/.m2/wrapper). setup-java solo guarda
+      # ~/.m2/repository; sin esto, cada pata descarga Maven de repo.maven.apache.org en cada ejecución.
+      - name: Cache de la distribución de Maven (wrapper)
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.m2/wrapper
+          key: maven-wrapper-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties', '*/.mvn/wrapper/maven-wrapper.properties') }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
