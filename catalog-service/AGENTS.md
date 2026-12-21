@@ -74,3 +74,4 @@ mide con el aviso de `Rule violated` y no cambies el umbral.
 - Plantillas: un consumidor nuevo copia `OrderEventsListener` (traduce con su mapper y llama al puerto de
   aplicación; el mapper rechaza con una excepción no reintentable) y su `*ConsumerIT` (JSON inválido, versión
   no soportada, duplicado, reintento y tipo desconocido).
+
