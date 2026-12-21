@@ -17,3 +17,5 @@ src/test/resources/archunit_store/** text eol=lf
 # Lab S21: OpenApiExportIT compara el contrato byte a byte con el generado (LF)
 api/openapi.yaml text eol=lf
 */api/openapi.yaml text eol=lf
+# Lab S47: el workflow y sus scripts, con LF también en la copia de trabajo de Windows
+.github/** text eol=lf
