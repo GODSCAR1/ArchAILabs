@@ -1,10 +1,38 @@
 #!/usr/bin/env bash
-# verify-quality.sh  —  uso: verify-quality.sh --fast | --full
+# verify-quality.sh  —  uso: verify-quality.sh --fast | --pre-push | --full [--service <servicio>]
 set -euo pipefail
-case "${1:---fast}" in
-  --fast|--full) ;;
-  *) echo "uso: verify-quality.sh --fast | --full" >&2; exit 64 ;;
+# Lab S47: --service limita la ejecución a un servicio (ordering-service es la raíz; el resto, su carpeta)
+# más las comprobaciones compartidas del repositorio. Es lo que ejecuta cada pata de la matrix de CI.
+# Sin --service, todo, como siempre: el inner loop y CI ejecutan el mismo script.
+ACDC_USAGE="uso: verify-quality.sh --fast | --pre-push | --full [--service ordering-service|<carpeta de un servicio>]"
+ACDC_ORIG_ARGS=("$@")
+ACDC_MODE=--fast
+ACDC_SERVICE=""
+while (( $# )); do
+  case "$1" in
+    --fast|--full) ACDC_MODE=$1 ;;
+    --pre-push) ACDC_MODE=--fast ;;   # nombre del loop rápido en el curso (lab S47)
+    --service)
+      [[ -n "${2:-}" ]] || { echo "$ACDC_USAGE" >&2; exit 64; }
+      ACDC_SERVICE=$2; shift ;;
+    *) echo "$ACDC_USAGE" >&2; exit 64 ;;
+  esac
+  shift
+done
+case "$ACDC_SERVICE" in
+  "") ;;
+  ordering-service|.) ACDC_SERVICE=. ;;
+  *) ACDC_SERVICE=${ACDC_SERVICE%/}
+     [[ "$ACDC_SERVICE" != */* && -f "$ACDC_SERVICE/pom.xml" && -f "$ACDC_SERVICE/mvnw" ]] \
+       || { echo "AC/DC: --service $ACDC_SERVICE no es un servicio (carpeta de primer nivel con pom.xml y mvnw)." >&2; exit 64; } ;;
 esac
+set -- "$ACDC_MODE"
+# in_scope <servicio>: verdadero sin --service o si es el servicio pedido (la raíz es ".").
+in_scope() { [[ -z "$ACDC_SERVICE" || "$ACDC_SERVICE" == "$1" ]]; }
+out_of_scope() {
+  in_scope "$1" && return 1
+  echo "  (--service ${ACDC_SERVICE/#./ordering-service}: se ejecuta en la pata de ${1/#./ordering-service})"
+}
 # Homelab (2026-12-05): con ACDC_REMOTE_VERIFY=<host ssh>, este Verify se ejecuta en ese host con el
 # estado exacto del worktree (scripts/remote-verify.sh). Sin la variable, se lee ~/.acdc-remote-verify
 # (una línea con el host): no todas las shells que lanza el agente heredan las variables de Windows.
@@ -14,7 +42,7 @@ if [[ -z "${ACDC_REMOTE_VERIFY:-}" && -f "$HOME/.acdc-remote-verify" ]]; then
   export ACDC_REMOTE_VERIFY
 fi
 if [[ -n "${ACDC_REMOTE_VERIFY:-}" && -z "${ACDC_ON_REMOTE:-}" && "${GITHUB_ACTIONS:-}" != "true" ]]; then
-  exec bash scripts/remote-verify.sh "$@"
+  exec bash scripts/remote-verify.sh ${ACDC_ORIG_ARGS[@]+"${ACDC_ORIG_ARGS[@]}"}
 fi
 export OPENSPEC_TELEMETRY=0
 # Lab S21: marca de inicio; los gates que leen informes de target/ solo aceptan los posteriores.
@@ -35,6 +63,7 @@ openspec validate --all --strict --no-interactive
 openspec validate --archived --no-interactive
 bash scripts/spec-trace.sh
 echo "▶ Configuración JPA (ADR docs/decisiones/listado-de-pedidos.md)"
+if ! out_of_scope .; then
 # Segunda capa: no depende de que el guard de la zona protegida haya funcionado (lab S08, prueba 4).
 JPA_PROPS=src/main/resources/application.properties
 tr -d '\r' < "$JPA_PROPS" | grep -qx 'spring.jpa.open-in-view=false' \
@@ -44,15 +73,17 @@ tr -d '\r' < "$JPA_PROPS" | grep -qx 'spring.jpa.properties.hibernate.default_ba
 if grep -rqs 'enable_lazy_load_no_trans' src/main/resources; then
   echo "AC/DC: hibernate.enable_lazy_load_no_trans está prohibido (abre una sesión por acceso: N+1 garantizado)." >&2; exit 1
 fi
+fi
 echo "▶ Catálogo Mongo (ADR docs/adr/0009-catalogo-en-mongodb.md)"
 # Segunda capa (lab S10, paso 8): no depende de que el guard de la zona protegida haya funcionado.
 # Lab S23 (ADR 0017): el catálogo vive en catalog-service; se comprueba allí donde exista el módulo.
 CATALOG_HOMES=()
 for home in . */; do
   home=${home%/}
+  in_scope "$home" || continue
   [[ -d "$home/src/main/java/com/codeja/master_acdc/catalog" ]] && CATALOG_HOMES+=("$home")
 done
-(( ${#CATALOG_HOMES[@]} > 0 )) \
+(( ${#CATALOG_HOMES[@]} > 0 )) || [[ -n "$ACDC_SERVICE" ]] \
   || { echo "AC/DC: no encuentro el módulo catalog en la raíz ni en ningún servicio." >&2; exit 1; }
 for home in "${CATALOG_HOMES[@]}"; do
   CAT_PROPS="$home/src/main/resources/application.properties"
@@ -90,6 +121,7 @@ CACHEABLE_BAD=$(git ls-files -co --exclude-standard -z -- 'src/main/java/*.java'
   || { echo "AC/DC: todo @Cacheable lleva sync = true, sin unless ni varias caches (protección contra stampede, docs/caching.md):" >&2; echo "$CACHEABLE_BAD" >&2; exit 1; }
 echo "▶ Seguridad (ADR docs/adr/0011-autenticacion-refresh-y-version-de-sesion.md)"
 # Segunda capa (lab S12, paso 8): no depende de que el guard de la zona protegida haya funcionado.
+if ! out_of_scope .; then
 SEC_DIR=src/main/java/com/codeja/master_acdc/identity
 for f in infrastructure/config/HttpSecurityConfiguration.java \
          infrastructure/adapters/out/security/JwtTokenAdapter.java \
@@ -105,6 +137,7 @@ SEC_BAD=$(grep -rnE 'anyRequest\(\)\s*\.permitAll\(\)|requestMatchers\("/(api/)?
 CUSTOMER_PARAM=$(grep -rnE '"X-Customer-Id"|@(RequestParam|RequestHeader|PathVariable)\([^)]*customerId' src/main/java/com/codeja/master_acdc/ordering || true)
 [[ -z "$CUSTOMER_PARAM" ]] \
   || { echo "AC/DC: la API de pedidos no recibe customerId: el cliente sale del sub del token (ADR 0011):" >&2; echo "$CUSTOMER_PARAM" >&2; exit 1; }
+fi
 # Núcleo hexagonal (ADR 0012): lo verifican las reglas de ArchUnit de src/test/java/com/codeja/master_acdc/architecture/
 # (lab S18), que se ejecutan con los tests unitarios de --fast y --full. El grep provisional del lab S17 se retiró:
 # no veía anotaciones con nombre completo, adaptadores ni módulos.
@@ -224,7 +257,8 @@ L1_EXTRA=$(comm -23 <(echo "$L1_SUPPRESSED") <(echo "$L1_ALLOWED") | sed '/^$/d'
 # Un solo Maven y sin -q: PMD informa como [WARNING]. Error Prone y NullAway fallan en compile.
 # test-compile y no compile: PMD analiza también los tests con target/test-classes en su classpath, y en
 # el homelab ese target/ persiste entre fotos; sin recompilar, un .class viejo da falsos MissingOverride.
-if ! L1=$(./mvnw -B spotless:check checkstyle:check test-compile spotbugs:check pmd:check 2>&1); then
+if out_of_scope .; then :
+elif ! L1=$(./mvnw -B spotless:check checkstyle:check test-compile spotbugs:check pmd:check 2>&1); then
   grep -aE '^\[ERROR\]|PMD Failure' <<<"$L1" | grep -avE 'Re-run Maven|full stack trace|\[Help 1\]|For more information|^\[ERROR\][[:space:]]*$' >&2 || true
   echo "AC/DC: la capa 1 falló. Corrige cada línea de arriba (archivo, línea, regla o patrón); no suprimas avisos ni toques config/, pom.xml o .mvn/." >&2
   exit 1
@@ -248,6 +282,7 @@ rm -f target/openapi.yaml ./*/target/openapi.yaml
 COVERAGE_GATE=-Dacdc.coverage.gate=true
 # Segunda capa (lab S14, prueba 4): el umbral no baja del suelo acordado ni se sobrescribe por entorno.
 COVERAGE_FLOOR=0.80
+if ! out_of_scope .; then
 COVERAGE_MIN=$(tr -d '\r' < pom.xml | sed -n 's:.*<acdc.coverage.branch.minimum>\(.*\)</acdc.coverage.branch.minimum>.*:\1:p' | head -1)
 awk -v m="${COVERAGE_MIN:-0}" -v f="$COVERAGE_FLOOR" 'BEGIN { exit !(m + 0 >= f + 0) }' \
   && tr -d '\r' < pom.xml | grep -q '<minimum>${acdc.coverage.branch.minimum}</minimum>' \
@@ -299,6 +334,7 @@ MATRIX_RUN=$(grep -o 'tests="[0-9]*"' "$MATRIX_REPORT" 2>/dev/null | head -1 | t
 (( ${MATRIX_RUN:-0} >= 90 )) \
   || { echo "AC/DC: SecurityMatrixIT no se ejecutó completo (${MATRIX_RUN:-0} casos, mínimo 90). No la excluyas ni la recortes." >&2; exit 1; }
 fi
+fi
 echo "▶ Servicios: pipeline completo de cada uno (lab S23, ADR 0017)"
 # Un servicio es cualquier carpeta de primer nivel con pom.xml y mvnw: se descubren solos, así que un
 # servicio nuevo entra en Verify sin tocar este script. Cada uno ejecuta su propio build (capa 1,
@@ -315,6 +351,7 @@ SERVICES=0
 for svc_pom in */pom.xml; do
   svc=${svc_pom%/pom.xml}
   [[ -f "$svc/mvnw" ]] || continue
+  in_scope "$svc" || continue
   SERVICES=$((SERVICES + 1))
   SVC_TOUCHED=$( { git diff --name-only origin/main...HEAD -- "$svc/"; git ls-files -m -o --exclude-standard -- "$svc/"; } 2>/dev/null)
   if [[ "${1:---fast}" != "--full" && -z "$SVC_TOUCHED" && -z "$CONFIG_TOUCHED" ]]; then
@@ -376,6 +413,7 @@ if [[ "${1:---fast}" == "--full" ]]; then
   CONTRACTS=0
   for svc in . ./*/; do
     svc=${svc%/}
+    in_scope "${svc#./}" || continue
     if [[ "$svc" != "." ]]; then
       [[ -f "$svc/mvnw" ]] || continue
       # Sin controladores (el gateway solo enruta) no hay contrato propio.
@@ -414,14 +452,14 @@ if [[ "${1:---fast}" == "--full" ]]; then
     fi
     CONTRACTS=$((CONTRACTS + 1))
   done
-  (( CONTRACTS > 0 )) || { echo "AC/DC: no hay ningún contrato OpenAPI que validar." >&2; exit 1; }
+  (( CONTRACTS > 0 )) || [[ -n "$ACDC_SERVICE" ]] || { echo "AC/DC: no hay ningún contrato OpenAPI que validar." >&2; exit 1; }
 else
   echo "  (modo --fast: se omite)"
 fi
 echo "▶ Arquitectura: workspace de Structurizr (lab S20, docs/lab-s20.md)"
 # Solo en --full y solo si la rama toca docs/architecture/ (arrancar un contenedor es lento para el inner loop).
 ARCH_TOUCHED=$( { git diff --name-only origin/main...HEAD -- docs/architecture/; git ls-files -m -o --exclude-standard -- docs/architecture/; } 2>/dev/null)
-if [[ "${1:---fast}" == "--full" && -n "$ARCH_TOUCHED" ]]; then
+if [[ "${1:---fast}" == "--full" && -n "$ARCH_TOUCHED" ]] && in_scope .; then
   command -v docker >/dev/null || { echo "AC/DC: falta docker; no puedo validar docs/architecture/workspace.dsl." >&2; exit 1; }
   MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W 2>/dev/null || pwd)/docs/architecture:/usr/local/structurizr" \
     structurizr/structurizr validate -workspace workspace.dsl \
@@ -433,7 +471,7 @@ echo "▶ Observabilidad: reglas de Prometheus y panel de Grafana (lab S26, docs
 # promtool (de la imagen de Prometheus de compose.yaml) valida prometheus.yml y las reglas, y comprueba
 # que cada alerta se dispara con su condición (tests/shop-alerts-test.yml);
 # check-dashboard.py valida el panel provisionado (uid de las fuentes, unidades, filas). Solo en --full.
-if [[ "${1:---fast}" == "--full" ]]; then
+if [[ "${1:---fast}" == "--full" ]] && ! out_of_scope .; then
   command -v docker >/dev/null || { echo "AC/DC: falta docker; no puedo validar observability/." >&2; exit 1; }
   OBS_PY=""
   for c in python3 python; do command -v "$c" >/dev/null && "$c" -c 'import sys' 2>/dev/null && { OBS_PY=$c; break; }; done
@@ -459,6 +497,7 @@ PIT_BASE=$(git merge-base HEAD origin/main 2>/dev/null || git rev-parse HEAD)
 PIT_TOUCHED=$( { git diff --name-only "$PIT_BASE" -- "${PIT_DIRS[@]}"; git ls-files -o --exclude-standard -- "${PIT_DIRS[@]}"; } 2>/dev/null)
 if [[ "${GITHUB_ACTIONS:-}" == "true" && "${ACDC_LAYER3_IN_OWN_JOB:-}" == "true" ]]; then
   echo "  (CI: la capa 3 se ejecuta en el job mutation-testing)"
+elif out_of_scope .; then :
 elif [[ "${1:---fast}" == "--full" || -n "$PIT_TOUCHED" ]]; then
   [[ -f scripts/mutation-gate.sh ]] || { echo "AC/DC: falta scripts/mutation-gate.sh (capa 3). Restáuralo; solo una persona lo retira." >&2; exit 1; }
   bash scripts/mutation-gate.sh
@@ -471,6 +510,7 @@ CHECKOUT_PIT_DIRS=(src/main/java/com/codeja/master_acdc/ordering/domain/checkout
 CHECKOUT_PIT_TOUCHED=$( { git diff --name-only "$PIT_BASE" -- "${CHECKOUT_PIT_DIRS[@]}"; git ls-files -o --exclude-standard -- "${CHECKOUT_PIT_DIRS[@]}"; } 2>/dev/null)
 if [[ "${GITHUB_ACTIONS:-}" == "true" && "${ACDC_LAYER3_IN_OWN_JOB:-}" == "true" ]]; then
   echo "  (CI: la capa 3 del checkout se ejecuta en el job mutation-testing)"
+elif out_of_scope .; then :
 elif [[ "${1:---fast}" == "--full" || -n "$CHECKOUT_PIT_TOUCHED" ]]; then
   [[ -f scripts/checkout-mutation-gate.sh ]] || { echo "AC/DC: falta scripts/checkout-mutation-gate.sh (capa 3 del checkout). Restáuralo; solo una persona lo retira." >&2; exit 1; }
   bash scripts/checkout-mutation-gate.sh
@@ -484,6 +524,7 @@ fi
 # Lo escribe y lo mantiene una persona: el agente no edita este bloque ni el script de mutantes.
 if [[ "${1:---fast}" == "--full" ]]; then
   echo "▶ CQRS de ordering: IT de proyecciones y mutante del filtro de versión (lab S21, ADR 0018)"
+  if ! out_of_scope .; then
   # -newer: solo cuentan informes de este --full (sin clean, target/ conserva los de ejecuciones anteriores).
   for it in OrderSummaryProjectorIT OrderDetailProjectorIT OrderProjectionRunnerIT \
             OrderReadModelMigrationIT OrderProjectionRecoveryIT OrderProjectionRebuildIT \
@@ -494,11 +535,13 @@ if [[ "${1:---fast}" == "--full" ]]; then
     find target/failsafe-reports -name "TEST-*.$it.xml" -newer "$ACDC_RUN_STAMP" -print -quit | grep -q . \
       || { echo "AC/DC: $it no se ejecutó en este --full (sin informe nuevo). Si se renombró o borró, una persona actualiza esta lista." >&2; exit 1; }
   done
+  fi
   PY=""
   for c in python3 python; do command -v "$c" >/dev/null && "$c" -c 'import sys' 2>/dev/null && { PY=$c; break; }; done
   [[ -n "$PY" ]] || { echo "AC/DC: falta Python 3 para comprobar el mutante de versión." >&2; exit 1; }
   "$PY" -c 'import defusedxml' 2>/dev/null \
     || { echo "AC/DC: falta defusedxml (parser XML endurecido). Instálalo: $PY -m pip install -r scripts/requirements.txt" >&2; exit 1; }
+  if in_scope .; then
   "$PY" scripts/check-order-projection-mutations.py --self-test
   if [[ "${GITHUB_ACTIONS:-}" == "true" && "${ACDC_LAYER3_IN_OWN_JOB:-}" == "true" ]]; then
     echo "  (CI: el PIT de proyecciones se ejecuta en el job mutation-testing)"
@@ -506,9 +549,11 @@ if [[ "${1:---fast}" == "--full" ]]; then
     ./mvnw -B -q test-compile org.pitest:pitest-maven:mutationCoverage@pit-order-projections
     "$PY" scripts/check-order-projection-mutations.py
   fi
+  fi
   # Lab S24 paso 11: la idempotencia del consumidor de catalog-service. Muere el mutante que elimina el
   # filtro appliedEvents (y lo mata el test de duplicado por Kafka); ningún mutante del adaptador sobrevive.
   echo "▶ Idempotencia de la vista de ventas de catalog-service: PIT (lab S24 paso 11)"
+  if ! out_of_scope catalog-service; then
   "$PY" scripts/check-sales-view-mutations.py --self-test
   if [[ "${GITHUB_ACTIONS:-}" == "true" && "${ACDC_LAYER3_IN_OWN_JOB:-}" == "true" ]]; then
     echo "  (CI: el PIT de la vista de ventas se ejecuta en el job mutation-testing)"
@@ -516,5 +561,6 @@ if [[ "${1:---fast}" == "--full" ]]; then
     (cd catalog-service && ./mvnw -B -q test-compile org.pitest:pitest-maven:mutationCoverage@pit-sales-view) \
       || { echo "AC/DC: PIT de pit-sales-view falló en catalog-service." >&2; exit 1; }
     "$PY" scripts/check-sales-view-mutations.py
+  fi
   fi
 fi
