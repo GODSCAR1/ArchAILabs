@@ -12,3 +12,4 @@ scrape de `/actuator/prometheus` por el puerto de gestión 8081 (interno), regla
 Las interfaces solo escuchan en el loopback del host; en el homelab, por túnel SSH. Cómo levantarlo, el
 incidente y el recorrido de una petición real: [docs/lab-s26.md](docs/lab-s26.md). Métricas: [docs/metrics.md](docs/metrics.md).
 Runbooks de las alertas: [docs/runbooks/](docs/runbooks/).
+
