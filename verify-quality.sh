@@ -564,3 +564,4 @@ if [[ "${1:---fast}" == "--full" ]]; then
   fi
   fi
 fi
+# lab S47 paso 2: prueba de detección de cambios
