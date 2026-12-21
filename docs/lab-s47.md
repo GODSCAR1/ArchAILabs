@@ -45,6 +45,52 @@ ordering.
 Con la matrix vacía, el job saltado se muestra como `verify (${{ matrix.service }})`: su nombre no es
 estable, de ahí que el check obligatorio sea el job resumen `acdc-verify` (paso 6).
 
+## Paso 3 — Herramientas y caches
+
+- `install-tools.sh` instala Semgrep 1.182.0, Gitleaks 8.30.0 (con SHA-256), OpenSpec 1.14.3 y defusedxml, y
+  descarga la distribución de Maven de `./mvnw` con hasta 4 intentos. Spectral y oasdiff no se instalan:
+  `verify-quality.sh` los ejecuta con imágenes de Docker fijadas.
+- **Cache de dependencias:** `setup-java` con `cache: maven` y `cache-dependency-path` por servicio
+  (`pom.xml` en la raíz, `<servicio>/pom.xml` en el resto).
+- **Cache de la distribución de Maven:** `actions/cache` sobre `~/.m2/wrapper`, con clave del hash de los
+  `maven-wrapper.properties` (los cuatro usan Maven 3.10.0). `setup-java` solo guarda `~/.m2/repository`.
+- **Historial de PIT: descartado.** En PIT 1.30.2 el análisis incremental ya no está en el núcleo libre:
+  `historyInputFile`/`historyOutputFile` fallan con *History has been enabled but no history plugin has been
+  installed/activated*, y el plugin de historial es el comercial de Arcmutate. Se retiraron la
+  configuración del pom y el paso de cache. El PIT de pricing tarda menos de un minuto: no compensa.
+  Alternativa descartada: bajar a PIT 1.22.x (la última con historial en el núcleo). Obligaría a comprobar
+  que su ASM lee el bytecode de Java 25, a volver a medir los umbrales de la capa 3 y a reclasificar los
+  supervivientes aceptados, y dejaría una herramienta fijada a una versión vieja contra Dependabot.
+
+### Hallazgos
+
+- **La descarga de Maven falla a veces en los runners.** `mvnw` (tipo `only-script`) descarga Maven 3.10.0 de
+  `repo.maven.apache.org` en cada runner nuevo y a veces recibe un rechazo (`wget: Failed to fetch`). El script
+  solo mostraba líneas `[ERROR]` de Maven y el fallo salía mudo en la capa 1. Arreglos: cache de
+  `~/.m2/wrapper`, descarga con reintentos en `install-tools.sh` (falla al preparar el runner, no en una capa)
+  y `verify-quality.sh` imprime las últimas líneas de la salida cuando Maven no informa ningún `[ERROR]`.
+- **Test intermitente: `CheckoutProgressRebuildIT`** (PR #54). Falló en 2 de 3 ejecuciones de la pata de ordering
+  (`assertThat(committed).isNotNull()`): `seedPlaced()` no publica en Kafka y, según lo que hubiera consumido la
+  suite antes, el grupo `order-detail-projector` no tenía offset confirmado en la partición 0. El test ahora
+  publica un evento propio en esa partición y espera a que el grupo lo confirme (arreglo de OpenCode, revisado).
+  Las 10 ejecuciones del homelab fueron de la clase aislada, sin reproducir antes el rojo: lo confirmó CI con la
+  suite completa (ordering en verde, 38 min). Para la próxima: primero reproducir el fallo, después arreglarlo.
+  Con `acdc-verify` obligatorio, un test intermitente bloquea merges al azar y enseña a pulsar *Re-run* sin mirar.
+
+### Medida
+
+Tiempo por pata (la variación entre runners es de 2–3 min en ordering: diferencias menores no significan nada).
+
+| Pata | Línea base (#49) | Caches vacías | Cache de dependencias restaurada | Todas las caches |
+|---|---|---|---|---|
+| gateway | 2 min | 2 min 44 s | 2 min 23 s | |
+| payments-service | 5 min | 5 min 00 s | 5 min 25 s | |
+| catalog-service | 8 min | 9 min 06 s | 8 min 47 s | |
+| ordering-service | 35 min | ✗ (IT intermitente) | ✗ (IT intermitente) | |
+
+Las caches ahorran la descarga de dependencias (segundos en un runner de GitHub); el tiempo de cada pata se va
+en compilar, en los tests y en arrancar Testcontainers, que ninguna cache toca.
+
 ## Deuda
 
 - **ordering-service vive en la raíz del repositorio.** El enunciado asume un directorio por servicio. Aquí

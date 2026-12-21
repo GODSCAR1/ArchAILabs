@@ -541,10 +541,6 @@
                 <mutator>EXPERIMENTAL_BIG_DECIMAL</mutator>
               </mutators>
               <mutationThreshold>${pit.mutationThreshold}</mutationThreshold>
-              <!-- Lab S47 paso 3: análisis incremental. PIT reutiliza el resultado de los mutantes cuya clase y
-                   tests no cambiaron; CI conserva target/pit-history entre ejecuciones (actions/cache). -->
-              <historyInputFile>${project.build.directory}/pit-history/pricing.bin</historyInputFile>
-              <historyOutputFile>${project.build.directory}/pit-history/pricing.bin</historyOutputFile>
             </configuration>
           </execution>
           <!-- Lab S17 (docs/lab-s17.md): mide el núcleo hexagonal de ordering (dominio y servicios
@@ -584,10 +580,6 @@
                 <mutator>STRONGER</mutator>
               </mutators>
               <mutationThreshold>${pit.checkout.mutationThreshold}</mutationThreshold>
-              <!-- Lab S47 paso 3: análisis incremental. PIT reutiliza el resultado de los mutantes cuya clase y
-                   tests no cambiaron; CI conserva target/pit-history entre ejecuciones (actions/cache). -->
-              <historyInputFile>${project.build.directory}/pit-history/checkout.bin</historyInputFile>
-              <historyOutputFile>${project.build.directory}/pit-history/checkout.bin</historyOutputFile>
             </configuration>
           </execution>
           <execution>
