@@ -77,6 +77,9 @@ jobs:
             gateway:
               - *shared
               - gateway/**
+            # No es un servicio: en un PR, añade la pata de compatibilidad del esquema (ci-legs.sh).
+            ordering-migrations:
+              - src/main/resources/db/migration/**
       # De los servicios a las patas: ordering se reparte en trozos de IT + capa 3, catalog en main + capa 3.
       - id: matrix
         env:
@@ -279,3 +282,25 @@ jobs:
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
         run: for tag in $TAGS; do docker push "$tag"; done
+
+  # Paso 6: el único check que exige el ruleset de main. Nombre fijo (las patas cambian según el PR) e if: always()
+  # (sin él, si algo falla este job saldría skipped y GitHub da por válido un check omitido). Pasa con success o
+  # skipped (un PR solo de docs no ejecuta verify); falla con failure o cancelled (cancelado no demostró nada).
+  acdc-verify:
+    name: acdc-verify
+    if: always()
+    needs: [changes, verify, coverage, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Todas las capas en verde
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Resultados (changes verify coverage image): $RESULTS"
+          for result in $RESULTS; do
+            case "$result" in
+              success|skipped) ;;
+              *) echo "::error::Algún job terminó en '$result': el PR no se puede fusionar."; exit 1 ;;
+            esac
+          done
