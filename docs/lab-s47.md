@@ -148,6 +148,23 @@ a la del `--full` sin trozos del PR #55: concatenar los `jacoco.exec` no pierde 
 
 ## Deuda
 
+- **`verify-quality.sh` reutilizable en otros proyectos.** Separarlo en un motor (`acdc/verify.sh`: línea de
+  comandos, alcance, partes, secciones, resumen, salto remoto, trozos y cobertura juntada), capas genéricas
+  parametrizadas (`acdc/checks/`: specs, guardianes, migraciones, contratos de eventos, capas 1, 2 y 3, tests y
+  cobertura, contextos, contratos OpenAPI) y las reglas propias de este proyecto (`.acdc/checks.d/`: JPA, catálogo
+  Mongo, cache, seguridad, CQRS, observabilidad…), con un `acdc.conf` por proyecto y `verify-quality.sh` reducido a
+  `exec acdc/verify.sh "$@"`. Requisitos: ampliar la zona protegida (plugin de OpenCode, `protect-verify.sh`,
+  CODEOWNERS) a `acdc/`, `acdc.conf` y `.acdc/checks.d/`, y comprobar en paralelo el script viejo y el nuevo en el
+  mismo commit antes de retirar el viejo. Por fases: motor, capas genéricas, reglas del proyecto, guardianes.
+- **Tiempos de los IT que se ajustan solos (opción B, elegida).** Cada trozo sube `timings-<pata>` (una línea
+  `segundos Clase`, generada de sus `TEST-*.xml`); tras cada push a main, un job los junta y, si algún trozo se
+  desequilibra más de un 15 %, abre un PR que actualiza `scripts/it-timings.txt` para que lo revise una persona.
+  Así el reparto sigue saliendo de un fichero del repositorio (reproducible en el homelab) y la zona protegida solo
+  cambia con revisión. Descartada la opción A (tiempos en una cache): no se puede reproducir un trozo en local.
+- **Pesos del repartidor.** Bajar la carga inicial del trozo 1 (220 s → ~100 s) y sumar ~60 s al grupo del JAR de
+  payments (su empaquetado): ~2 min menos en el trozo 2.
+- **`--parallel 2` en el homelab** (6 núcleos, 14 GB): compilar una vez, lanzar dos trozos en carpetas separadas y
+  juntar la cobertura. El `--full` de ordering bajaría de ~35 a ~15 min.
 - **ordering-service vive en la raíz del repositorio.** El enunciado asume un directorio por servicio. Aquí
   el código de ordering (`src/`, `pom.xml`, `api/`) comparte la raíz con lo que es de todo el repositorio
   (`openspec/`, `observability/`, `docs/`), y eso deja asimetrías: el filtro de ordering enumera rutas en
