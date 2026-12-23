@@ -32,7 +32,11 @@ in_scope() { [[ -z "$ACDC_SERVICE" || "$ACDC_SERVICE" == "$1" ]]; }
 # Lab S47 paso 4: cada encabezado recuerda la sección en curso; al salir, en CI, el resumen del job dice cuál
 # falló (o que todo pasó). Así no hace falta tocar cada "exit 1" del script; en local no escribe nada.
 ACDC_SECTION="(arranque)"
-section() { ACDC_SECTION="$*"; echo "▶ $*"; }
+ACDC_SECTION_START=$SECONDS
+ACDC_TIMINGS=()
+# Cierra la sección anterior apuntando su duración (para la tabla de tiempos del resumen del job).
+acdc_close_section() { ACDC_TIMINGS+=("$((SECONDS - ACDC_SECTION_START))|${ACDC_SECTION}"); ACDC_SECTION_START=$SECONDS; }
+section() { acdc_close_section; ACDC_SECTION="$*"; echo "▶ $*"; }
 acdc_step_summary() {
   local rc=$?
   [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] || return 0
@@ -49,6 +53,19 @@ acdc_step_summary() {
         "Capa 3"*) [[ -f .acdc/pit-survivors.md ]] && { echo; cat .acdc/pit-survivors.md; } ;;
       esac
     fi
+    # Tiempo por sección: dónde se va el tiempo de la pata (lab S47, para decidir si se reparte).
+    acdc_close_section
+    echo
+    echo "<details><summary>Tiempo por sección (total $((SECONDS / 60)) min $((SECONDS % 60)) s)</summary>"
+    echo
+    echo "| s | Sección |"
+    echo "|---:|---|"
+    local t
+    for t in "${ACDC_TIMINGS[@]}"; do
+      (( ${t%%|*} > 0 )) && echo "| ${t%%|*} | ${t#*|} |"
+    done
+    echo
+    echo "</details>"
   } >> "$GITHUB_STEP_SUMMARY" || true
 }
 out_of_scope() {
