@@ -430,6 +430,10 @@ case "${1:---fast}" in
         NEEDS_PAYMENTS_JAR=$("$SHARD_PY" scripts/it-shards.py "$ACDC_SHARD" "$ACDC_SHARD_N" --payments-jar)
         echo "  trozo $ACDC_SHARD/$ACDC_SHARD_N: $(tr ',' '\n' <<<"$ACDC_SHARD_LIST" | grep -c .) clases de IT$( (( ACDC_SHARD == 1 )) && echo ' + unitarios')"
         FULL_ARGS+=(-Dit.test="$ACDC_SHARD_LIST" -Dfailsafe.failIfNoSpecifiedTests=false)
+        # Lab S47: el análisis estático (SpotBugs, PMD, Checkstyle) ya lo hace la sección de la capa 1 del trozo 1
+        # sobre el mismo commit. Repetirlo en cada trozo no añade nada y multiplica las peticiones a Maven Central
+        # (PMD resuelve el site descriptor del parent en cada ejecución: con 11 patas a la vez, HTTP 429).
+        FULL_ARGS+=(-Dspotbugs.skip=true -Dpmd.skip=true -Dcpd.skip=true -Dcheckstyle.skip=true)
         (( ACDC_SHARD == 1 )) || FULL_ARGS+=(-Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false)
       else
         FULL_ARGS+=("$COVERAGE_GATE")
