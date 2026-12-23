@@ -88,6 +88,12 @@ jobs:
     if: needs.changes.outputs.services != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write       # paso 4: subir los SARIF de Semgrep y Gitleaks a Code Scanning
+    env:
+      # Carpeta del servicio: ordering-service es la raíz del repositorio.
+      SVC_DIR: ${{ matrix.service == 'ordering-service' && '.' || matrix.service }}
     strategy:
       fail-fast: false             # un servicio en rojo no cancela a los demás: se ve todo lo que falla
       matrix:
@@ -120,3 +126,41 @@ jobs:
           SERVICE: ${{ matrix.service }}         # por env, nunca interpolado en el run
           TESTCONTAINERS_REUSE_ENABLE: "false"   # en CI cada ejecución arranca contenedores limpios
           LOGGING_LEVEL_CONTAINER: "INFO"
+      # Paso 4: informes. if: always() porque se necesitan precisamente cuando algo falla; el resumen del
+      # job (qué capa falló) lo escribe verify-quality.sh en $GITHUB_STEP_SUMMARY.
+      - name: Informes (reports-${{ matrix.service }})
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ matrix.service }}
+          path: |
+            ${{ env.SVC_DIR }}/target/site/jacoco/
+            ${{ env.SVC_DIR }}/target/pit-reports/
+            ${{ env.SVC_DIR }}/target/surefire-reports/
+            ${{ env.SVC_DIR }}/target/failsafe-reports/
+            .acdc/
+          if-no-files-found: warn
+          retention-days: 14
+      # La capa 2 (compartida) deja los SARIF en target/ de la raíz en --full; una categoría por servicio.
+      - name: SARIF de Semgrep a Code Scanning
+        if: always() && hashFiles('target/semgrep.sarif') != ''
+        continue-on-error: true      # Code Scanning puede no estar disponible (repositorio privado sin GHAS)
+        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          sarif_file: target/semgrep.sarif
+          category: semgrep-${{ matrix.service }}
+      - name: SARIF de Gitleaks a Code Scanning
+        if: always() && hashFiles('target/gitleaks.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          sarif_file: target/gitleaks.sarif
+          category: gitleaks-${{ matrix.service }}
+      # El jar verificado, para el job image (paso 5): la imagen se construye con este jar, no con otro build.
+      - name: Jar (jar-${{ matrix.service }})
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jar-${{ matrix.service }}
+          path: ${{ env.SVC_DIR }}/target/*-SNAPSHOT.jar
+          if-no-files-found: error
+          retention-days: 7
