@@ -139,6 +139,13 @@ Diseño (`verify-quality.sh --part`, sin `--part` todo sigue igual en local y en
 Con 2–3 min fijos por pata (runner, compilar, primer contexto), el PR queda en lo que tarde la pata más lenta: el
 PIT de las proyecciones (~9 min). Siguiente fase: `--parallel 2` en el homelab (14 GB, 2 trozos con holgura).
 
+Resultado (PR del reparto, 2026-12-23): todas las patas en verde. Trozos de ordering 5 / 9 / 8 / 8 / 7 min (el 1 va
+corto: su carga inicial de 220 s sobrestima las capas 1 y 2; el 2 va largo: el empaquetado de payments, ~1 min, no
+cuenta en el peso del grupo), `ordering-service-pit` 10 min, catalog 7 + 2 min, payments 5 min, gateway 2 min y
+`coverage` 22 s. El PR pasa de ~36 a ~11 min. La cobertura juntada da **215/245 ramas de identity (87,8 %)**, idéntica
+a la del `--full` sin trozos del PR #55: concatenar los `jacoco.exec` no pierde ni duplica nada. Los dos checks
+*neutral* de Code Scanning ("configuration not found") desaparecen al fusionar, cuando main tiene las categorías nuevas.
+
 ## Deuda
 
 - **ordering-service vive en la raíz del repositorio.** El enunciado asume un directorio por servicio. Aquí
