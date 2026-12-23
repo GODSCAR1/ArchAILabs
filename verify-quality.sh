@@ -4,10 +4,11 @@ set -euo pipefail
 # Lab S47: --service limita la ejecución a un servicio (ordering-service es la raíz; el resto, su carpeta)
 # más las comprobaciones compartidas del repositorio. Es lo que ejecuta cada pata de la matrix de CI.
 # Sin --service, todo, como siempre: el inner loop y CI ejecutan el mismo script.
-ACDC_USAGE="uso: verify-quality.sh --fast | --pre-push | --full [--service ordering-service|<carpeta de un servicio>]"
+ACDC_USAGE="uso: verify-quality.sh --fast | --pre-push | --full [--service ordering-service|<carpeta de un servicio>] [--part main|pit|tests:K/N|coverage:N]"
 ACDC_ORIG_ARGS=("$@")
 ACDC_MODE=--fast
 ACDC_SERVICE=""
+ACDC_PART=""
 while (( $# )); do
   case "$1" in
     --fast|--full) ACDC_MODE=$1 ;;
@@ -15,6 +16,9 @@ while (( $# )); do
     --service)
       [[ -n "${2:-}" ]] || { echo "$ACDC_USAGE" >&2; exit 64; }
       ACDC_SERVICE=$2; shift ;;
+    --part)
+      [[ -n "${2:-}" ]] || { echo "$ACDC_USAGE" >&2; exit 64; }
+      ACDC_PART=$2; shift ;;
     *) echo "$ACDC_USAGE" >&2; exit 64 ;;
   esac
   shift
@@ -26,6 +30,39 @@ case "$ACDC_SERVICE" in
      [[ "$ACDC_SERVICE" != */* && -f "$ACDC_SERVICE/pom.xml" && -f "$ACDC_SERVICE/mvnw" ]] \
        || { echo "AC/DC: --service $ACDC_SERVICE no es un servicio (carpeta de primer nivel con pom.xml y mvnw)." >&2; exit 64; } ;;
 esac
+# Lab S47: --part reparte la pata de un servicio en varias patas de CI (solo con --full y --service):
+#   main        todo menos la capa 3 (catalog-service: la vista de ventas va en su propia pata)
+#   pit         solo la capa 3 del servicio (PIT y sus comprobadores)
+#   tests:K/N   ordering-service: el trozo K de N de sus IT (scripts/it-shards.py). El trozo 1 lleva
+#               además las comprobaciones estáticas, las capas 1 y 2, los unitarios y los contratos
+#   coverage:N  ordering-service: junta el jacoco.exec de los N trozos y aplica el umbral de identity
+# Sin --part, la pata completa, como siempre (inner loop, homelab y servicios pequeños).
+ACDC_SHARD=""
+ACDC_SHARD_N=""
+ACDC_SHARD_LIST=""
+if [[ -n "$ACDC_PART" ]]; then
+  [[ "$ACDC_MODE" == --full && -n "$ACDC_SERVICE" ]] \
+    || { echo "AC/DC: --part solo vale con --full y --service." >&2; exit 64; }
+  case "$ACDC_PART" in
+    main|pit) ;;
+    tests:[1-9]*/[1-9]*|coverage:[1-9]*)
+      [[ "$ACDC_SERVICE" == . ]] || { echo "AC/DC: --part $ACDC_PART solo existe para ordering-service." >&2; exit 64; }
+      if [[ "$ACDC_PART" == tests:* ]]; then
+        ACDC_SHARD=${ACDC_PART#tests:}; ACDC_SHARD_N=${ACDC_SHARD#*/}; ACDC_SHARD=${ACDC_SHARD%/*}
+        [[ "$ACDC_SHARD" =~ ^[0-9]+$ && "$ACDC_SHARD_N" =~ ^[0-9]+$ ]] && (( ACDC_SHARD <= ACDC_SHARD_N )) \
+          || { echo "AC/DC: --part $ACDC_PART: el trozo debe ser K/N con 1 <= K <= N." >&2; exit 64; }
+      else
+        ACDC_SHARD_N=${ACDC_PART#coverage:}
+        [[ "$ACDC_SHARD_N" =~ ^[0-9]+$ ]] || { echo "AC/DC: --part $ACDC_PART: coverage:N con N trozos." >&2; exit 64; }
+      fi ;;
+    *) echo "$ACDC_USAGE" >&2; exit 64 ;;
+  esac
+fi
+# Qué hace esta pata: comprobaciones estáticas y capas 1 y 2, tests, capa 3.
+part_checks() { [[ -z "$ACDC_PART" || "$ACDC_PART" == main || "$ACDC_PART" == tests:1/* ]]; }
+part_tests() { [[ -z "$ACDC_PART" || "$ACDC_PART" == main || "$ACDC_PART" == tests:* ]]; }
+part_pit() { [[ -z "$ACDC_PART" || "$ACDC_PART" == pit ]]; }
+skip_part() { echo "  (--part $ACDC_PART: se ejecuta en otra pata)"; }
 set -- "$ACDC_MODE"
 # in_scope <servicio>: verdadero sin --service o si es el servicio pedido (la raíz es ".").
 in_scope() { [[ -z "$ACDC_SERVICE" || "$ACDC_SERVICE" == "$1" ]]; }
@@ -40,14 +77,14 @@ section() { acdc_close_section; ACDC_SECTION="$*"; echo "▶ $*"; }
 acdc_step_summary() {
   local rc=$?
   [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] || return 0
-  local who="verify-quality.sh ${ACDC_MODE}${ACDC_SERVICE:+ --service ${ACDC_SERVICE/#./ordering-service}}"
+  local who="verify-quality.sh ${ACDC_MODE}${ACDC_SERVICE:+ --service ${ACDC_SERVICE/#./ordering-service}}${ACDC_PART:+ --part ${ACDC_PART}}"
   {
     if (( rc == 0 )); then
       echo "### ✅ ${who}: en verde"
     else
       echo "### ❌ ${who}: falla «${ACDC_SECTION}» (código ${rc})"
       echo
-      echo "El mensaje \`AC/DC:\` del log del paso dice qué corregir. Informes en el artefacto \`reports-${ACDC_SERVICE/#./ordering-service}\`."
+      echo "El mensaje \`AC/DC:\` del log del paso dice qué corregir. Informes en el artefacto \`reports-*\` de esta pata."
       case "$ACDC_SECTION" in
         "Capa 2"*) [[ -f .acdc/open-findings.md ]] && { echo; cat .acdc/open-findings.md; } ;;
         "Capa 3"*) [[ -f .acdc/pit-survivors.md ]] && { echo; cat .acdc/pit-survivors.md; } ;;
@@ -98,6 +135,10 @@ if [[ -n "$WINDOW_OPEN" ]]; then
 else
   echo "  cerrada"
 fi
+if ! part_checks; then
+section "Comprobaciones estáticas, specs y capa 2"
+skip_part
+else
 section "Specs"
 openspec validate --all --strict --no-interactive
 openspec validate --archived --no-interactive
@@ -285,6 +326,7 @@ else
       || { echo "AC/DC: hay hallazgos abiertos de la capa 2 (.acdc/open-findings.md). Clasifícalos y corrígelos:" >&2; cat .acdc/open-findings.md >&2; exit 1; }
   fi
 fi
+fi
 section "Capa 1: formato, estilo, bugs y malas prácticas (lab S16b, docs/lab-s16b.md)"
 # Supresiones de la capa 1: solo en archivos aprobados por una persona (scripts/security-suppressions.txt).
 # Para el build, un aviso suprimido y un bug corregido son la misma salida limpia.
@@ -298,6 +340,7 @@ L1_EXTRA=$(comm -23 <(echo "$L1_SUPPRESSED") <(echo "$L1_ALLOWED") | sed '/^$/d'
 # test-compile y no compile: PMD analiza también los tests con target/test-classes en su classpath, y en
 # el homelab ese target/ persiste entre fotos; sin recompilar, un .class viejo da falsos MissingOverride.
 if out_of_scope .; then :
+elif ! part_checks; then skip_part
 elif ! L1=$(./mvnw -B spotless:check checkstyle:check test-compile spotbugs:check pmd:check 2>&1); then
   grep -aE '^\[ERROR\]|PMD Failure' <<<"$L1" | grep -avE 'Re-run Maven|full stack trace|\[Help 1\]|For more information|^\[ERROR\][[:space:]]*$' >&2 || true
   # Lab S47: si Maven ni llegó a arrancar (wrapper, descarga de la distribución, JVM), no hay líneas [ERROR].
@@ -350,17 +393,54 @@ case "${1:---fast}" in
     ./mvnw -q -Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=SchemaIT -Dmaven.test.redirectTestOutputToFile=true verify \
       || { echo "AC/DC: falla SchemaIT (migraciones desde cero + validación JPA; salida en target/failsafe-reports/*SchemaIT-output.txt). Corrige la migración o la entidad; no edites migraciones publicadas." >&2; exit 1; } ;;
   --full)
-    # Lab S22 paso 9 (measure-checkout-failure-paths): CheckoutFailurePathsIT arranca el JAR real de
-    # payments-service como proceso hijo y mide su ledger. Se empaqueta limpio en cada --full, antes
-    # de los IT de raíz, para no medir nunca un JAR de otra ejecución. Solo prepara el artefacto: el
-    # pipeline completo de Pagos (tests, IT, matriz y cobertura) sigue corriendo más abajo.
-    (cd payments-service && ./mvnw -B -q clean package -DskipTests) \
-      || { echo "AC/DC: no se pudo empaquetar payments-service antes de los IT de raíz (lo necesita CheckoutFailurePathsIT). Corrige el build de Pagos; no reutilices un JAR anterior." >&2; exit 1; }
-    ./mvnw -q "${CTX_STATS[@]}" "$COVERAGE_GATE" verify || { echo "$COVERAGE_HINT" >&2; exit 1; } ;;
+    if [[ "$ACDC_PART" == coverage:* ]]; then
+      # Lab S47: la cobertura de ramas de identity se mide sobre la suite entera. Cada trozo sube su
+      # jacoco.exec (con sus clases); aquí se juntan (el formato admite concatenar sesiones) y se aplica
+      # el umbral del pom con las clases compiladas en CI, las mismas que midieron los trozos.
+      mapfile -t SHARD_EXECS < <(find target/jacoco-shards -name jacoco.exec 2>/dev/null | sort)
+      (( ${#SHARD_EXECS[@]} == ACDC_SHARD_N )) \
+        || { echo "AC/DC: se esperaban $ACDC_SHARD_N jacoco.exec de los trozos en target/jacoco-shards/ y hay ${#SHARD_EXECS[@]}. Sin la cobertura de todos los trozos, el umbral no se puede comprobar." >&2; exit 1; }
+      SHARD_CLASSES=$(find target/jacoco-shards -mindepth 2 -maxdepth 2 -type d -name classes | sort | head -1)
+      [[ -n "$SHARD_CLASSES" ]] || { echo "AC/DC: falta target/classes en los artefactos de cobertura de los trozos." >&2; exit 1; }
+      rm -rf target/classes && mkdir -p target && cp -r "$SHARD_CLASSES" target/classes
+      cat "${SHARD_EXECS[@]}" > target/jacoco.exec
+      echo "  ${#SHARD_EXECS[@]} trozos juntados en target/jacoco.exec"
+      ./mvnw -q "$COVERAGE_GATE" jacoco:report@report jacoco:check@check || { echo "$COVERAGE_HINT" >&2; exit 1; }
+    elif ! part_tests; then
+      skip_part
+    else
+      FULL_ARGS=("${CTX_STATS[@]}")
+      NEEDS_PAYMENTS_JAR=yes
+      if [[ -n "$ACDC_SHARD" ]]; then
+        # Lab S47: un trozo de los IT (scripts/it-shards.py). La cobertura se comprueba al juntar los trozos.
+        SHARD_PY=""
+        for c in python3 python; do command -v "$c" >/dev/null && "$c" -c 'import sys' 2>/dev/null && { SHARD_PY=$c; break; }; done
+        [[ -n "$SHARD_PY" ]] || { echo "AC/DC: falta Python 3 para repartir los IT (scripts/it-shards.py)." >&2; exit 1; }
+        ACDC_SHARD_LIST=$("$SHARD_PY" scripts/it-shards.py "$ACDC_SHARD" "$ACDC_SHARD_N") \
+          || { echo "AC/DC: scripts/it-shards.py no pudo repartir los IT." >&2; exit 1; }
+        NEEDS_PAYMENTS_JAR=$("$SHARD_PY" scripts/it-shards.py "$ACDC_SHARD" "$ACDC_SHARD_N" --payments-jar)
+        echo "  trozo $ACDC_SHARD/$ACDC_SHARD_N: $(tr ',' '\n' <<<"$ACDC_SHARD_LIST" | grep -c .) clases de IT$( (( ACDC_SHARD == 1 )) && echo ' + unitarios')"
+        FULL_ARGS+=(-Dit.test="$ACDC_SHARD_LIST" -Dfailsafe.failIfNoSpecifiedTests=false)
+        (( ACDC_SHARD == 1 )) || FULL_ARGS+=(-Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false)
+      else
+        FULL_ARGS+=("$COVERAGE_GATE")
+      fi
+      # Lab S22 paso 9 (measure-checkout-failure-paths): CheckoutFailurePathsIT arranca el JAR real de
+      # payments-service como proceso hijo y mide su ledger. Se empaqueta limpio en cada --full, antes
+      # de los IT de raíz, para no medir nunca un JAR de otra ejecución. Solo prepara el artefacto: el
+      # pipeline completo de Pagos (tests, IT, matriz y cobertura) sigue corriendo más abajo.
+      if [[ "$NEEDS_PAYMENTS_JAR" == yes ]]; then
+        (cd payments-service && ./mvnw -B -q clean package -DskipTests) \
+          || { echo "AC/DC: no se pudo empaquetar payments-service antes de los IT de raíz (lo necesita CheckoutFailurePathsIT). Corrige el build de Pagos; no reutilices un JAR anterior." >&2; exit 1; }
+      fi
+      ./mvnw -q "${FULL_ARGS[@]}" verify || { echo "$COVERAGE_HINT" >&2; exit 1; }
+    fi ;;
 esac
 section "Contextos de Spring en los IT (lab S16)"
 if [[ "${1:---fast}" != "--full" ]]; then
   echo "  (modo --fast: los IT se ejecutan en --full; aquí se comprueba con la suite completa)"
+elif ! part_tests; then
+  skip_part
 else
 # La cache de contextos publica sus estadísticas en DEBUG; la salida de cada clase va a failsafe-reports/*-output.txt.
 MAX_IT_CONTEXTS=1
@@ -370,11 +450,13 @@ IT_CONTEXTS=$(grep -hoE 'missCount = [0-9]+' target/failsafe-reports/*-output.tx
 (( IT_CONTEXTS <= MAX_IT_CONTEXTS )) \
   || { echo "AC/DC: los IT crearon $IT_CONTEXTS contextos de Spring (máximo $MAX_IT_CONTEXTS). Alguna clase añade configuración propia (@MockitoBean, properties, @Import, @ActiveProfiles, @TestPropertySource o @DirtiesContext): llévala a IntegrationTest o quítala; no subas el máximo." >&2; exit 1; }
 echo "  $IT_CONTEXTS contexto(s) de integración"
-# La matriz de seguridad debe haberse ejecutado entera (anónimo + 5 roles por endpoint).
+# La matriz de seguridad debe haberse ejecutado entera (anónimo + 5 roles por endpoint), en el trozo que la lleva.
+if [[ -z "$ACDC_SHARD" || ",$ACDC_SHARD_LIST," == *",SecurityMatrixIT,"* ]]; then
 MATRIX_REPORT=target/failsafe-reports/TEST-com.codeja.master_acdc.identity.SecurityMatrixIT.xml
 MATRIX_RUN=$(grep -o 'tests="[0-9]*"' "$MATRIX_REPORT" 2>/dev/null | head -1 | tr -dc '0-9')
 (( ${MATRIX_RUN:-0} >= 90 )) \
   || { echo "AC/DC: SecurityMatrixIT no se ejecutó completo (${MATRIX_RUN:-0} casos, mínimo 90). No la excluyas ni la recortes." >&2; exit 1; }
+fi
 fi
 fi
 section "Servicios: pipeline completo de cada uno (lab S23, ADR 0017)"
@@ -395,6 +477,7 @@ for svc_pom in */pom.xml; do
   [[ -f "$svc/mvnw" ]] || continue
   in_scope "$svc" || continue
   ACDC_SECTION="Servicios: pipeline de $svc (capa 1, tests, IT, matriz y cobertura)"
+  if ! part_tests; then echo "  $svc: --part $ACDC_PART (su pipeline va en la pata main)"; continue; fi
   SERVICES=$((SERVICES + 1))
   SVC_TOUCHED=$( { git diff --name-only origin/main...HEAD -- "$svc/"; git ls-files -m -o --exclude-standard -- "$svc/"; } 2>/dev/null)
   if [[ "${1:---fast}" != "--full" && -z "$SVC_TOUCHED" && -z "$CONFIG_TOUCHED" ]]; then
@@ -451,7 +534,7 @@ section "Contratos OpenAPI (lab S23 paso 7, docs/lab-s23.md)"
 # (diff), ¿está bien diseñado? (Spectral, .spectral.yaml protegido) y ¿rompe a los consumidores? (oasdiff
 # contra origin/main; mientras main no tenga el contrato, contra el último commit). Solo en --full: arrancar
 # contenedores es lento para el inner loop. En CI corre dentro de verify-quality.sh --full (job quality).
-if [[ "${1:---fast}" == "--full" ]]; then
+if [[ "${1:---fast}" == "--full" ]] && part_checks; then
   command -v docker >/dev/null || { echo "AC/DC: falta docker; no puedo validar los contratos OpenAPI." >&2; exit 1; }
   ROOT_W=$(pwd -W 2>/dev/null || pwd)
   CONTRACTS=0
@@ -497,13 +580,15 @@ if [[ "${1:---fast}" == "--full" ]]; then
     CONTRACTS=$((CONTRACTS + 1))
   done
   (( CONTRACTS > 0 )) || [[ -n "$ACDC_SERVICE" ]] || { echo "AC/DC: no hay ningún contrato OpenAPI que validar." >&2; exit 1; }
+elif [[ "${1:---fast}" == "--full" ]]; then
+  skip_part
 else
   echo "  (modo --fast: se omite)"
 fi
 section "Arquitectura: workspace de Structurizr (lab S20, docs/lab-s20.md)"
 # Solo en --full y solo si la rama toca docs/architecture/ (arrancar un contenedor es lento para el inner loop).
 ARCH_TOUCHED=$( { git diff --name-only origin/main...HEAD -- docs/architecture/; git ls-files -m -o --exclude-standard -- docs/architecture/; } 2>/dev/null)
-if [[ "${1:---fast}" == "--full" && -n "$ARCH_TOUCHED" ]] && in_scope .; then
+if [[ "${1:---fast}" == "--full" && -n "$ARCH_TOUCHED" ]] && in_scope . && part_checks; then
   command -v docker >/dev/null || { echo "AC/DC: falta docker; no puedo validar docs/architecture/workspace.dsl." >&2; exit 1; }
   MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W 2>/dev/null || pwd)/docs/architecture:/usr/local/structurizr" \
     structurizr/structurizr validate -workspace workspace.dsl \
@@ -515,7 +600,7 @@ section "Observabilidad: reglas de Prometheus y panel de Grafana (lab S26, docs/
 # promtool (de la imagen de Prometheus de compose.yaml) valida prometheus.yml y las reglas, y comprueba
 # que cada alerta se dispara con su condición (tests/shop-alerts-test.yml);
 # check-dashboard.py valida el panel provisionado (uid de las fuentes, unidades, filas). Solo en --full.
-if [[ "${1:---fast}" == "--full" ]] && ! out_of_scope .; then
+if [[ "${1:---fast}" == "--full" ]] && part_checks && ! out_of_scope .; then
   command -v docker >/dev/null || { echo "AC/DC: falta docker; no puedo validar observability/." >&2; exit 1; }
   OBS_PY=""
   for c in python3 python; do command -v "$c" >/dev/null && "$c" -c 'import sys' 2>/dev/null && { OBS_PY=$c; break; }; done
@@ -542,6 +627,7 @@ PIT_TOUCHED=$( { git diff --name-only "$PIT_BASE" -- "${PIT_DIRS[@]}"; git ls-fi
 if [[ "${GITHUB_ACTIONS:-}" == "true" && "${ACDC_LAYER3_IN_OWN_JOB:-}" == "true" ]]; then
   echo "  (CI: la capa 3 se ejecuta en el job mutation-testing)"
 elif out_of_scope .; then :
+elif ! part_pit; then skip_part
 elif [[ "${1:---fast}" == "--full" || -n "$PIT_TOUCHED" ]]; then
   [[ -f scripts/mutation-gate.sh ]] || { echo "AC/DC: falta scripts/mutation-gate.sh (capa 3). Restáuralo; solo una persona lo retira." >&2; exit 1; }
   bash scripts/mutation-gate.sh
@@ -555,6 +641,7 @@ CHECKOUT_PIT_TOUCHED=$( { git diff --name-only "$PIT_BASE" -- "${CHECKOUT_PIT_DI
 if [[ "${GITHUB_ACTIONS:-}" == "true" && "${ACDC_LAYER3_IN_OWN_JOB:-}" == "true" ]]; then
   echo "  (CI: la capa 3 del checkout se ejecuta en el job mutation-testing)"
 elif out_of_scope .; then :
+elif ! part_pit; then skip_part
 elif [[ "${1:---fast}" == "--full" || -n "$CHECKOUT_PIT_TOUCHED" ]]; then
   [[ -f scripts/checkout-mutation-gate.sh ]] || { echo "AC/DC: falta scripts/checkout-mutation-gate.sh (capa 3 del checkout). Restáuralo; solo una persona lo retira." >&2; exit 1; }
   bash scripts/checkout-mutation-gate.sh
@@ -568,7 +655,7 @@ fi
 # Lo escribe y lo mantiene una persona: el agente no edita este bloque ni el script de mutantes.
 if [[ "${1:---fast}" == "--full" ]]; then
   section "CQRS de ordering: IT de proyecciones y mutante del filtro de versión (lab S21, ADR 0018)"
-  if ! out_of_scope .; then
+  if part_tests && ! out_of_scope .; then
   # -newer: solo cuentan informes de este --full (sin clean, target/ conserva los de ejecuciones anteriores).
   for it in OrderSummaryProjectorIT OrderDetailProjectorIT OrderProjectionRunnerIT \
             OrderReadModelMigrationIT OrderProjectionRecoveryIT OrderProjectionRebuildIT \
@@ -576,10 +663,14 @@ if [[ "${1:---fast}" == "--full" ]]; then
             DailySalesProjectorIT DailySalesIndexesIT DailySalesProjectionRunnerIT \
             DailySalesRebuildIT DailySalesCheckpointMigrationIT \
             LegacyOrderProjectionPassIT OrderProjectionSourcesIT OrderEventsDeadLetterIT; do
+    [[ -z "$ACDC_SHARD" || ",$ACDC_SHARD_LIST," == *",$it,"* ]] || continue   # lab S47: solo los de este trozo
     find target/failsafe-reports -name "TEST-*.$it.xml" -newer "$ACDC_RUN_STAMP" -print -quit | grep -q . \
       || { echo "AC/DC: $it no se ejecutó en este --full (sin informe nuevo). Si se renombró o borró, una persona actualiza esta lista." >&2; exit 1; }
   done
   fi
+  if ! part_pit; then
+  skip_part
+  else
   PY=""
   for c in python3 python; do command -v "$c" >/dev/null && "$c" -c 'import sys' 2>/dev/null && { PY=$c; break; }; done
   [[ -n "$PY" ]] || { echo "AC/DC: falta Python 3 para comprobar el mutante de versión." >&2; exit 1; }
@@ -605,6 +696,7 @@ if [[ "${1:---fast}" == "--full" ]]; then
     (cd catalog-service && ./mvnw -B -q test-compile org.pitest:pitest-maven:mutationCoverage@pit-sales-view) \
       || { echo "AC/DC: PIT de pit-sales-view falló en catalog-service." >&2; exit 1; }
     "$PY" scripts/check-sales-view-mutations.py
+  fi
   fi
   fi
 fi

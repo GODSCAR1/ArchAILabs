@@ -97,6 +97,48 @@ lo marca la pata de ordering (IT con Testcontainers), que solo bajaría repartie
 Las caches ahorran la descarga de dependencias (segundos en un runner de GitHub); el tiempo de cada pata se va
 en compilar, en los tests y en arrancar Testcontainers, que ninguna cache toca.
 
+## Paso 4 — Informes
+
+- `verify-quality.sh` escribe en `$GITHUB_STEP_SUMMARY`, desde un `trap` en `EXIT`, si la pata pasó o qué sección
+  falló (los encabezados `▶` pasan por `section`, que recuerda la sección en curso), con `.acdc/open-findings.md`
+  o `.acdc/pit-survivors.md` debajo si falla la capa 2 o la 3, y una tabla con el tiempo de cada sección. En local
+  no escribe nada (no existe la variable).
+- Artefactos por pata: `reports-*` (JaCoCo, PIT, surefire, failsafe y `.acdc/`, con `if: always()`) y `jar-*`
+  (el jar verificado, para la imagen del paso 5). SARIF de Semgrep y Gitleaks a Code Scanning con categoría por
+  servicio. Como la capa 2 analiza todo el repositorio, un mismo hallazgo aparecería en cada categoría.
+- Los tres avisos de Semgrep que quedaron abiertos (Actuator en el puerto de gestión, falso positivo aprobado en
+  el S26) venían del job antiguo `security-layer-2`, con categoría `semgrep`: se cierran a mano como falso positivo.
+
+## Reparto de patas (desvío tras el paso 4)
+
+Medida del PR #55 (tiempo por sección del resumen y tiempos de failsafe del artefacto):
+
+| Pata | Total | Dónde se va |
+|---|---|---|
+| ordering-service | 35 min 42 s | `./mvnw verify` de la raíz 25 min 33 s (171 clases de IT, 24,2 min, en serie en una JVM; unitarios 1,4 min) · PIT de las proyecciones 7 min 24 s |
+| catalog-service | 8 min 8 s | pipeline 5 min 35 s · PIT de la vista de ventas 1 min 40 s |
+| payments-service | 4 min 55 s | pipeline 4 min 1 s |
+| gateway | 1 min 42 s | pipeline 1 min 2 s |
+
+Cinco clases suman el 38 % de los IT: `SecurityMatrixIT` 188 s, `CheckoutFailurePathsIT` 150 s,
+`SessionVersionLatencyIT` 101 s, `IntegrationTestInfrastructureIT` 63 s y `CheckoutPaymentsToxiproxyIT` 55 s.
+
+Diseño (`verify-quality.sh --part`, sin `--part` todo sigue igual en local y en el homelab):
+
+- `tests:K/N` (ordering): `scripts/it-shards.py` reparte los IT con LPT sobre `scripts/it-timings.txt` (tiempos de
+  CI; una clase nueva cuenta 15 s). El trozo 1 lleva las comprobaciones estáticas, las capas 1 y 2, los unitarios,
+  `OpenApiExportIT` y los contratos. Las clases que arrancan el JAR de payments van juntas (se empaqueta en un solo
+  trozo). Cada trozo comprueba sus contextos, la matriz de seguridad si la lleva y los IT del CQRS que le tocan.
+- `coverage:N` (ordering, job `coverage`): junta el `jacoco.exec` de los N trozos (el formato admite concatenar
+  sesiones) con las clases que midieron y aplica el umbral de ramas de identity del pom.
+- `pit`: la capa 3 del servicio en su propia pata (ordering: pricing, checkout y proyecciones; catalog: vista de
+  ventas). `main`: catalog sin la capa 3.
+- `.github/scripts/ci-legs.sh` traduce los servicios de paths-filter a patas (`matrix.include`); `ORDERING_SHARDS`
+  en el workflow. Con 5 trozos, `it-shards.py 5 --plan` estima 5,6 min de tests por trozo.
+
+Con 2–3 min fijos por pata (runner, compilar, primer contexto), el PR queda en lo que tarde la pata más lenta: el
+PIT de las proyecciones (~9 min). Siguiente fase: `--parallel 2` en el homelab (14 GB, 2 trozos con holgura).
+
 ## Deuda
 
 - **ordering-service vive en la raíz del repositorio.** El enunciado asume un directorio por servicio. Aquí
