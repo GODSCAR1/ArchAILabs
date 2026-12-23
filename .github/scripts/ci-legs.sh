@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # .github/scripts/ci-legs.sh — de los servicios que toca el cambio a las patas de la matrix (lab S47).
 # Entrada: CHANGES (salida "changes" de paths-filter) y ORDERING_SHARDS (trozos de los IT de ordering).
-# Salida en $GITHUB_OUTPUT: legs (JSON para matrix.include), ordering (true/false) y shards.
+# Salida en $GITHUB_OUTPUT: legs (JSON para matrix.include), services (JSON, para el job image),
+# ordering (true/false) y shards.
 # Cada pata ejecuta ./verify-quality.sh --full --service <service> [--part <part>]:
 #   ordering-service  N trozos de IT (tests:K/N) + una pata de capa 3 (pit); el job coverage junta la cobertura
 #   catalog-service   main (todo menos la capa 3) + pit (vista de ventas)
@@ -24,6 +25,7 @@ legs=$(jq -c --argjson n "$ORDERING_SHARDS" '
 ordering=$(jq -r 'index("ordering-service") != null' <<<"$CHANGES")
 {
   echo "legs=$legs"
+  echo "services=$(jq -c '[.[] | select(. != "shared")]' <<<"$CHANGES")"
   echo "ordering=$ordering"
   echo "shards=$ORDERING_SHARDS"
 } >> "$GITHUB_OUTPUT"
