@@ -182,7 +182,11 @@ Gating (*GitHub PR Checks*): **Critical only**, 5 de 6 escaneos (sin licencias),
   `acdc-verify` pasa: Verify no tiene SCA y Aikido no ejecuta tests; cada puerta mira una cosa distinta.
 - Check de Aikido añadido al ruleset (`integration_id` 898896, la app de Aikido) y `main.json` exportado de nuevo: el
   #63 queda con los dos checks "Required" y el merge bloqueado.
-- Pendiente: la corrección por el agente con `/oc` (paso 10), abriendo la ventana de la zona protegida para `pom.xml`.
+- Corrección por el agente (paso 10): ventana abierta para `pom.xml` en la rama del #63, `/oc` y commit `105435a` de
+  `acdc-corrector-godscar1[bot]` con commons-text 1.9 → **1.10.0** (una línea), hilo de Aikido respondido y resuelto.
+  Tras revisar el diff, ventana cerrada (`87f8209`) y los dos checks obligatorios en verde. El #63 **se cierra sin
+  fusionar**: commons-text era una dependencia de prueba sin uso, y fusionarla dejaría en main superficie de ataque
+  sin motivo.
 
 ## Paso 9 — CodeRabbit
 
@@ -285,6 +289,16 @@ el ruleset y `request_changes_workflow: false`. Su papel es lo que no ve ninguna
   no abre hilos ni publica una revisión: no hay `pull_request_review` y `opencode-trigger` no arranca. El rojo de
   `acdc-verify` sin comentarios no lanza al agente; haría falta otro disparador (`workflow_run` de `acdc`), fuera de
   la lección.
+- **Pruebas con OpenCode v2:**
+  - Primer `/oc` en el #63: agente, canario (`faltan=[]`), formato y `--pre-push` en verde; falló el `git add -A --
+    . ':!target'` (excluir una ruta ya ignorada hace salir a git con 1). Arreglo: `git add -A` (#73).
+  - Segundo `/oc`: el arreglo era correcto, pero el commit incluía la **poda automática de `archunit_store/`** (zona
+    protegida, fuera de la ventana): ArchUnit borra de la línea base las violaciones congeladas que ya no existen
+    cada vez que se ejecuta, y `git add -A` lo subió. Arreglo (#74): se descartan los cambios de `archunit_store/`
+    antes de mirar los del agente y solo se suben los ficheros del agente; lo demás que deja Verify, como aviso. La
+    poda en la rama se deshizo a mano antes de cerrar la ventana.
+  - La ventana bloqueaba al agente: estaba en la lista de "el PR toca la configuración del loop". Se separan
+    `LOOP_CONFIG` (el PR la toca → no se trabaja) y `AGENT_FORBIDDEN` (el agente nunca la cambia, ventana incluida) (#72).
 - Pendiente para el paso 13: `.opencode/` y `opencode.json*` a CODEOWNERS (la action no documenta restaurarlos desde
   la base) y comprobar el autor real de los commits de la app para el conteo de rondas.
 
@@ -344,6 +358,9 @@ a la del `--full` sin trozos del PR #55: concatenar los `jacoco.exec` no pierde 
   payments (su empaquetado): ~2 min menos en el trozo 2.
 - **Críticos transitivos en main** (Aikido): Tomcat y `netty-handler`, de Spring Boot 4.1.1. Subir a la siguiente
   versión de parche que los corrija (Dependabot, paso 13). El gating no los bloquea porque no los introduce ningún PR.
+- **Poda de la línea base de ArchUnit:** `archunit_store/` guarda violaciones congeladas que ya no existen (p. ej.
+  `StockReserverAdapter`, `InventoryFacade` con `TransactionTemplate`); cada ejecución las poda en local y en CI sin que
+  se suba. Un PR humano que las quite, revisando cuáles desaparecen y por qué.
 - **Checks *neutral* de Code Scanning** ("configurations not found"): con una categoría SARIF por servicio, un PR que no
   toca todos los servicios no sube todas las categorías. Alternativa: un solo SARIF desde el trozo 1, ya que la capa 2
   analiza todo el repositorio.
