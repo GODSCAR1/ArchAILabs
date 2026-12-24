@@ -153,6 +153,10 @@ jobs:
       - name: Cambios del agente
         id: changes
         run: |
+          # ArchUnit poda solo la línea base congelada (archunit_store/, zona protegida) cada vez que se ejecuta y una
+          # violación ya no existe; también cuando el agente lanza Verify. Esa poda la decide y la sube una persona.
+          git ls-files -m -- 'src/test/resources/archunit_store' '*/src/test/resources/archunit_store' \
+            | xargs -r -d '\n' git checkout --
           git status --porcelain
           files=$(git status --porcelain | awk '{print $NF}' | grep -v '^target/' || true)
           if [[ -z "$files" ]]; then echo "any=false" >> "$GITHUB_OUTPUT"; exit 0; fi
@@ -160,6 +164,8 @@ jobs:
           bad=$(printf '%s\n' "$files" | grep -E "$AGENT_FORBIDDEN" || true)
           if [[ -n "$bad" ]]; then echo "::error::El agente tocó la configuración del loop:"; echo "$bad"; exit 1; fi
           echo "any=true" >> "$GITHUB_OUTPUT"
+          # Lo que cambió el agente: solo esto se sube (Verify puede tocar otros ficheros, p. ej. archunit_store/).
+          printf '%s\n' "$files" > "$RUNNER_TEMP/agent-files.txt"
 
       - name: Formato y Verify antes del push
         if: steps.changes.outputs.any == 'true'
@@ -181,7 +187,13 @@ jobs:
           id=$(GH_TOKEN="$TOKEN" gh api "/users/${SLUG}%5Bbot%5D" --jq .id)
           git config user.name "${SLUG}[bot]"
           git config user.email "${id}+${SLUG}[bot]@users.noreply.github.com"
-          git add -A   # target/ ya está en .gitignore; excluirlo con ':!target' hace fallar a git add
+          # Solo los ficheros del agente (tras el formato). Lo demás que dejó Verify se descarta y se avisa: en el #63,
+          # `git add -A` subió la poda automática de archunit_store/ (zona protegida, fuera de la ventana).
+          xargs -a "$RUNNER_TEMP/agent-files.txt" -d '\n' git add --
+          extra=$(git status --porcelain | grep -v '^[MADRC] ' || true)
+          if [[ -n "$extra" ]]; then
+            echo "::warning::Cambios fuera de lo que tocó el agente, no se suben:"; echo "$extra"
+          fi
           git commit -m "fix: trata los comentarios del PR #${PR} (agente corrector)"
           git push "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:${HEAD}"
           echo "commit=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
