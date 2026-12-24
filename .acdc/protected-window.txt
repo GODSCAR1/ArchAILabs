@@ -6,3 +6,6 @@
 # fila daily-sales la insertan sus IT, porque IntegrationTestInfrastructureIT exige dos checkpoints).
 # Abierta 2026-12-08 05:10 para activate-checkout-invoice-step (solo SchemaIT). Cerrada 2026-12-08 15:00
 # tras revisar el diff: el único cambio es la versión esperada de Flyway, "20" → "21".
+
+# Abierta 2026-12-24 03:30 para el paso 10 del lab S47 (#63): subir commons-text sin CVE-2022-42889. Solo pom.xml.
+pom.xml
