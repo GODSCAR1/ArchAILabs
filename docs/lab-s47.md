@@ -105,6 +105,23 @@ lo marca la pata de ordering (IT con Testcontainers), que solo bajaría repartie
 Las caches ahorran la descarga de dependencias (segundos en un runner de GitHub); el tiempo de cada pata se va
 en compilar, en los tests y en arrancar Testcontainers, que ninguna cache toca.
 
+### Cache de Docker (paso 5, medida al cerrar el lab)
+
+`docker/build-push-action` con `cache-from`/`cache-to: type=gha` y un `scope` por servicio. Duración del job
+`image (<servicio>)` completo (descarga del jar, buildx, construcción y, en main, `docker push`):
+
+| Servicio | Cache vacía (#57, 23-dic) | Segunda ejecución (#58) | Con cache (24-dic, varias ejecuciones) |
+|---|---|---|---|
+| catalog-service | 87 s | 53 s | 29–32 s |
+| payments-service | 63 s | 59 s | 28–47 s |
+| gateway | 60 s | 61 s | 40–47 s |
+| ordering-service | 63 s | 84 s | 29–80 s (mediana ≈ 50 s) |
+
+**Conclusión:** la cache ahorra entre 15 y 55 s por imagen, sobre todo en catalog, porque se salta la capa
+`apt-get install curl` y la extracción de las capas que no cambian. Las capas del jar cambian en cada commit y no se
+aprovechan. En ordering el ruido del runner, la descarga del artefacto y el `push` en main tapan el ahorro. Como en
+Maven, la imagen no marca el tiempo del PR: corre en paralelo con la cobertura, después de las patas de `verify`.
+
 ## Paso 4 — Informes
 
 - `verify-quality.sh` escribe en `$GITHUB_STEP_SUMMARY`, desde un `trap` en `EXIT`, si la pata pasó o qué sección
