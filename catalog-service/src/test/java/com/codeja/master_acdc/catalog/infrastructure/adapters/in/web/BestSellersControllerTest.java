@@ -46,7 +46,6 @@ class BestSellersControllerTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$[0].productId").value(FIRST_PRODUCT.toString()))
         .andExpect(jsonPath("$[0].unitsSold").value(7))
-        .andExpect(jsonPath("$[0].reserved").value(2))
         .andExpect(jsonPath("$[0].lastOrderAt").exists())
         .andExpect(jsonPath("$[1].unitsSold").value(3));
   }

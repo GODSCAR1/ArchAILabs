@@ -7,5 +7,4 @@ import java.util.UUID;
 record BestSellerResponse(
     @Schema(requiredMode = Schema.RequiredMode.REQUIRED) UUID productId,
     @Schema(requiredMode = Schema.RequiredMode.REQUIRED) long unitsSold,
-    @Schema(requiredMode = Schema.RequiredMode.REQUIRED) long reserved,
     @Schema(requiredMode = Schema.RequiredMode.REQUIRED) Instant lastOrderAt) {}

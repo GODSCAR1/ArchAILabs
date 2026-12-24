@@ -12,7 +12,6 @@ final class BestSellerWebMapper {
   }
 
   private static BestSellerResponse toResponse(ProductSales sales) {
-    return new BestSellerResponse(
-        sales.productId(), sales.unitsSold(), sales.reserved(), sales.lastOrderAt());
+    return new BestSellerResponse(sales.productId(), sales.unitsSold(), sales.lastOrderAt());
   }
 }

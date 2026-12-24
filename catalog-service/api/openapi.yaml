@@ -197,16 +197,12 @@ components:
         productId:
           type: string
           format: uuid
-        reserved:
-          type: integer
-          format: int64
         unitsSold:
           type: integer
           format: int64
       required:
       - lastOrderAt
       - productId
-      - reserved
       - unitsSold
     CategoryResponse:
       type: object
