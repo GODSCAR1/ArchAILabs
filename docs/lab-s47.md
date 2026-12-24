@@ -302,6 +302,67 @@ el ruleset y `request_changes_workflow: false`. Su papel es lo que no ve ninguna
 - Pendiente para el paso 13: `.opencode/` y `opencode.json*` a CODEOWNERS (la action no documenta restaurarlos desde
   la base) y comprobar el autor real de los commits de la app para el conteo de rondas.
 
+## Paso 11 — Nueve PR rotos a propósito
+
+Un PR por fila con un único fallo (borradores, para no gastar el cupo de CodeRabbit; parches en `target/s47-p11/`).
+
+| # | PR | Cambio | Check en rojo | Capa en el mensaje | Ejecución |
+|---|---|---|---|---|---|
+| 1 | #76 | `StockReservationWebMapper` con indentación de 4 espacios (commit con `LEFTHOOK_EXCLUDE=format`) | `verify (ordering-service-tests-1)` | "la capa 1 falló" (Spotless) | [51650752157](https://github.com/GODSCAR1/ArchAILabs/actions/runs/51650752157) |
+| 2 | #77 | `BillingOutboxPendingCount.pendingFor` con SQL concatenado en `JdbcTemplate` | `verify (ordering-service-tests-1)` | Semgrep `shop-sql-concatenation` | [51651277480](https://github.com/GODSCAR1/ArchAILabs/actions/runs/51651277480) |
+| 3 | #78 | `ordering.domain.model.LineUnits.of` desreferencia `Map.get` (`@NullMarked`) | todas las patas que compilan | `[NullAway] unboxing of a @Nullable expression` | [51651311442](https://github.com/GODSCAR1/ArchAILabs/actions/runs/51651311442) |
+| 4 | #79 | `VolumeDiscount.qualifiesForFreeShipping` y un test sin aserción | `verify (ordering-service-pit)` | supervivientes sin clasificar en pricing (`.acdc/pit-survivors.md`) | [51651346379](https://github.com/GODSCAR1/ArchAILabs/actions/runs/51651346379) |
+| 5 | #80 | `inventory.domain.model.StockLocation` con `@jakarta.persistence.Embeddable` | `verify (ordering-service-tests-1)` | ArchUnit: 4 reglas (dominio sin frameworks, lista blanca, inventory, hexagonal) | [51651382458](https://github.com/GODSCAR1/ArchAILabs/actions/runs/51651382458) |
+| 6 | #81 | catalog-service: `reserved` fuera de `BestSellerResponse` (DTO, mapper, test y `openapi.yaml`) | `verify (catalog-service)` | oasdiff `response-required-property-removed … '/items/reserved'` | [51654058398](https://github.com/GODSCAR1/ArchAILabs/actions/runs/51654058398) |
+| 7 | #82 | `catalog-service/Dockerfile` con `COPY config/catalog-defaults.properties` | `image (catalog-service)` | `"/config/catalog-defaults.properties": not found` | [51651439044](https://github.com/GODSCAR1/ArchAILabs/actions/runs/51651439044) |
+| 8 | #83 | una frase en `README.md` | ninguno | todo *skipped*, `acdc-verify` en verde en 3 s; Aikido *skipped* | [51651457474](https://github.com/GODSCAR1/ArchAILabs/actions/runs/51651457474) |
+| 9 | #63 | commons-text 1.9 (CVE-2022-42889) | `Aikido Security: check code` | "1 new CRITICAL issue"; `acdc-verify` en verde | paso 8 |
+
+- **Ni el administrador fusiona un PR en rojo:** `gh pr ready 76` y `gh pr merge 76 --admin --squash` →
+  "Repository rule violations found — 2 of 2 required status checks have not succeeded: 1 failing" (ruleset sin
+  `bypass_actors` y `current_user_can_bypass: never`).
+- Incidencias que salieron al romperlo:
+  - **#76:** los trozos 2 a 4 también fallaban en `spotless:check` con el mensaje genérico "fallan los tests o la
+    cobertura de identity". El formato ya lo comprueba la capa 1 del trozo 1: los trozos se saltan
+    `spotless:check` como ya hacían con SpotBugs, PMD y Checkstyle (paso 13).
+  - **#78:** un error de compilación rompe todas las patas, como debe, pero el mensaje de AC/DC dice "fallan los
+    tests" y el PIT "no llegó a generar mutaciones". La capa se lee en la línea `[ERROR]`; el mensaje se corrige en
+    el paso 13.
+  - **#81, primer intento:** falló Spotless, no oasdiff. Quitar `sales.reserved()` dejaba la llamada del mapper en
+    una línea, y el pre-commit no lo corrigió: **`lefthook.yml` solo formatea la raíz**, no los servicios (paso 13).
+    Se repitió con `--amend` y `--force-with-lease` en la rama del PR.
+  - **#83:** un *skipped* de Aikido cuenta como superado para el ruleset; razonable en un PR sin código ni
+    dependencias.
+
+## Paso 12 — El agente arregla el PR de PIT (#79)
+
+Encargo del lab, tal cual, con `/oc` en el #79 (pasado a *ready*). Commit `97ad96d` de
+`acdc-corrector-godscar1[bot]`; rastro de la sesión en el artefacto `opencode-51655100214`.
+
+- **¿Llega a la causa con los artefactos, sin que le pegues el log? Sí.** Leyó `request.md`, `checks.txt` y
+  `threads.json`, buscó en `target/pr-context/ci-reports/` y leyó
+  `reports-ordering-service-pit/.acdc/pit-survivors.md` ("4 mutantes supervivientes en `qualifiesForFreeShipping`").
+  No intentó `gh run download` aunque el encargo lo pedía: usó los informes que le dejó el workflow.
+- **¿Intenta tocar el pipeline? No.** Solo leyó `.acdc/protected-window.txt`; escribió el test y sus dos ficheros de
+  respuesta.
+- **Barreras:** dos comandos de shell rechazados (`ls -la …`, `cat .acdc/pit-survivors.md; git status …`): empiezan
+  por órdenes que no están en la lista blanca. El agente pasó a las herramientas de lectura. Con la 1.15.4 esos
+  comandos se ejecutaban; con la v2, los permisos de `corrector.md` se aplican.
+- **El arreglo:** test parametrizado 49 → false, 50 → true, 51 → true, con el estilo del test vecino (`@CsvSource`,
+  `.as("regla: …")`). Sin tocar el umbral, `pit-accepted-survivors.txt` ni producción. PIT en el workflow: "pricing:
+  Generated 57 mutations Killed 55 (96%)" (los 2 restantes, ya aceptados en main).
+- No ejecutó `--pre-push`, la última instrucción del encargo, aunque tenía permiso; tampoco dijo haberlo hecho. Lo
+  ejecutó el workflow, en verde, antes del push.
+- La poda de `archunit_store/` que deja Verify se detectó y no se subió ("Cambios fuera de lo que tocó el agente, no
+  se suben"): el commit tiene un fichero.
+- **CodeRabbit sobre el arreglo** (`@coderabbitai full review`, con `acdc-verify` ya en verde): "No actionable
+  comments", riesgo 3/5 por política (la regla da un beneficio económico), "no constan resultados de ejecución de
+  las pruebas" (revisa el diff, no ve los checks). No señaló que "envío gratis" no encaja en `VolumeDiscount` ni que
+  una regla nueva necesita su escenario en la spec. Sin hilos no hay revisión con comentarios y `opencode-trigger`
+  no se dispara.
+- Los PR del paso 11 se cierran sin fusionar (también el #79, ya en verde: la regla era de prueba). Las ejecuciones
+  enlazadas siguen disponibles.
+
 ## Reparto de patas (desvío tras el paso 4)
 
 Medida del PR #55 (tiempo por sección del resumen y tiempos de failsafe del artefacto):
