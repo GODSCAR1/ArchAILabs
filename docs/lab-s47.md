@@ -109,6 +109,71 @@ en compilar, en los tests y en arrancar Testcontainers, que ninguna cache toca.
 - Los tres avisos de Semgrep que quedaron abiertos (Actuator en el puerto de gestión, falso positivo aprobado en
   el S26) venían del job antiguo `security-layer-2`, con categoría `semgrep`: se cierran a mano como falso positivo.
 
+## Paso 5 — Imagen
+
+- Dockerfile por capas en los cuatro servicios (`java -Djarmode=tools … extract --layers`): no compila, copia el jar
+  verificado; dependencias abajo y código arriba; usuario 10001; `-XX:MaxRAMPercentage=75`; se mantiene `curl`
+  porque lo usan los healthchecks de `compose.yaml`.
+- Job `image` por servicio: descarga `jar-<servicio>`, `docker/build-push-action` con `load: true`, `push: false` y
+  cache `type=gha`; `metadata-action` con `type=sha,format=long` (más `pr-N` en PR) y labels OCI. El nombre de la
+  imagen se pasa a minúsculas en un paso (`GITHUB_REPOSITORY,,`): GHCR no admite mayúsculas y ninguna expresión de
+  Actions las convierte. Hueco para Trivy (Sección 48) entre construir y publicar. Publica con `docker push` **solo en
+  `push` a main**, no en `merge_group` (sería código que quizá no llegue a main). `packages: write` solo en este job.
+- En los PR se construyen las cuatro imágenes sin publicar nada (#57).
+
+## Paso 6 — `acdc-verify`
+
+- Job resumen con nombre fijo, `if: always()` y `needs: [changes, verify, coverage, image]`: pasa con `success` o
+  `skipped`, falla con `failure` o `cancelled`.
+- Jobs separados reintegrados en el script: `spec-guard` (sección Specs, también en local y en `--fast`) y
+  `schema-compat` (`scripts/schema-compat.sh`, `--part schema-compat`), con una pata propia solo en los PR que tocan
+  `src/main/resources/db/migration/` (filtro `ordering-migrations` en paths-filter, que `ci-legs.sh` usa como señal).
+- Hallazgos al pasar a 11 patas: PMD resolvía el *site descriptor* del parent de Spring Boot en cada trozo y Maven
+  Central respondió HTTP 429; los trozos ya no repiten el análisis estático de la capa 1 (`-Dpmd.skip` y compañía; lo
+  hace el trozo 1). Y `OrderPlacementIT` intermitente (`COMPLETED` frente a `ISSUING_INVOICE`): `settleCheckout()`
+  daba el punto fijo por bueno aunque el relay programado de Facturación hubiera publicado entre el lag cero y la
+  comprobación de los outbox; ahora espera el lag otra vez (PR #59, arreglo de OpenCode revisado: una primera versión
+  quitaba la espera de las proyecciones y duplicaba el cálculo de lag).
+
+## Paso 7 — Main protegida
+
+- Ruleset "Basic Rules" (exportado en `.github/rulesets/main.json`): PR obligatorio con 0 aprobaciones (desviación
+  documentada arriba), `acdc-verify` obligatorio (`integration_id` 15368, GitHub Actions) con la rama al día
+  (`strict_required_status_checks_policy: true`), sin borrado ni force push, `bypass_actors: []` y
+  `current_user_can_bypass: never`.
+- Push directo a main rechazado: `GH013 … Changes must be made through a pull request` y `Required status check
+  "acdc-verify" is expected`.
+- PR de solo `.github/rulesets/` (#60): `verify`, `coverage` e `image` *skipped* y `acdc-verify` en verde.
+- Rama al día (sin merge queue en un repo personal): PR A renombra `Money.times` a `multipliedBy` (#61) y PR B añade
+  un test que usa `Money.times` (#62), los dos desde el mismo main y en verde por separado. Fusionado A, B quedó
+  "out-of-date" con el merge bloqueado; tras *Update branch*, `MoneyTest.java:[27,33] cannot find symbol: method
+  times(java.math.BigDecimal)` y B cerrado sin fusionar. Se descartó renombrar `Money.isNegative()`: tiene un
+  superviviente de PIT aceptado y el PR habría fallado solo. No hay ejecución `merge_group` (sin cola).
+- Para el paso 13: el mensaje del bloque de tests ("fallan los tests o la cobertura…") despista cuando lo que falla es
+  la compilación.
+
+## Paso 8 — Aikido
+
+Línea base del primer escaneo (2026-12-23): **22 hallazgos agrupados (2 críticos, 5 altos, 7 medios, 8 bajos)**, 17
+auto-ignorados por alcanzabilidad, 31 nuevos sin agrupar, 0 resueltos.
+
+| Capa | Lo más relevante |
+|---|---|
+| Dependencias | 2 críticos nuevos transitivos de Spring Boot 4.1.1: Apache Tomcat (*authorization bypass*) y `io.netty:netty-handler` (*improper authentication*); altos en `snappy-java`, `zstd-jni` y `lz4-java`; `spring-boot-security`, `kafka-clients`, `hibernate-core` y otros, auto-ignorados |
+| SAST | altos en el harness (`child_process` en `acdc.ts`, lectura de ficheros en `verify-quality.ts` y `tui.tsx`), SSRF en scripts de Python de los labs; medio en `CheckoutCommandKafkaRelay.java` (*caller-controlled Kafka topic*) |
+| Secretos | 4 bajos, falsos positivos: UUIDs (`docs/evidencias/s10-prueba-1/sesion-opencode.md`) y valores de test de restablecimiento de contraseña; Gitleaks no encuentra nada |
+| IaC | ninguno |
+
+Gating (*GitHub PR Checks*): **Critical only**, 5 de 6 escaneos (sin licencias), sin *Deep Review* ni *Code Quality*
+(la calidad ya la miran la capa 1 y CodeRabbit), nunca *Always Pass*.
+
+- PR #63 con `org.apache.commons:commons-text:1.9` en ordering-service (CVE-2022-42889): `aikido-pr-checks` comenta
+  el CVE en la línea del pom y **Aikido Security: check code** falla ("1 new CRITICAL issue was introduced"), mientras
+  `acdc-verify` pasa: Verify no tiene SCA y Aikido no ejecuta tests; cada puerta mira una cosa distinta.
+- Check de Aikido añadido al ruleset (`integration_id` 898896, la app de Aikido) y `main.json` exportado de nuevo: el
+  #63 queda con los dos checks "Required" y el merge bloqueado.
+- Pendiente: la corrección por el agente con `/oc` (paso 10), abriendo la ventana de la zona protegida para `pom.xml`.
+
 ## Reparto de patas (desvío tras el paso 4)
 
 Medida del PR #55 (tiempo por sección del resumen y tiempos de failsafe del artefacto):
@@ -163,6 +228,11 @@ a la del `--full` sin trozos del PR #55: concatenar los `jacoco.exec` no pierde 
   cambia con revisión. Descartada la opción A (tiempos en una cache): no se puede reproducir un trozo en local.
 - **Pesos del repartidor.** Bajar la carga inicial del trozo 1 (220 s → ~100 s) y sumar ~60 s al grupo del JAR de
   payments (su empaquetado): ~2 min menos en el trozo 2.
+- **Críticos transitivos en main** (Aikido): Tomcat y `netty-handler`, de Spring Boot 4.1.1. Subir a la siguiente
+  versión de parche que los corrija (Dependabot, paso 13). El gating no los bloquea porque no los introduce ningún PR.
+- **Checks *neutral* de Code Scanning** ("configurations not found"): con una categoría SARIF por servicio, un PR que no
+  toca todos los servicios no sube todas las categorías. Alternativa: un solo SARIF desde el trozo 1, ya que la capa 2
+  analiza todo el repositorio.
 - **`--parallel 2` en el homelab** (6 núcleos, 14 GB): compilar una vez, lanzar dos trozos en carpetas separadas y
   juntar la cobertura. El `--full` de ordering bajaría de ~35 a ~15 min.
 - **ordering-service vive en la raíz del repositorio.** El enunciado asume un directorio por servicio. Aquí
