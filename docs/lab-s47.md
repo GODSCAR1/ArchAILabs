@@ -258,6 +258,29 @@ el ruleset y `request_changes_workflow: false`. Su papel es lo que no ve ninguna
   - `corrector.md` en el formato de 1.15 (`permission` como mapa, `maxSteps`): la lista `permissions` de la lección
     es de la v2 y en 1.15 se ignoraría en silencio, dejando al agente sin límites. En 1.15 `edit` no admite rutas: la
     zona protegida la bloquea el harness.
+- **Primera ejecución con 1.15.4 (#67, commit `73bc49e` de `opencode-agent[bot]`):** el loop funcionó (push por
+  OIDC, `acdc` relanzado, diff final idéntico a main, el comentario del agente no lo relanza), pero **sin barreras**:
+  el agente ejecutó `ls`, `cat`, `sed`, `rm`, `env | grep`, `git checkout --` y `--fast`, que `"*": deny` debía
+  bloquear, y el harness no cargó (sus plugins son de la API V2: `.opencode/lib/acdc.ts`). No tocó nada sensible
+  porque el modelo se portó bien, no porque algo se lo impidiera.
+- **Rediseño para OpenCode v2** (la action se retiró a propósito en la 2.2.0 y no hay sustituto oficial):
+  - `opencode run --standalone --archived --agent corrector --format json` con `@opencode/cli@2.3.0`, la versión
+    del harness, **sin `--auto`**; `corrector.md` en el formato v2 (`permissions`, `shell`, `subagent`, `steps`).
+  - El agente **no tiene credenciales de GitHub** (`persist-credentials: false`, sin token en su entorno, sin
+    `git commit/push` ni `gh`): solo edita y escribe `target/pr-reply.md`.
+  - El workflow prepara el contexto en `target/pr-context/` (petición, hilos sin resolver por GraphQL, checks,
+    informes del último `acdc` en rojo) sin interpolar texto de comentarios en comandos; después comprueba el
+    **canario** (`target/acdc/harness.log` con `faltan=[]`), rechaza cambios en la configuración del loop, aplica
+    Spotless, ejecuta `--pre-push` y, solo en verde, hace commit y push con el token de una **GitHub App propia**
+    (`actions/create-github-app-token`; contents, pull requests e issues, **sin workflows**).
+  - Se niega a trabajar en forks, en la rama principal y en PR que tocan la configuración del loop: el agente lee
+    `.opencode/` y AGENTS.md de la rama del PR.
+  - `/oc` solo de la dueña del repo, comparada por `user.id`.
+  - **Respuestas por hilo**, como en la lección: el agente deja `target/pr-threads.json` (hilo, decisión, respuesta)
+    y el workflow responde en cada hilo (`addPullRequestReviewThreadReply`) y resuelve (`resolveReviewThread`) los
+    aplicados con commit y los respondidos; los escalados quedan abiertos con una mención. Solo hilos que el workflow
+    le pasó en `threads.json`; sin esto, la ronda siguiente volvía a ver los mismos hilos abiertos.
+  - Patrón tomado de un PR ajeno (ai-driven-dev/framework#1129), revisado sin instrucciones sospechosas.
 - **Sin comentarios no hay trigger.** En el #67, con el learning, CodeRabbit menciona la objeción en el resumen pero
   no abre hilos ni publica una revisión: no hay `pull_request_review` y `opencode-trigger` no arranca. El rojo de
   `acdc-verify` sin comentarios no lanza al agente; haría falta otro disparador (`workflow_run` de `acdc`), fuera de
