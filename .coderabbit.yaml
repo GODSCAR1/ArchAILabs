@@ -1,0 +1,132 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# CodeRabbit (lab S47, paso 9). Revisor de IA, NO obligatorio: no está en el ruleset de main.
+# Su papel es lo que no ve ninguna capa determinista (Verify, Semgrep, Gitleaks, ArchUnit, Aikido):
+# diseño, reglas de AGENTS.md sin verificador y semántica. Por eso se apagan las herramientas que
+# duplicarían esas capas: dos informes del mismo hallazgo son ruido, y con otra configuración, peor.
+# Zona protegida (paso 13): lo edita una persona.
+
+language: es-ES
+tone_instructions: >-
+  Directo y breve. Explica por qué importa y cita la regla de AGENTS.md o el ADR. Sin elogios ni resúmenes de lo obvio.
+
+reviews:
+  profile: chill
+  request_changes_workflow: false   # nunca bloquea: la puerta son acdc-verify y Aikido
+  high_level_summary: true
+  poem: false
+  review_status: true
+  commit_status: true
+  fail_commit_status: false
+  sequence_diagrams: false
+  auto_review:
+    enabled: true
+    drafts: false                    # un borrador aún no pide revisión
+    auto_incremental_review: true
+    ignore_title_keywords: ["WIP", "[skip review]"]
+
+  # Fuera de la revisión: generado, evidencias, binarios y ficheros de trabajo.
+  path_filters:
+    - "!**/target/**"
+    - "!graphify-out/**"
+    - "!session-*.md"
+    - "!docs/evidencias/**"
+    - "!docs/architecture/diagrams/**"
+    - "!**/api/openapi.yaml"          # generado; lo vigilan Spectral y oasdiff en Verify
+    - "!**/archunit_store/**"
+    - "!scripts/it-timings.txt"
+    - "!**/*.png"
+    - "!**/*.svg"
+    - "!skills-lock.json"
+
+  path_instructions:
+    - path: "**/*.java"
+      instructions: |
+        Formato, estilo, nombres de test, supresiones, nulos y bugs típicos ya los comprueban Checkstyle, PMD,
+        SpotBugs, Error Prone/NullAway, Semgrep y ArchUnit en `verify-quality.sh`: no los comentes.
+        Céntrate en el diseño y en las reglas de AGENTS.md marcadas "(pendiente: …)", que no tienen verificador.
+        Si propones romper una frontera, una tabla o un puerto nuevo entre contextos, recuerda que es una decisión
+        humana (docs/domain/context-map.md y ADR 0013/0014).
+
+    - path: "**/domain/**/*.java"
+      instructions: |
+        Dominio (ADR 0012). ArchUnit ya impide los frameworks; revisa lo que no puede ver:
+        - Las transiciones de estado son métodos del agregado; ningún servicio decide un estado ni crea un agregado
+          en un estado concreto. Los agregados son `final`, con constructor privado, `place(...)` y `restore(...)`.
+        - Los eventos los acumula el agregado y se publican con `pullEvents()`.
+        - Getters de colecciones devuelven `List.copyOf`, nunca la colección interna.
+        - `Objects.requireNonNull` sobre el resultado de una búsqueda o de `Map.get` no es manejar el caso ausente:
+          pide decidir qué pasa (Optional, valor por defecto o excepción de dominio).
+        - En `ordering.domain.checkout`: sin reloj del sistema; el instante llega como parámetro.
+
+    - path: "**/infrastructure/adapters/**/*.java"
+      instructions: |
+        Adaptadores (AGENTS.md "Arquitectura" y "Resiliencia"; reglas sin verificador automático):
+        - La conversión entre capas vive en mappers dedicados (`<Agregado><Tecnología>Mapper`,
+          `<Agregado>PersistenceMapper`, `<Agregado>MongoMapper`): clases `final`, sin estado, métodos estáticos.
+          Una entidad JPA, un documento o un DTO web con métodos `from`, `toDomain`, `toRow`… es un hallazgo, igual
+          que la lógica de mapeo dentro de un controlador o un adaptador. Nada de MapStruct ni librerías de mapeo.
+        - Ninguna llamada a un repositorio dentro de un bucle (`findById` por elemento): `findAllById` o proyección.
+        - Ninguna llamada remota dentro de una transacción ni en el hilo de un consumidor Kafka (ni a través de un
+          `@EventListener` disparado al procesar un mensaje).
+        - Solo se reintenta una operación idempotente; un timeout es "no lo sé", nunca "no se hizo".
+        - Un fallo de una dependencia en una operación de negocio se registra en WARN con el id de negocio
+          (`order.id`, `sagaId`).
+
+    - path: "**/src/test/**/*.java"
+      instructions: |
+        Tests (AGENTS.md "Niveles de test" e "Integración"):
+        - Cada test comprueba comportamiento observable con AssertJ; uno que solo comprueba que "no lanza" no cuenta.
+        - Nivel más bajo que pruebe la regla: no un `@SpringBootTest` para lo que cubre un unitario.
+        - Un `*IT` extiende `IntegrationTest` (o `IdentityIntegrationSupport`) sin configuración propia
+          (`@MockitoBean`, `@TestPropertySource`, `@Import`, `@DirtiesContext`…).
+        - El tiempo se inyecta con `Clock`; nunca `Thread.sleep` ni `Instant.now()` para probar plazos.
+        - Los servicios HTTP externos se simulan con WireMock en la frontera, nunca mockeando el cliente o el puerto.
+        - Un test que espera a una proyección o a Kafka espera una condición (Awaitility), no un tiempo fijo.
+
+    - path: "**/src/main/resources/db/migration/**"
+      instructions: |
+        Migraciones Flyway: expandir-contraer. Una migración publicada nunca se edita, renombra ni borra.
+        Señala `RENAME COLUMN`, `DROP COLUMN` o un `NOT NULL` sin valor por defecto sobre algo que la versión anterior
+        lee o escribe: debe repartirse en varias versiones. Una migración de datos necesita su test y su invariante
+        en `src/main/resources/db/checks/`.
+
+    - path: ".github/**"
+      instructions: |
+        CI (zona protegida). Revisa: actions fijadas por SHA con la versión en comentario; permisos mínimos por job;
+        nunca `pull_request_target` con checkout del código del PR; nada de secretos en `run:` ni en logs; un job
+        nuevo debe entrar en `needs` de `acdc-verify` o no protegerá main.
+
+  tools:
+    # Duplicarían capas que ya son obligatorias (Verify y Aikido) con otra configuración.
+    pmd: { enabled: false }
+    semgrep: { enabled: false }
+    opengrep: { enabled: false }
+    gitleaks: { enabled: false }
+    trufflehog: { enabled: false }
+    osvScanner: { enabled: false }
+    trivy: { enabled: false }
+    oasdiff: { enabled: false }
+    # Ruido en documentación en español.
+    languagetool: { enabled: false }
+    markdownlint: { enabled: false }
+    # Se quedan: actionlint, zizmor, hadolint, shellcheck, yamllint (ninguna capa los cubre aún).
+
+  pre_merge_checks:
+    title: { mode: warning }
+    description: { mode: warning }
+    issue_assessment: { mode: "off" }
+
+  finishing_touches:
+    unit_tests: { enabled: false }
+    simplify: { enabled: false }
+    autofix: { enabled: false }       # los comentarios los aplica el agente del paso 10, con Verify
+
+chat:
+  auto_reply: true
+
+knowledge_base:
+  code_guidelines:
+    enabled: true                     # lee AGENTS.md y CLAUDE.md
+  learnings:
+    scope: local                      # lo aprendido en este repo se queda en este repo
