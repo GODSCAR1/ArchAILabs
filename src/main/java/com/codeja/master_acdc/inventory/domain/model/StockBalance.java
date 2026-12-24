@@ -31,7 +31,7 @@ public record StockBalance(UUID productId, int available) {
 
   /** Stock bajo: quedan 5 unidades o menos (incluidas). Lo usa el aviso de reposición. */
   public boolean isLow() {
-    return available < LOW_STOCK_THRESHOLD;
+    return available <= LOW_STOCK_THRESHOLD;
   }
 
   public StockBalance release(int units) {
