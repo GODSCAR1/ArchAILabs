@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -20,9 +19,12 @@ class VolumeDiscountTest {
         .isEqualByComparingTo(expected);
   }
 
-  @Test
-  @DisplayName("Envío gratis desde 50 unidades")
-  void should_qualify_for_free_shipping_when_line_reaches_fifty_units() {
-    new VolumeDiscount().qualifiesForFreeShipping(50);
+  @ParameterizedTest(name = "{0} unidades → envío gratis {1}")
+  @CsvSource({"49, false", "50, true", "51, true"})
+  @DisplayName("Envío gratis desde 50 unidades (incluidas)")
+  void should_qualify_for_free_shipping_when_line_reaches_fifty_units(int units, boolean expected) {
+    assertThat(new VolumeDiscount().qualifiesForFreeShipping(units))
+        .as("regla: envío gratis desde 50 unidades (incluidas); %d unidades", units)
+        .isEqualTo(expected);
   }
 }
