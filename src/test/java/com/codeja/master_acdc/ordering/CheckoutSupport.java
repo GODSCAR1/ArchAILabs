@@ -66,11 +66,21 @@ public abstract class CheckoutSupport extends IntegrationTest {
       inventoryRelay.publishPending();
       billingRelay.publishPending();
       awaitProjectionConsumers();
-      if (pendingCommands() == 0 && pendingReplies() == 0 && pendingBillingReplies() == 0) {
+      if (!outboxesEmpty()) {
+        continue;
+      }
+      // El planificador de Facturación puede publicar una respuesta entre el lag cero y la
+      // comprobación de los outboxes; se espera otra vez antes de dar el punto fijo por bueno.
+      awaitProjectionConsumers();
+      if (outboxesEmpty()) {
         return;
       }
     }
     Assertions.fail("checkout did not reach a fixed point");
+  }
+
+  private boolean outboxesEmpty() {
+    return pendingCommands() == 0 && pendingReplies() == 0 && pendingBillingReplies() == 0;
   }
 
   protected void sendReply(String json, UUID sagaId) {
