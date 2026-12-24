@@ -33,6 +33,12 @@ class StockBalanceTest {
   }
 
   @Test
+  void should_be_low_when_few_units_remain() {
+    assertThat(new StockBalance(PRODUCT_ID, 2).isLow()).isTrue();
+    assertThat(new StockBalance(PRODUCT_ID, 10).isLow()).isFalse();
+  }
+
+  @Test
   void should_reject_when_units_are_non_positive() {
     StockBalance balance = new StockBalance(PRODUCT_ID, 2);
 
