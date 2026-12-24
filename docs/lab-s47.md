@@ -120,6 +120,12 @@ en compilar, en los tests y en arrancar Testcontainers, que ninguna cache toca.
   Actions las convierte. Hueco para Trivy (Sección 48) entre construir y publicar. Publica con `docker push` **solo en
   `push` a main**, no en `merge_group` (sería código que quizá no llegue a main). `packages: write` solo en este job.
 - En los PR se construyen las cuatro imágenes sin publicar nada (#57).
+- Publicación comprobada tras el merge del #58: los cuatro paquetes en GHCR con la etiqueta
+  `sha-2d46fdc9740cb36984f218b0d9840ce4d377fde8` (el commit de merge del #58), y
+  `docker buildx imagetools inspect … --format '{{ json .Image.Config.Labels }}'` sobre catalog-service devuelve
+  `org.opencontainers.image.revision` con ese mismo SHA y `source` apuntando al repo. De la imagen se llega al commit,
+  y del commit al PR y a sus checks. Pendiente para la Sección 48: `description` y `licenses` salen vacías
+  (`metadata-action` las toma del repo, que no tiene descripción ni licencia).
 
 ## Paso 6 — `acdc-verify`
 
