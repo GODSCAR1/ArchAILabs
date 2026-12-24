@@ -27,6 +27,10 @@ Registro del laboratorio "un PR que no se puede fusionar si algo falla" (secció
   públicos con menos de 10 estrellas ("manual review required for this OSS repository"). Cada PR se revisa
   marcando *Trigger review* o con `@coderabbitai review`. `auto_review` queda configurado como pide el lab, y el
   agente del paso 10 reacciona igual a los comentarios.
+- **El agente lo dispara la persona, no CodeRabbit** (sin *allowed_bots*). La acción de OpenCode solo reacciona a
+  menciones (`/oc`, `/opencode`) y el `guard` exige `author_association == OWNER`. La persona escribe `/oc` en el PR o
+  en el hilo de un comentario de CodeRabbit; con las revisiones manuales del plan OSS, el loop no sería automático de
+  todos modos. Ventaja: ningún bot gasta rondas ni cupo por su cuenta.
 
 ## Paso 1 — Línea base
 
@@ -223,6 +227,22 @@ el ruleset y `request_changes_workflow: false`. Su papel es lo que no ve ninguna
   regla determinista → learning para no duplicarla.
 - **Límite del plan OSS:** cupo de revisiones por hora ("Review limit reached… 41 minutes"). En los pasos 10 y 11
   CodeRabbit se lanza solo en los PR de diseño o semántica.
+
+## Paso 10 — Agente que aplica los comentarios del PR
+
+- `.github/workflows/opencode.yml`:
+  - `guard`: solo `OWNER`, solo en PR del propio repositorio (rechaza forks) y con la mención; cuenta los commits de
+    `opencode-agent[bot]` en el PR y se detiene en **3 rondas** con un comentario.
+  - `agent`: Java 25, Node 22 y `install-tools.sh` (las herramientas de Verify), y OpenCode
+    `anomalyco/opencode/github@e78283a2… # v2.6.7` con el agente `pr-corrector` y el modelo de la variable
+    `OPENCODE_MODEL` (`opencode-go/deepseek-v4.1-flash`, suscripción OpenCode Go; clave en el secreto
+    `OPENCODE_API_KEY`). Un agente por PR a la vez, 45 min como máximo.
+- **Token del push:** modo OIDC, con la app `opencode-agent` instalada solo en este repo. Un commit con `GITHUB_TOKEN`
+  no dispara otros workflows: `acdc` no correría y el PR se quedaría sin checks obligatorios en el commit nuevo.
+- Se carga el harness del repo (`.opencode/`): zona protegida bloqueada y Verify `--fast` al terminar el turno, igual
+  que en local.
+- `.opencode/agents/pr-corrector.md` y la sección "Comentarios del PR" de AGENTS.md: cada comentario acaba
+  *aplicado*, *descartado* (citando la regla) o *escalado*; cambios mínimos; sin `--full`; una tabla final en el PR.
 
 ## Reparto de patas (desvío tras el paso 4)
 
