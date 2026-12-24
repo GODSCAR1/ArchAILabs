@@ -29,7 +29,7 @@ public record Money(BigDecimal amount) {
     return new Money(amount.subtract(other.amount));
   }
 
-  public Money times(BigDecimal factor) {
+  public Money multipliedBy(BigDecimal factor) {
     return new Money(amount.multiply(factor));
   }
 

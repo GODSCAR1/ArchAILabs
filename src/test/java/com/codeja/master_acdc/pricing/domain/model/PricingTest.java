@@ -48,7 +48,7 @@ class PricingTest {
     assertThat(Money.of("1.005").amount()).isEqualByComparingTo("1.00");
     assertThat(Money.of("1.015").amount()).isEqualByComparingTo("1.02");
     assertThat(Money.of("2").minus(Money.of("3")).isNegative()).isTrue();
-    assertThat(Money.of("2").times(new BigDecimal("1.5")).plus(Money.of("1")).amount())
+    assertThat(Money.of("2").multipliedBy(new BigDecimal("1.5")).plus(Money.of("1")).amount())
         .isEqualByComparingTo("4.00");
   }
 
