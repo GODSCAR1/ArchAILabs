@@ -1,6 +1,8 @@
 # Mantenimiento del outer loop (lab S47, paso 13). Zona protegida: lo edita una persona.
 # Cada PR de Dependabot pasa por las mismas puertas que cualquier otro: acdc-verify y Aikido en el ruleset, rama al día.
 # Un PR por ecosistema y directorio a la semana, agrupando parches y menores; las mayores van solas (cambian API).
+# cooldown: 7 días antes de proponer una versión recién publicada (las comprometidas suelen detectarse y retirarse
+# en ese plazo). Lo pidió la capa 2 en el propio PR (Semgrep, dependabot-missing-cooldown).
 version: 2
 updates:
   # Las actions están fijadas por SHA con la versión en comentario: Dependabot actualiza los dos.
@@ -8,6 +10,8 @@ updates:
     directories: ["/"]
     schedule: { interval: weekly, day: monday, time: "06:00", timezone: America/Bogota }
     commit-message: { prefix: "ci(deps)" }
+    cooldown:
+      default-days: 7
     groups:
       actions:
         update-types: [minor, patch]
@@ -17,6 +21,8 @@ updates:
     directories: ["/", "/catalog-service", "/payments-service", "/gateway"]
     schedule: { interval: weekly, day: monday, time: "06:00", timezone: America/Bogota }
     commit-message: { prefix: "build(deps)" }
+    cooldown:
+      default-days: 7
 
   # El BOM de Spring Boot gestiona casi todas las versiones: los CVE transitivos (Tomcat, netty-handler) se corrigen
   # subiendo el parche de Boot, no fijando la transitiva (AGENTS.md, Aikido).
@@ -24,6 +30,8 @@ updates:
     directories: ["/", "/catalog-service", "/payments-service", "/gateway"]
     schedule: { interval: weekly, day: monday, time: "06:00", timezone: America/Bogota }
     commit-message: { prefix: "build(deps)" }
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       maven-menores:

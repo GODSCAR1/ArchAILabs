@@ -387,7 +387,12 @@ Encargo del lab, tal cual, con `/oc` en el #79 (pasado a *ready*). Commit `97ad9
 | Guide | AGENTS.md, sección «Antes del PR y en CI»: `--pre-push` y los IT del módulo antes del PR; cómo reproducir una pata; dónde están los informes de CI (resumen del job, artefactos `reports-<pata>`, Code Scanning); NUNCA editar `.github/`, `.coderabbit.yaml`, los `Dockerfile` ni `opencode.json*`. La lista de "PROHIBIDO editar" de Verify los incluye. |
 | Verify (zona protegida) | `.claude/hooks/protect-verify.sh` y el plugin `verify-quality.ts`: `.github/*` ya cubría `workflows/`, `scripts/`, `rulesets/` y `dependabot.yml`; se añaden `.coderabbit.yaml`, `opencode.json*`, `Dockerfile` y `*/Dockerfile`. Probado con el hook: exit 2 para los cuatro tipos y 0 para un `.java` normal. |
 | Verify (revisión) | `.github/CODEOWNERS` con `@GODSCAR1` para `.github/`, `.coderabbit.yaml`, `verify-quality.sh`, `**/Dockerfile` y, por la lección 127, `.opencode/`, `opencode.json` y `AGENTS.md` (sin aprobación obligatoria: ver desviaciones). |
-| Mantenimiento | `.github/dependabot.yml`: github-actions (actualiza SHA y comentario), docker (los cuatro Dockerfile) y maven (raíz y servicios), semanal, menores y parches agrupados. |
+| Mantenimiento | `.github/dependabot.yml`: github-actions (actualiza SHA y comentario), docker (los cuatro Dockerfile) y maven (raíz y servicios), semanal, menores y parches agrupados, `cooldown` de 7 días. |
+
+El loop se protegió a sí mismo: en el primer push del PR, la capa 2 (Semgrep `p/java` y `p/owasp-top-ten`
+sobre todo el repositorio, `open-findings.sh`) falló en las cuatro patas que la ejecutan con
+`dependabot-missing-cooldown` en las tres entradas de `dependabot.yml`, y GitHub lo mostró como alertas de Code
+Scanning en el PR. Se corrigió la causa (`cooldown: default-days: 7`), sin descartar la alerta.
 
 Arreglos pendientes de los pasos 10 y 11, en el mismo PR:
 - `verify-quality.sh`: los trozos de IT se saltan también `spotless:check` (lo comprueba la capa 1 del trozo 1), y
