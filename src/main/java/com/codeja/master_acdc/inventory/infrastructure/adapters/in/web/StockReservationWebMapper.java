@@ -7,7 +7,7 @@ final class StockReservationWebMapper {
   private StockReservationWebMapper() {}
 
   static StockReservationResponse toResponse(ProductReservation reservation) {
-    return new StockReservationResponse(
-        reservation.productId(), reservation.units(), reservation.available());
+      return new StockReservationResponse(
+              reservation.productId(), reservation.units(), reservation.available());
   }
 }
