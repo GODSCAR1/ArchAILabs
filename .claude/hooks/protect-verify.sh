@@ -123,7 +123,10 @@ if [[ "$REL" == src/main/resources/db/migration/* && -e "$ROOT/$REL" ]]; then
 fi
 
 # Solo la raíz: config/ de la raíz, no infrastructure/config/
+# Lab S47 paso 13 (outer loop): .github/* cubre workflows/, scripts/, rulesets/ y dependabot.yml; además, la
+# configuración del revisor (.coderabbit.yaml), la del agente (opencode.json*) y los Dockerfile de cada servicio.
 case "$REL" in
+  .coderabbit.yaml|opencode.json|opencode.jsonc|Dockerfile|*/Dockerfile|\
   src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/mongo/CatalogSchemaValidator.java|\
   src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/CacheTtlPolicy.java|\
   src/main/java/com/codeja/master_acdc/catalog/infrastructure/adapters/out/cache/ProductDetailCache.java|\

@@ -9,8 +9,8 @@ on:
     branches: [main]
   merge_group:
 
-permissions:
-  contents: read
+# Paso 13: nada por defecto; cada job declara lo mínimo que necesita.
+permissions: {}
 
 concurrency:
   # Una ejecución viva por PR (o por ref en push y merge_group); un push nuevo cancela la anterior del PR.
@@ -191,6 +191,8 @@ jobs:
     if: needs.changes.outputs.ordering == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -292,6 +294,7 @@ jobs:
     needs: [changes, verify, coverage, image]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions: {}                # solo lee los resultados de needs
     steps:
       - name: Todas las capas en verde
         env:

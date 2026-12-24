@@ -385,6 +385,19 @@ if grep -qs 'acdc\.coverage' <<<"${MAVEN_OPTS:-} ${MAVEN_ARGS:-} $(cat .mvn/mave
   echo "AC/DC: MAVEN_OPTS, MAVEN_ARGS o .mvn/maven.config sobrescriben acdc.coverage.*. El umbral de cobertura no se cambia por entorno." >&2; exit 1
 fi
 CTX_STATS=(-Dlogging.level.org.springframework.test.context.cache=DEBUG -Dmaven.test.redirectTestOutputToFile=true)
+# Lab S47 (paso 11): el mismo `mvn verify` falla por compilación, por formato o por tests. Con un error de
+# compilación (NullAway en el PR 3), todas las patas decían "fallan los tests o la cobertura": el mensaje dice ahora
+# cuál fue. Lee la salida de Maven por stdin; $1 es el mensaje si no es ni compilación ni formato.
+maven_fail_hint() {
+  local out; out=$(cat)
+  if grep -qaE 'COMPILATION ERROR|^\[ERROR\] .*\.java:\[[0-9]+,[0-9]+\]' <<<"$out"; then
+    echo "AC/DC: el código no compila (javac, Error Prone o NullAway: capa 1); los tests no llegaron a ejecutarse. Corrige el error de arriba (archivo:[línea,columna] y regla); no lo silencies." >&2
+  elif grep -qaE 'had format violations' <<<"$out"; then
+    echo "AC/DC: formato (Spotless, capa 1). Aplica ./mvnw spotless:apply (en la raíz o en el servicio); el formato no se discute." >&2
+  else
+    echo "$1" >&2
+  fi
+}
 COVERAGE_HINT='AC/DC: fallan los tests o la cobertura de ramas de identity (salida de cada IT en target/failsafe-reports/*-output.txt). Si es la cobertura ("Rule violated … branches covered ratio"), escribe tests que verifiquen las ramas de regla de negocio (target/site/jacoco/index.html). El umbral (pom.xml) no se baja y un test sin aserciones no cuenta.'
 case "${1:---fast}" in
   --fast)
@@ -433,7 +446,9 @@ case "${1:---fast}" in
         # Lab S47: el análisis estático (SpotBugs, PMD, Checkstyle) ya lo hace la sección de la capa 1 del trozo 1
         # sobre el mismo commit. Repetirlo en cada trozo no añade nada y multiplica las peticiones a Maven Central
         # (PMD resuelve el site descriptor del parent en cada ejecución: con 11 patas a la vez, HTTP 429).
-        FULL_ARGS+=(-Dspotbugs.skip=true -Dpmd.skip=true -Dcpd.skip=true -Dcheckstyle.skip=true)
+        # Spotless también (lab S47, paso 11): en el PR mal formateado, los trozos 2 a N fallaban en spotless:check con
+        # el mensaje genérico de "fallan los tests"; el formato lo comprueba la capa 1 del trozo 1.
+        FULL_ARGS+=(-Dspotbugs.skip=true -Dpmd.skip=true -Dcpd.skip=true -Dcheckstyle.skip=true -Dspotless.check.skip=true)
         (( ACDC_SHARD == 1 )) || FULL_ARGS+=(-Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false)
       else
         FULL_ARGS+=("$COVERAGE_GATE")
@@ -446,7 +461,8 @@ case "${1:---fast}" in
         (cd payments-service && ./mvnw -B -q clean package -DskipTests) \
           || { echo "AC/DC: no se pudo empaquetar payments-service antes de los IT de raíz (lo necesita CheckoutFailurePathsIT). Corrige el build de Pagos; no reutilices un JAR anterior." >&2; exit 1; }
       fi
-      ./mvnw -q "${FULL_ARGS[@]}" verify || { echo "$COVERAGE_HINT" >&2; exit 1; }
+      MVN_LOG=$(mktemp)
+      if ! ./mvnw -q "${FULL_ARGS[@]}" verify 2>&1 | tee "$MVN_LOG"; then maven_fail_hint "$COVERAGE_HINT" <"$MVN_LOG"; exit 1; fi
     fi ;;
 esac
 section "Contextos de Spring en los IT (lab S16)"
@@ -515,7 +531,7 @@ for svc_pom in */pom.xml; do
     grep -aE '^\[ERROR\]|PMD Failure|Rule violated|Tests run:.*(Failures: [1-9]|Errors: [1-9])' <<<"$SVC_OUT" \
       | grep -avE 'Re-run Maven|full stack trace|\[Help 1\]|For more information|^\[ERROR\][[:space:]]*$' >&2 || true
     grep -qaE '^\[ERROR\]' <<<"$SVC_OUT" || { echo "  (Maven no informó errores; últimas líneas de su salida:)" >&2; tail -n 20 <<<"$SVC_OUT" >&2; }
-    echo "AC/DC: falla el pipeline de $svc (salida de cada IT en $svc/target/failsafe-reports/*-output.txt). Corrige la causa; no toques su pom.xml, config/ ni los guardianes, y no bajes el umbral." >&2
+    maven_fail_hint "AC/DC: falla el pipeline de $svc (salida de cada IT en $svc/target/failsafe-reports/*-output.txt). Corrige la causa; no toques su pom.xml, config/ ni los guardianes, y no bajes el umbral." <<<"$SVC_OUT"
     exit 1
   fi
   if [[ "${1:---fast}" != "--full" ]]; then

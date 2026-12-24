@@ -6,6 +6,24 @@ pre-commit:
       glob: "*.java"
       run: ./mvnw -q spotless:apply
       stage_fixed: true        # el formato es determinista: se corrige y se vuelve a añadir
+    # Lab S47 (paso 11, PR 6): cada servicio tiene su propio build; el comando de arriba solo formatea la raíz y un
+    # .java mal formateado de un servicio pasaba el pre-commit hasta CI. `root` filtra los ficheros del servicio y
+    # ejecuta su mvnw desde su carpeta.
+    format-catalog-service:
+      root: "catalog-service/"
+      glob: "*.java"
+      run: ./mvnw -q spotless:apply
+      stage_fixed: true
+    format-payments-service:
+      root: "payments-service/"
+      glob: "*.java"
+      run: ./mvnw -q spotless:apply
+      stage_fixed: true
+    format-gateway:
+      root: "gateway/"
+      glob: "*.java"
+      run: ./mvnw -q spotless:apply
+      stage_fixed: true
     style:
       glob: "*.java"
       run: ./mvnw -q checkstyle:check

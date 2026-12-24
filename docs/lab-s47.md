@@ -27,6 +27,10 @@ Registro del laboratorio "un PR que no se puede fusionar si algo falla" (secció
   públicos con menos de 10 estrellas ("manual review required for this OSS repository"). Cada PR se revisa
   marcando *Trigger review* o con `@coderabbitai review`. `auto_review` queda configurado como pide el lab, y el
   agente del paso 10 reacciona igual a los comentarios.
+- **CODEOWNERS sin aprobación obligatoria.** Con un único usuario, exigir la revisión de CODEOWNERS en el ruleset
+  bloquearía todos los merges (GitHub no deja aprobar el PR propio). CODEOWNERS documenta quién responde de cada
+  parte del loop; la barrera efectiva para un agente es la zona protegida (hook, plugin y `AGENT_FORBIDDEN`) y una app
+  sin permiso de workflows.
 
 ## Paso 1 — Línea base
 
@@ -159,8 +163,8 @@ en compilar, en los tests y en arrancar Testcontainers, que ninguna cache toca.
   "out-of-date" con el merge bloqueado; tras *Update branch*, `MoneyTest.java:[27,33] cannot find symbol: method
   times(java.math.BigDecimal)` y B cerrado sin fusionar. Se descartó renombrar `Money.isNegative()`: tiene un
   superviviente de PIT aceptado y el PR habría fallado solo. No hay ejecución `merge_group` (sin cola).
-- Para el paso 13: el mensaje del bloque de tests ("fallan los tests o la cobertura…") despista cuando lo que falla es
-  la compilación.
+- El mensaje del bloque de tests ("fallan los tests o la cobertura…") despistaba cuando lo que fallaba era la
+  compilación: corregido en el paso 13.
 
 ## Paso 8 — Aikido
 
@@ -299,8 +303,21 @@ el ruleset y `request_changes_workflow: false`. Su papel es lo que no ve ninguna
     poda en la rama se deshizo a mano antes de cerrar la ventana.
   - La ventana bloqueaba al agente: estaba en la lista de "el PR toca la configuración del loop". Se separan
     `LOOP_CONFIG` (el PR la toca → no se trabaja) y `AGENT_FORBIDDEN` (el agente nunca la cambia, ventana incluida) (#72).
-- Pendiente para el paso 13: `.opencode/` y `opencode.json*` a CODEOWNERS (la action no documenta restaurarlos desde
-  la base) y comprobar el autor real de los commits de la app para el conteo de rondas.
+- **El bucle completo de la lección (#85).** PR con una regla de stock bajo en `inventory.domain` (sin PIT ni umbral
+  de cobertura): `isLow()` usaba `<` cuando el Javadoc dice "5 o menos (incluidas)" y el test no tocaba el límite;
+  `acdc-verify` en verde. Dos comentarios de revisión de la persona y `@coderabbitai full review`:
+  CodeRabbit abrió un hilo (*Minor · Functional Correctness*, "Source: Path instructions") y **`opencode-trigger`
+  lanzó al agente solo**, sin `/oc`. El agente trató los tres hilos sin resolver:
+
+  | Hilo | Autor | Salida |
+  |---|---|---|
+  | `<` frente a "5 o menos" | CodeRabbit | **Aplicado** en `a3593b7` (`<=`, test con 5 → true y 6 → false); hilo resuelto |
+  | "Mueve `isLow()` a `ReserveProductStockService`" | persona (falso positivo) | **Respondido** citando AGENTS.md (las reglas son métodos del agregado); sin cambiar código; hilo resuelto |
+  | "¿Umbral por producto o configurable?" | persona (decisión de diseño) | **Escalado** con mención; hilo abierto para la persona |
+
+  Commit del agente en verde y un comentario final con una línea por hilo. La mención salía dos veces (la ponía el
+  agente y el workflow): ahora el workflow solo la añade si falta. El #85 se cierra sin fusionar (PR de prueba).
+- El autor de los commits del agente es `acdc-corrector-godscar1[bot]`, el que cuenta `opencode-trigger`.
 
 ## Paso 11 — Nueve PR rotos a propósito
 
@@ -362,6 +379,33 @@ Encargo del lab, tal cual, con `/oc` en el #79 (pasado a *ready*). Commit `97ad9
   no se dispara.
 - Los PR del paso 11 se cierran sin fusionar (también el #79, ya en verde: la regla era de prueba). Las ejecuciones
   enlazadas siguen disponibles.
+
+## Paso 13 — Proteger el loop
+
+| Capa | Qué se añade |
+|---|---|
+| Guide | AGENTS.md, sección «Antes del PR y en CI»: `--pre-push` y los IT del módulo antes del PR; cómo reproducir una pata; dónde están los informes de CI (resumen del job, artefactos `reports-<pata>`, Code Scanning); NUNCA editar `.github/`, `.coderabbit.yaml`, los `Dockerfile` ni `opencode.json*`. La lista de "PROHIBIDO editar" de Verify los incluye. |
+| Verify (zona protegida) | `.claude/hooks/protect-verify.sh` y el plugin `verify-quality.ts`: `.github/*` ya cubría `workflows/`, `scripts/`, `rulesets/` y `dependabot.yml`; se añaden `.coderabbit.yaml`, `opencode.json*`, `Dockerfile` y `*/Dockerfile`. Probado con el hook: exit 2 para los cuatro tipos y 0 para un `.java` normal. |
+| Verify (revisión) | `.github/CODEOWNERS` con `@GODSCAR1` para `.github/`, `.coderabbit.yaml`, `verify-quality.sh`, `**/Dockerfile` y, por la lección 127, `.opencode/`, `opencode.json` y `AGENTS.md` (sin aprobación obligatoria: ver desviaciones). |
+| Mantenimiento | `.github/dependabot.yml`: github-actions (actualiza SHA y comentario), docker (los cuatro Dockerfile) y maven (raíz y servicios), semanal, menores y parches agrupados. |
+
+Arreglos pendientes de los pasos 10 y 11, en el mismo PR:
+- `verify-quality.sh`: los trozos de IT se saltan también `spotless:check` (lo comprueba la capa 1 del trozo 1), y
+  `maven_fail_hint` clasifica el fallo de Maven: "el código no compila (javac, Error Prone o NullAway)", "formato
+  (Spotless)" o el mensaje de tests/cobertura de antes. También en el pipeline de cada servicio.
+- `lefthook.yml`: `format-catalog-service`, `format-payments-service` y `format-gateway` con `root:`, para que el
+  pre-commit formatee los servicios (antes solo la raíz).
+- `opencode.yml`: la mención del hilo escalado, una sola vez.
+
+**Auditoría de los workflows** (`acdc.yml`, `opencode.yml`, `opencode-trigger.yml`):
+
+| Comprobación | Resultado |
+|---|---|
+| Ningún secreto en el YAML | Solo `${{ secrets.* }}` en `env:` (clave de OpenCode y de la app); ningún literal |
+| Ningún `${{ github.event.* }}` dentro de un `run` | Había dos (`default_branch` en `opencode.yml` y en `opencode-trigger.yml`): pasan a `env:`. Ahora ningún `${{ }}` dentro de un `run` en los tres workflows; el texto de los comentarios llega a ficheros por variables |
+| Permisos mínimos en cada job | `permissions: {}` arriba en los tres; cada job declara los suyos. `coverage` (`contents: read`) y `acdc-verify` (`{}`) no los declaraban y heredaban `contents: read`. `image` lleva `packages: write` también en PR (no se puede condicionar por evento); solo publica en `push` |
+| Actions de terceros fijadas por SHA | Todas, con la versión en comentario; Dependabot las mantiene |
+| Otros | Sin `pull_request_target`; `persist-credentials: false` en los checkouts del agente; el agente no tiene ningún token; los PR de forks se rechazan antes de cualquier checkout |
 
 ## Reparto de patas (desvío tras el paso 4)
 
