@@ -1,0 +1,245 @@
+# Agente que trata los comentarios de un PR (lab S47, paso 10; lección 127, adaptada a OpenCode v2).
+#
+# OpenCode v2 retiró la action y `opencode github run` (2.2.0): este workflow hace a mano lo que hacía la action.
+#   - Entradas: "/oc …" u "/opencode …" de la dueña del repo (por id, no por login), o workflow_dispatch desde
+#     opencode-trigger.yml tras una revisión de CodeRabbit.
+#   - El agente (`opencode run --standalone`, agente corrector, OpenCode 2.3.0 con el harness del repo) NO tiene
+#     ninguna credencial de GitHub: solo edita. El workflow verifica (--pre-push), hace commit y push con el token de
+#     la GitHub App propia (dispara acdc; GITHUB_TOKEN no lo haría) y publica la respuesta del agente.
+#   - Se niega a trabajar en PR de forks, en ramas main y en PR que tocan la configuración del loop: el agente lee
+#     la configuración (.opencode/, AGENTS.md) de la rama del PR, y un PR podría relajar sus propias reglas.
+# Zona protegida: lo edita una persona.
+name: opencode
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Número del PR
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: opencode-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr }}
+  cancel-in-progress: false
+
+env:
+  OPENCODE_VERSION: "2.3.0"
+  # Configuración del loop: si el PR la toca, el agente no trabaja (la decide una persona). La ventana de la zona
+  # protegida no está aquí: abrirla en el PR es justo cómo una persona autoriza al agente (p. ej. pom.xml en el #63).
+  LOOP_CONFIG: '^(\.github/|\.opencode/|\.claude/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$|verify-quality\.sh$|scripts/|lefthook\.yml$|\.coderabbit\.yaml$)'
+  # Lo que el agente nunca cambia: la configuración del loop y la propia ventana.
+  AGENT_FORBIDDEN: '^(\.github/|\.opencode/|\.claude/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$|verify-quality\.sh$|scripts/|lefthook\.yml$|\.coderabbit\.yaml$|\.acdc/protected-window\.txt$)'
+
+jobs:
+  opencode:
+    # Mención + la dueña del repo, comparada por id (un login puede cambiar de dueño; el id no).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      ((github.event_name == 'pull_request_review_comment' || github.event.issue.pull_request) &&
+       (contains(github.event.comment.body, '/oc') || contains(github.event.comment.body, '/opencode')) &&
+       github.event.comment.user.id == github.event.repository.owner.id)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read          # descargar los informes del último acdc
+    steps:
+      - name: Token de la GitHub App del agente
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ vars.ACDC_AGENT_APP_ID }}
+          private-key: ${{ secrets.ACDC_AGENT_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+
+      - name: PR objetivo
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr }}
+        run: |
+          read -r fork head sha < <(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" \
+            --json isCrossRepository,headRefName,headRefOid --jq '"\(.isCrossRepository) \(.headRefName) \(.headRefOid)"')
+          if [[ "$fork" == "true" ]]; then echo "::error::PR de un fork: el agente no trabaja en él."; exit 1; fi
+          if [[ "$head" == "${{ github.event.repository.default_branch }}" ]]; then echo "::error::La rama del PR es la principal."; exit 1; fi
+          touched=$(gh pr diff "$PR" --repo "$GITHUB_REPOSITORY" --name-only | grep -E "$LOOP_CONFIG" || true)
+          if [[ -n "$touched" ]]; then
+            echo "::error::El PR toca la configuración del loop; la decide una persona:"; echo "$touched"; exit 1
+          fi
+          { echo "number=$PR"; echo "head=$head"; echo "sha=$sha"; } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.pr.outputs.head }}
+          fetch-depth: 0
+          persist-credentials: false   # el agente no ve ningún token; el push lo hace un paso posterior
+
+      - name: Contexto del PR para el agente
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.pr.outputs.number }}
+          HEAD_SHA: ${{ steps.pr.outputs.sha }}
+          EVENT: ${{ github.event_name }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          COMMENT_PATH: ${{ github.event.comment.path }}
+          COMMENT_LINE: ${{ github.event.comment.line }}
+          COMMENT_HUNK: ${{ github.event.comment.diff_hunk }}
+        run: |
+          # Nada del texto de un comentario se interpola en un comando: va por variables a ficheros.
+          ctx=target/pr-context; mkdir -p "$ctx"
+          if [[ "$EVENT" == "workflow_dispatch" ]]; then
+            printf 'Trata los comentarios sin resolver de CodeRabbit del PR #%s.\n' "$PR" > "$ctx/request.md"
+          else
+            { printf '%s\n' "$COMMENT_BODY"
+              if [[ -n "$COMMENT_PATH" ]]; then
+                printf '\nComentario sobre %s, línea %s:\n```diff\n%s\n```\n' "$COMMENT_PATH" "$COMMENT_LINE" "$COMMENT_HUNK"
+              fi; } > "$ctx/request.md"
+          fi
+          gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json title,body,files > "$ctx/pr.json"
+          gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){
+              reviewThreads(first:100){nodes{id isResolved isOutdated path line
+                comments(first:20){nodes{author{login} body}}}}}}}' \
+            -f o="${GITHUB_REPOSITORY%/*}" -f r="${GITHUB_REPOSITORY#*/}" -F n="$PR" \
+            --jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)]' > "$ctx/threads.json"
+          gh pr checks "$PR" --repo "$GITHUB_REPOSITORY" > "$ctx/checks.txt" 2>&1 || true
+          # Informes del último acdc del commit del PR, si falló (open-findings.md, pit-survivors.md…).
+          run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow acdc.yml --commit "$HEAD_SHA" --limit 1 \
+                  --json databaseId,conclusion --jq '.[] | select(.conclusion == "failure") | .databaseId')
+          if [[ -n "$run" ]]; then gh run download "$run" --repo "$GITHUB_REPOSITORY" -p 'reports-*' -D "$ctx/ci-reports" || true; fi
+          ls -R "$ctx" | head -50
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - name: Herramientas de Verify
+        run: bash .github/scripts/install-tools.sh
+      - name: Instalar OpenCode
+        run: |
+          npm install -g "@opencode/cli@${OPENCODE_VERSION}"
+          opencode --version
+
+      - name: Agente corrector
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          MODEL: ${{ vars.OPENCODE_MODEL }}
+          PR: ${{ steps.pr.outputs.number }}
+        run: |
+          # Sin --auto: lo que no esté permitido en corrector.md se rechaza (en el runner nadie contesta).
+          opencode run --standalone --archived --agent corrector --model "$MODEL" --format json \
+            --title "PR #$PR" \
+            "Trata el encargo de target/pr-context/request.md para el PR #$PR siguiendo «Comentarios del PR» de AGENTS.md. Hilos sin resolver: target/pr-context/threads.json. Estado de CI: target/pr-context/checks.txt e informes en target/pr-context/ci-reports/ si existen. No hagas commit ni push: el workflow verifica y empuja. Escribe en target/pr-threads.json una entrada por hilo de threads.json: {\"thread\": <id del hilo>, \"decision\": \"aplicado\"|\"respondido\"|\"escalado\", \"reply\": <respuesta para ese hilo>}, y en target/pr-reply.md el resumen para el PR: una línea por hilo o encargo con su decisión y motivo." \
+            > target/opencode-run.jsonl
+
+      - name: Canario del harness
+        run: |
+          # verify-quality.ts deja una línea por sesión en target/acdc/harness.log: vivos=[…] faltan=[…].
+          log=target/acdc/harness.log
+          if [[ ! -s "$log" ]]; then echo "::error::El harness no dejó rastro: no cargó."; exit 1; fi
+          tail -1 "$log"
+          if ! tail -1 "$log" | grep -q 'faltan=\[\]'; then echo "::error::Harness incompleto."; exit 1; fi
+
+      - name: Cambios del agente
+        id: changes
+        run: |
+          git status --porcelain
+          files=$(git status --porcelain | awk '{print $NF}' | grep -v '^target/' || true)
+          if [[ -z "$files" ]]; then echo "any=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # Segunda barrera (la primera es el harness): ni la configuración del loop ni la zona de CI.
+          bad=$(printf '%s\n' "$files" | grep -E "$AGENT_FORBIDDEN" || true)
+          if [[ -n "$bad" ]]; then echo "::error::El agente tocó la configuración del loop:"; echo "$bad"; exit 1; fi
+          echo "any=true" >> "$GITHUB_OUTPUT"
+
+      - name: Formato y Verify antes del push
+        if: steps.changes.outputs.any == 'true'
+        run: |
+          # Spotless lo aplica el harness al terminar el turno y el pre-commit en local; aquí, el workflow.
+          bash ./mvnw -q spotless:apply
+          for svc in */; do [[ -f "$svc/pom.xml" && -f "$svc/mvnw" ]] && (cd "$svc" && bash ./mvnw -q spotless:apply); done
+          bash ./verify-quality.sh --pre-push
+
+      - name: Commit y push con la app
+        id: push
+        if: steps.changes.outputs.any == 'true'
+        env:
+          TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+          HEAD: ${{ steps.pr.outputs.head }}
+          PR: ${{ steps.pr.outputs.number }}
+        run: |
+          id=$(GH_TOKEN="$TOKEN" gh api "/users/${SLUG}%5Bbot%5D" --jq .id)
+          git config user.name "${SLUG}[bot]"
+          git config user.email "${id}+${SLUG}[bot]@users.noreply.github.com"
+          git add -A -- . ':!target'
+          git commit -m "fix: trata los comentarios del PR #${PR} (agente corrector)"
+          git push "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:${HEAD}"
+          echo "commit=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Respuestas y resolución por hilo
+        # Solo si todo lo anterior pasó (Verify y push incluidos). El agente propone; el workflow publica.
+        if: success() && hashFiles('target/pr-threads.json') != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          COMMIT: ${{ steps.push.outputs.commit }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          known=$(jq -r '.[].id' target/pr-context/threads.json)
+          jq -c '.[]' target/pr-threads.json | while read -r entry; do
+            thread=$(jq -r '.thread // empty' <<<"$entry")
+            decision=$(jq -r '.decision // empty' <<<"$entry")
+            reply=$(jq -r '.reply // empty' <<<"$entry")
+            # Solo hilos que el workflow le dio: el agente no elige dónde escribir.
+            if ! grep -qxF "$thread" <<<"$known"; then echo "::warning::Hilo desconocido ignorado: $thread"; continue; fi
+            case "$decision" in
+              aplicado)
+                if [[ -z "$COMMIT" ]]; then echo "::warning::'aplicado' sin commit en $thread: no se resuelve"; resolve=false
+                else reply="Aplicado en ${COMMIT}. ${reply}"; resolve=true; fi ;;
+              respondido) resolve=true ;;
+              escalado) reply="@${OWNER} escalado: ${reply}"; resolve=false ;;
+              *) echo "::warning::Decisión desconocida en $thread: $decision"; continue ;;
+            esac
+            gh api graphql -f query='mutation($t:ID!,$b:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$t,body:$b}){comment{id}}}' \
+              -f t="$thread" -f b="$reply" > /dev/null
+            if [[ "$resolve" == "true" ]]; then
+              gh api graphql -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' -f t="$thread" > /dev/null
+            fi
+            echo "$thread: $decision (resuelto=$resolve)"
+          done
+
+      - name: Respuesta en el PR
+        if: always() && steps.pr.outputs.number != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR: ${{ steps.pr.outputs.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OUTCOME: ${{ job.status }}
+        run: |
+          if [[ "$OUTCOME" == "success" && -s target/pr-reply.md ]]; then body=$(cat target/pr-reply.md)
+          elif [[ "$OUTCOME" == "success" ]]; then body="El agente terminó sin cambios ni respuesta."
+          else body="El agente no pudo terminar (sin push). Detalle: $RUN_URL"; fi
+          printf '%s\n\n<sub>[ejecución](%s)</sub>\n' "$body" "$RUN_URL" | gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file -
+
+      - name: Rastro de la sesión
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: opencode-${{ github.run_id }}
+          path: |
+            target/opencode-run.jsonl
+            target/acdc/
+            target/pr-context/request.md
+            target/pr-reply.md
+            target/pr-threads.json
+          include-hidden-files: true
+          if-no-files-found: ignore

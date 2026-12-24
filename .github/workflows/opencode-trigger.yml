@@ -1,0 +1,37 @@
+# Despacha al agente de opencode.yml cuando CodeRabbit publica una revisión (lab S47, paso 10; lección 127).
+# Solo dispara si CodeRabbit publica una revisión (con hilos); un resumen sin comentarios no es un evento.
+# La action de OpenCode rechaza a los bots, así que este workflow hace de puente con workflow_dispatch, que sí se
+# puede lanzar con GITHUB_TOKEN (excepción a la regla de que sus eventos no disparan workflows).
+# Una ejecución por revisión (pull_request_review), no por comentario. Corta forks y rondas ANTES del dispatch.
+# Zona protegida: lo edita una persona.
+name: opencode-trigger
+
+on:
+  pull_request_review:
+    types: [submitted]
+
+permissions: {}
+
+jobs:
+  dispatch:
+    # Login exacto: el sufijo [bot] está reservado a las GitHub Apps y no se puede suplantar.
+    if: github.event.review.user.login == 'coderabbitai[bot]' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write        # gh workflow run
+      pull-requests: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          MAX_ROUNDS: "3"
+          AGENT: ${{ vars.ACDC_AGENT_APP_SLUG }}   # slug de la GitHub App del agente; sus commits son <slug>[bot]
+        run: |
+          fork=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json isCrossRepository --jq .isCrossRepository)
+          if [[ "$fork" == "true" ]]; then echo "PR de un fork: no se lanza el agente."; exit 0; fi
+          n=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json commits \
+                --jq "[.commits[] | select(any(.authors[]; (.login // \"\") | startswith(\"$AGENT\")))] | length")
+          echo "Rondas del agente en el PR #$PR: $n de $MAX_ROUNDS"
+          if (( n >= MAX_ROUNDS )); then echo "Límite de rondas: lo que queda lo decide una persona."; exit 0; fi
+          gh workflow run opencode.yml --repo "$GITHUB_REPOSITORY" --ref "${{ github.event.repository.default_branch }}" -f pr="$PR"

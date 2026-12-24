@@ -23,6 +23,10 @@ Registro del laboratorio "un PR que no se puede fusionar si algo falla" (secció
   persona antes de fusionar.
 - **Merge queue: no disponible** en repositorios personales. Se usa *Require branches to be up to date
   before merging* (paso 7).
+- **CodeRabbit sin revisión automática.** Su plan gratuito para open source no revisa solo los repositorios
+  públicos con menos de 10 estrellas ("manual review required for this OSS repository"). Cada PR se revisa
+  marcando *Trigger review* o con `@coderabbitai review`. `auto_review` queda configurado como pide el lab, y el
+  agente del paso 10 reacciona igual a los comentarios.
 
 ## Paso 1 — Línea base
 
@@ -120,6 +124,12 @@ en compilar, en los tests y en arrancar Testcontainers, que ninguna cache toca.
   Actions las convierte. Hueco para Trivy (Sección 48) entre construir y publicar. Publica con `docker push` **solo en
   `push` a main**, no en `merge_group` (sería código que quizá no llegue a main). `packages: write` solo en este job.
 - En los PR se construyen las cuatro imágenes sin publicar nada (#57).
+- Publicación comprobada tras el merge del #58: los cuatro paquetes en GHCR con la etiqueta
+  `sha-2d46fdc9740cb36984f218b0d9840ce4d377fde8` (el commit de merge del #58), y
+  `docker buildx imagetools inspect … --format '{{ json .Image.Config.Labels }}'` sobre catalog-service devuelve
+  `org.opencontainers.image.revision` con ese mismo SHA y `source` apuntando al repo. De la imagen se llega al commit,
+  y del commit al PR y a sus checks. Pendiente para la Sección 48: `description` y `licenses` salen vacías
+  (`metadata-action` las toma del repo, que no tiene descripción ni licencia).
 
 ## Paso 6 — `acdc-verify`
 
@@ -173,6 +183,110 @@ Gating (*GitHub PR Checks*): **Critical only**, 5 de 6 escaneos (sin licencias),
 - Check de Aikido añadido al ruleset (`integration_id` 898896, la app de Aikido) y `main.json` exportado de nuevo: el
   #63 queda con los dos checks "Required" y el merge bloqueado.
 - Pendiente: la corrección por el agente con `/oc` (paso 10), abriendo la ventana de la zona protegida para `pom.xml`.
+
+## Paso 9 — CodeRabbit
+
+`.coderabbit.yaml` en la raíz (zona protegida en el paso 13). CodeRabbit es un revisor, **no una puerta**: no está en
+el ruleset y `request_changes_workflow: false`. Su papel es lo que no ve ninguna capa determinista.
+
+- Español, perfil `chill`, sin borradores, sin poema ni diagramas de secuencia; `learnings.scope: local` y
+  `code_guidelines` activado (lee AGENTS.md).
+- `path_filters`: fuera `target/`, `graphify-out/`, `session-*.md`, `docs/evidencias/`, diagramas, `openapi.yaml`
+  generado, `archunit_store/`, `it-timings.txt` e imágenes.
+- Seis `path_instructions` sacadas de AGENTS.md: Java en general (no repetir lo que cubren Checkstyle, PMD,
+  SpotBugs, NullAway, Semgrep y ArchUnit), dominio, adaptadores (mappers dedicados, repositorio en bucle, llamadas
+  remotas en transacción o en el hilo de Kafka, reintentos idempotentes), tests, migraciones y `.github/`.
+- Herramientas apagadas por duplicar capas obligatorias con otra configuración (pmd, semgrep, opengrep, gitleaks,
+  trufflehog, osvScanner, trivy, oasdiff) o por ruido en español (languagetool, markdownlint). Siguen actionlint,
+  zizmor, hadolint, shellcheck y yamllint, que ninguna capa cubre aún. `autofix` y `unit_tests` apagados: los
+  comentarios los aplica el agente del paso 10, con Verify.
+- PR #66: *Run configuration* muestra `Layers: Repository YAML` y `Review profile: CHILL`, sin claves inválidas;
+  resumen en español. Único hallazgo (Trivial): el fichero se declara de edición humana pero la protección no
+  existe hasta el paso 13. Correcto y ya previsto.
+- **Un problema que no detecta ninguna capa (PR #67).** Se quita `StockReservationWebMapper` y la conversión pasa a
+  `StockReservationResponse.from(...)`: viola AGENTS.md ("los DTO web NO tienen métodos de conversión"), que estaba
+  marcada "(pendiente: ArchUnit en S17)". Verify y Aikido en verde.
+  - Primera revisión, con la rama sin `.coderabbit.yaml` (salió de main antes del #66): CodeRabbit lee la
+    configuración **de la rama del PR**, así que revisó con la suya por defecto (en inglés, con PMD, sin
+    `path_instructions`). Describió bien el cambio y lo dio por **riesgo 1/5, sin comentarios**.
+  - Tras *Update branch*, `@coderabbitai review` se salta el PR: la revisión incremental solo mira lo nuevo desde
+    `7d95f` (el merge de main, sin código). Hace falta `@coderabbitai full review`.
+  - Con la configuración del repo: **riesgo 2/5**, "su construcción pasa al DTO e incumple la separación
+    arquitectónica exigida". Mismo diff, distinto resultado: el valor está en las `path_instructions`.
+- **Regla nueva:** el hallazgo se hace determinista. `ConventionsTest.boundary_structures_have_no_conversion_methods`:
+  un DTO web (`*Request`/`*Response` de `adapters.in.web`), una entidad JPA o un documento Mongo no declara `from…`,
+  `toDomain`, `toRow`, `toResponse`… Sin `freeze` (main no tiene violaciones). Con el código del #67 falla con
+  exactamente una violación, `StockReservationResponse.from(ProductReservation)`. AGENTS.md cita ya el verificador; la
+  lógica de mapeo dentro de controllers y adaptadores sigue pendiente.
+- **Learning** (respuesta en el #67): esa regla ya la verifica ArchUnit, no hace falta comentarla; que se centre en la
+  lógica de mapeo de controllers y adaptadores. CodeRabbit responde "Learnings added". El ciclo es hallazgo de IA →
+  regla determinista → learning para no duplicarla.
+- **Límite del plan OSS:** cupo de revisiones por hora ("Review limit reached… 41 minutes"). En los pasos 10 y 11
+  CodeRabbit se lanza solo en los PR de diseño o semántica.
+
+## Paso 10 — Agente que trata los comentarios del PR (lección 127)
+
+- **`opencode.yml`** (el agente): `/oc` u `/opencode` de un OWNER, MEMBER o COLLABORATOR (`author_association`), o
+  `workflow_dispatch` con el número del PR. Con el dispatch, `gh pr checkout` antes de la action (si no, trabajaría
+  sobre main) y un `prompt` que remite a «Comentarios del PR» de AGENTS.md; con `/oc` manda el comentario. Java 25,
+  Node 22 e `install-tools.sh` para `--pre-push`. `anomalyco/opencode/github@e78283a2… # v2.6.7`, agente `corrector`,
+  modelo de la variable `OPENCODE_MODEL` (`opencode-go/deepseek-v4.1-flash`, suscripción OpenCode Go; clave en el
+  secreto `OPENCODE_API_KEY`). `concurrency` por PR sin cancelar, 45 min como máximo.
+- **`opencode-trigger.yml`** (el puente): la action rechaza a los bots y no tiene `allowed_bots`, así que este
+  workflow reacciona a `pull_request_review` de `coderabbitai[bot]` (login exacto, no borradores), corta los PR de
+  forks (`isCrossRepository`) y las rondas (3 commits de `opencode-agent` en el PR) y lanza `gh workflow run
+  opencode.yml -f pr=N` con `GITHUB_TOKEN` (`actions: write`): `workflow_dispatch` es la excepción a "los eventos de
+  `GITHUB_TOKEN` no disparan workflows". Una ejecución **por revisión**, no por comentario como en la plantilla de la
+  lección: menos runs, y cada run trata todos los hilos abiertos.
+- **Tokens:** dispatch con `GITHUB_TOKEN`; push del agente con el token de la app `opencode-agent` por OIDC
+  (`id-token: write`), que sí dispara `acdc`. Nunca `use_github_token: true`.
+- **`.opencode/agents/corrector.md`:** gana la última regla que coincide. Shell `deny *` primero y `allow` concretos
+  después (`./mvnw`, `verify-quality.sh --pre-push`, `git add/commit/push/status/diff/log`, `gh pr view/diff/comment`,
+  `graphify`); `webfetch` denegado; edición de la configuración del loop (`verify-quality.sh`, `scripts/`, `.github/`,
+  `.claude/`, `.opencode/`, `opencode.json*`, `.coderabbit.yaml`, `lefthook.yml`, la ventana) denegada al final. El resto
+  de la zona protegida lo bloquea el harness, que respeta la ventana (así el #63 puede tocar `pom.xml`). Sin `ask`;
+  `steps: 40`. Sin `gh pr review` ni `gh pr merge`.
+- **AGENTS.md, «Comentarios del PR»:** una salida por comentario (Aplicar, Responder, Escalar), `--pre-push` en verde
+  antes del push y un comentario final con una línea por hilo.
+- Con el plan OSS de CodeRabbit, la cadena empieza cuando una persona lanza la revisión; desde ahí es automática.
+- **La action no sirve tal cual con la v2 de OpenCode.** `v2.6.7` ya no trae `github/action.yml`; la referencia
+  `latest` (77fc88c, 2026-03-25) sí, pero instala siempre la **última** release y ejecuta `opencode github run`, que la
+  v2 no tiene. Primer `/oc` en el #67: "Can't find 'action.yml'…". Se replican sus pasos en el workflow con
+  `npm install -g opencode-ai@1.15.4` (la versión del harness, `@opencode-ai/plugin` 1.15.4) y `opencode github run`
+  con el mismo contrato de variables (`MODEL`, `AGENT`, `PROMPT`, `MENTIONS`, `SHARE`, `USE_GITHUB_TOKEN`).
+  - `SHARE: "false"`: la action publica la sesión por defecto en repos públicos.
+  - `corrector.md` en el formato de 1.15 (`permission` como mapa, `maxSteps`): la lista `permissions` de la lección
+    es de la v2 y en 1.15 se ignoraría en silencio, dejando al agente sin límites. En 1.15 `edit` no admite rutas: la
+    zona protegida la bloquea el harness.
+- **Primera ejecución con 1.15.4 (#67, commit `73bc49e` de `opencode-agent[bot]`):** el loop funcionó (push por
+  OIDC, `acdc` relanzado, diff final idéntico a main, el comentario del agente no lo relanza), pero **sin barreras**:
+  el agente ejecutó `ls`, `cat`, `sed`, `rm`, `env | grep`, `git checkout --` y `--fast`, que `"*": deny` debía
+  bloquear, y el harness no cargó (sus plugins son de la API V2: `.opencode/lib/acdc.ts`). No tocó nada sensible
+  porque el modelo se portó bien, no porque algo se lo impidiera.
+- **Rediseño para OpenCode v2** (la action se retiró a propósito en la 2.2.0 y no hay sustituto oficial):
+  - `opencode run --standalone --archived --agent corrector --format json` con `@opencode/cli@2.3.0`, la versión
+    del harness, **sin `--auto`**; `corrector.md` en el formato v2 (`permissions`, `shell`, `subagent`, `steps`).
+  - El agente **no tiene credenciales de GitHub** (`persist-credentials: false`, sin token en su entorno, sin
+    `git commit/push` ni `gh`): solo edita y escribe `target/pr-reply.md`.
+  - El workflow prepara el contexto en `target/pr-context/` (petición, hilos sin resolver por GraphQL, checks,
+    informes del último `acdc` en rojo) sin interpolar texto de comentarios en comandos; después comprueba el
+    **canario** (`target/acdc/harness.log` con `faltan=[]`), rechaza cambios en la configuración del loop, aplica
+    Spotless, ejecuta `--pre-push` y, solo en verde, hace commit y push con el token de una **GitHub App propia**
+    (`actions/create-github-app-token`; contents, pull requests e issues, **sin workflows**).
+  - Se niega a trabajar en forks, en la rama principal y en PR que tocan la configuración del loop: el agente lee
+    `.opencode/` y AGENTS.md de la rama del PR.
+  - `/oc` solo de la dueña del repo, comparada por `user.id`.
+  - **Respuestas por hilo**, como en la lección: el agente deja `target/pr-threads.json` (hilo, decisión, respuesta)
+    y el workflow responde en cada hilo (`addPullRequestReviewThreadReply`) y resuelve (`resolveReviewThread`) los
+    aplicados con commit y los respondidos; los escalados quedan abiertos con una mención. Solo hilos que el workflow
+    le pasó en `threads.json`; sin esto, la ronda siguiente volvía a ver los mismos hilos abiertos.
+  - Patrón tomado de un PR ajeno (ai-driven-dev/framework#1129), revisado sin instrucciones sospechosas.
+- **Sin comentarios no hay trigger.** En el #67, con el learning, CodeRabbit menciona la objeción en el resumen pero
+  no abre hilos ni publica una revisión: no hay `pull_request_review` y `opencode-trigger` no arranca. El rojo de
+  `acdc-verify` sin comentarios no lanza al agente; haría falta otro disparador (`workflow_run` de `acdc`), fuera de
+  la lección.
+- Pendiente para el paso 13: `.opencode/` y `opencode.json*` a CODEOWNERS (la action no documenta restaurarlos desde
+  la base) y comprobar el autor real de los commits de la app para el conteo de rondas.
 
 ## Reparto de patas (desvío tras el paso 4)
 
