@@ -30,8 +30,11 @@ concurrency:
 
 env:
   OPENCODE_VERSION: "2.3.0"
-  # Configuración del loop: si el PR la toca, el agente no trabaja (la decide una persona).
-  LOOP_CONFIG: '^(\.github/|\.opencode/|\.claude/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$|verify-quality\.sh$|scripts/|lefthook\.yml$|\.coderabbit\.yaml$|\.acdc/protected-window\.txt$)'
+  # Configuración del loop: si el PR la toca, el agente no trabaja (la decide una persona). La ventana de la zona
+  # protegida no está aquí: abrirla en el PR es justo cómo una persona autoriza al agente (p. ej. pom.xml en el #63).
+  LOOP_CONFIG: '^(\.github/|\.opencode/|\.claude/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$|verify-quality\.sh$|scripts/|lefthook\.yml$|\.coderabbit\.yaml$)'
+  # Lo que el agente nunca cambia: la configuración del loop y la propia ventana.
+  AGENT_FORBIDDEN: '^(\.github/|\.opencode/|\.claude/|opencode\.jsonc?$|AGENTS\.md$|CLAUDE\.md$|verify-quality\.sh$|scripts/|lefthook\.yml$|\.coderabbit\.yaml$|\.acdc/protected-window\.txt$)'
 
 jobs:
   opencode:
@@ -154,7 +157,7 @@ jobs:
           files=$(git status --porcelain | awk '{print $NF}' | grep -v '^target/' || true)
           if [[ -z "$files" ]]; then echo "any=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           # Segunda barrera (la primera es el harness): ni la configuración del loop ni la zona de CI.
-          bad=$(printf '%s\n' "$files" | grep -E "$LOOP_CONFIG" || true)
+          bad=$(printf '%s\n' "$files" | grep -E "$AGENT_FORBIDDEN" || true)
           if [[ -n "$bad" ]]; then echo "::error::El agente tocó la configuración del loop:"; echo "$bad"; exit 1; fi
           echo "any=true" >> "$GITHUB_OUTPUT"
 
