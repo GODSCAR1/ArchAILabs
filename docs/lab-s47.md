@@ -249,6 +249,19 @@ el ruleset y `request_changes_workflow: false`. Su papel es lo que no ve ninguna
 - **AGENTS.md, «Comentarios del PR»:** una salida por comentario (Aplicar, Responder, Escalar), `--pre-push` en verde
   antes del push y un comentario final con una línea por hilo.
 - Con el plan OSS de CodeRabbit, la cadena empieza cuando una persona lanza la revisión; desde ahí es automática.
+- **La action no sirve tal cual con la v2 de OpenCode.** `v2.6.7` ya no trae `github/action.yml`; la referencia
+  `latest` (77fc88c, 2026-03-25) sí, pero instala siempre la **última** release y ejecuta `opencode github run`, que la
+  v2 no tiene. Primer `/oc` en el #67: "Can't find 'action.yml'…". Se replican sus pasos en el workflow con
+  `npm install -g opencode-ai@1.15.4` (la versión del harness, `@opencode-ai/plugin` 1.15.4) y `opencode github run`
+  con el mismo contrato de variables (`MODEL`, `AGENT`, `PROMPT`, `MENTIONS`, `SHARE`, `USE_GITHUB_TOKEN`).
+  - `SHARE: "false"`: la action publica la sesión por defecto en repos públicos.
+  - `corrector.md` en el formato de 1.15 (`permission` como mapa, `maxSteps`): la lista `permissions` de la lección
+    es de la v2 y en 1.15 se ignoraría en silencio, dejando al agente sin límites. En 1.15 `edit` no admite rutas: la
+    zona protegida la bloquea el harness.
+- **Sin comentarios no hay trigger.** En el #67, con el learning, CodeRabbit menciona la objeción en el resumen pero
+  no abre hilos ni publica una revisión: no hay `pull_request_review` y `opencode-trigger` no arranca. El rojo de
+  `acdc-verify` sin comentarios no lanza al agente; haría falta otro disparador (`workflow_run` de `acdc`), fuera de
+  la lección.
 - Pendiente para el paso 13: `.opencode/` y `opencode.json*` a CODEOWNERS (la action no documenta restaurarlos desde
   la base) y comprobar el autor real de los commits de la app para el conteo de rondas.
 
