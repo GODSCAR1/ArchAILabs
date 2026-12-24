@@ -181,7 +181,7 @@ jobs:
           id=$(GH_TOKEN="$TOKEN" gh api "/users/${SLUG}%5Bbot%5D" --jq .id)
           git config user.name "${SLUG}[bot]"
           git config user.email "${id}+${SLUG}[bot]@users.noreply.github.com"
-          git add -A -- . ':!target'
+          git add -A   # target/ ya está en .gitignore; excluirlo con ':!target' hace fallar a git add
           git commit -m "fix: trata los comentarios del PR #${PR} (agente corrector)"
           git push "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:${HEAD}"
           echo "commit=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
