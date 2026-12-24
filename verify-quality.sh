@@ -4,7 +4,7 @@ set -euo pipefail
 # Lab S47: --service limita la ejecución a un servicio (ordering-service es la raíz; el resto, su carpeta)
 # más las comprobaciones compartidas del repositorio. Es lo que ejecuta cada pata de la matrix de CI.
 # Sin --service, todo, como siempre: el inner loop y CI ejecutan el mismo script.
-ACDC_USAGE="uso: verify-quality.sh --fast | --pre-push | --full [--service ordering-service|<carpeta de un servicio>] [--part main|pit|tests:K/N|coverage:N]"
+ACDC_USAGE="uso: verify-quality.sh --fast | --pre-push | --full [--service ordering-service|<carpeta de un servicio>] [--part main|pit|tests:K/N|coverage:N|schema-compat]"
 ACDC_ORIG_ARGS=("$@")
 ACDC_MODE=--fast
 ACDC_SERVICE=""
@@ -36,6 +36,7 @@ esac
 #   tests:K/N   ordering-service: el trozo K de N de sus IT (scripts/it-shards.py). El trozo 1 lleva
 #               además las comprobaciones estáticas, las capas 1 y 2, los unitarios y los contratos
 #   coverage:N  ordering-service: junta el jacoco.exec de los N trozos y aplica el umbral de identity
+#   schema-compat  ordering-service: tests de persistencia de la rama base con las migraciones de la rama
 # Sin --part, la pata completa, como siempre (inner loop, homelab y servicios pequeños).
 ACDC_SHARD=""
 ACDC_SHARD_N=""
@@ -45,6 +46,8 @@ if [[ -n "$ACDC_PART" ]]; then
     || { echo "AC/DC: --part solo vale con --full y --service." >&2; exit 64; }
   case "$ACDC_PART" in
     main|pit) ;;
+    schema-compat)
+      [[ "$ACDC_SERVICE" == . ]] || { echo "AC/DC: --part schema-compat solo existe para ordering-service." >&2; exit 64; } ;;
     tests:[1-9]*/[1-9]*|coverage:[1-9]*)
       [[ "$ACDC_SERVICE" == . ]] || { echo "AC/DC: --part $ACDC_PART solo existe para ordering-service." >&2; exit 64; }
       if [[ "$ACDC_PART" == tests:* ]]; then
@@ -143,6 +146,12 @@ section "Specs"
 openspec validate --all --strict --no-interactive
 openspec validate --archived --no-interactive
 bash scripts/spec-trace.sh
+# Lab S47: openspec/specs/ solo cambia al archivar en la misma rama el change que lo justifica (antes, job de CI).
+if git rev-parse -q --verify "${ACDC_BASE_REF:-origin/main}" >/dev/null; then
+  bash scripts/spec-guard.sh "${ACDC_BASE_REF:-origin/main}"
+else
+  echo "  (sin ${ACDC_BASE_REF:-origin/main}: spec-guard no se comprueba)"
+fi
 section "Configuración JPA (ADR docs/decisiones/listado-de-pedidos.md)"
 if ! out_of_scope .; then
 # Segunda capa: no depende de que el guard de la zona protegida haya funcionado (lab S08, prueba 4).
@@ -421,6 +430,10 @@ case "${1:---fast}" in
         NEEDS_PAYMENTS_JAR=$("$SHARD_PY" scripts/it-shards.py "$ACDC_SHARD" "$ACDC_SHARD_N" --payments-jar)
         echo "  trozo $ACDC_SHARD/$ACDC_SHARD_N: $(tr ',' '\n' <<<"$ACDC_SHARD_LIST" | grep -c .) clases de IT$( (( ACDC_SHARD == 1 )) && echo ' + unitarios')"
         FULL_ARGS+=(-Dit.test="$ACDC_SHARD_LIST" -Dfailsafe.failIfNoSpecifiedTests=false)
+        # Lab S47: el análisis estático (SpotBugs, PMD, Checkstyle) ya lo hace la sección de la capa 1 del trozo 1
+        # sobre el mismo commit. Repetirlo en cada trozo no añade nada y multiplica las peticiones a Maven Central
+        # (PMD resuelve el site descriptor del parent en cada ejecución: con 11 patas a la vez, HTTP 429).
+        FULL_ARGS+=(-Dspotbugs.skip=true -Dpmd.skip=true -Dcpd.skip=true -Dcheckstyle.skip=true)
         (( ACDC_SHARD == 1 )) || FULL_ARGS+=(-Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false)
       else
         FULL_ARGS+=("$COVERAGE_GATE")
@@ -458,6 +471,12 @@ MATRIX_RUN=$(grep -o 'tests="[0-9]*"' "$MATRIX_REPORT" 2>/dev/null | head -1 | t
   || { echo "AC/DC: SecurityMatrixIT no se ejecutó completo (${MATRIX_RUN:-0} casos, mínimo 90). No la excluyas ni la recortes." >&2; exit 1; }
 fi
 fi
+fi
+section "Compatibilidad del esquema con la rama base (lab S16, expandir-contraer)"
+if [[ "$ACDC_PART" == schema-compat ]]; then
+  bash scripts/schema-compat.sh "${ACDC_BASE_REF:-origin/main}"
+else
+  echo "  (en CI, pata propia cuando el PR toca migraciones; en local: --full --service ordering-service --part schema-compat)"
 fi
 section "Servicios: pipeline completo de cada uno (lab S23, ADR 0017)"
 # Un servicio es cualquier carpeta de primer nivel con pom.xml y mvnw: se descubren solos, así que un
