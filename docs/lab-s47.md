@@ -23,6 +23,10 @@ Registro del laboratorio "un PR que no se puede fusionar si algo falla" (secció
   persona antes de fusionar.
 - **Merge queue: no disponible** en repositorios personales. Se usa *Require branches to be up to date
   before merging* (paso 7).
+- **CodeRabbit sin revisión automática.** Su plan gratuito para open source no revisa solo los repositorios
+  públicos con menos de 10 estrellas ("manual review required for this OSS repository"). Cada PR se revisa
+  marcando *Trigger review* o con `@coderabbitai review`. `auto_review` queda configurado como pide el lab, y el
+  agente del paso 10 reacciona igual a los comentarios.
 
 ## Paso 1 — Línea base
 
@@ -179,6 +183,26 @@ Gating (*GitHub PR Checks*): **Critical only**, 5 de 6 escaneos (sin licencias),
 - Check de Aikido añadido al ruleset (`integration_id` 898896, la app de Aikido) y `main.json` exportado de nuevo: el
   #63 queda con los dos checks "Required" y el merge bloqueado.
 - Pendiente: la corrección por el agente con `/oc` (paso 10), abriendo la ventana de la zona protegida para `pom.xml`.
+
+## Paso 9 — CodeRabbit
+
+`.coderabbit.yaml` en la raíz (zona protegida en el paso 13). CodeRabbit es un revisor, **no una puerta**: no está en
+el ruleset y `request_changes_workflow: false`. Su papel es lo que no ve ninguna capa determinista.
+
+- Español, perfil `chill`, sin borradores, sin poema ni diagramas de secuencia; `learnings.scope: local` y
+  `code_guidelines` activado (lee AGENTS.md).
+- `path_filters`: fuera `target/`, `graphify-out/`, `session-*.md`, `docs/evidencias/`, diagramas, `openapi.yaml`
+  generado, `archunit_store/`, `it-timings.txt` e imágenes.
+- Seis `path_instructions` sacadas de AGENTS.md: Java en general (no repetir lo que cubren Checkstyle, PMD,
+  SpotBugs, NullAway, Semgrep y ArchUnit), dominio, adaptadores (mappers dedicados, repositorio en bucle, llamadas
+  remotas en transacción o en el hilo de Kafka, reintentos idempotentes), tests, migraciones y `.github/`.
+- Herramientas apagadas por duplicar capas obligatorias con otra configuración (pmd, semgrep, opengrep, gitleaks,
+  trufflehog, osvScanner, trivy, oasdiff) o por ruido en español (languagetool, markdownlint). Siguen actionlint,
+  zizmor, hadolint, shellcheck y yamllint, que ninguna capa cubre aún. `autofix` y `unit_tests` apagados: los
+  comentarios los aplica el agente del paso 10, con Verify.
+- PR #66: *Run configuration* muestra `Layers: Repository YAML` y `Review profile: CHILL`, sin claves inválidas;
+  resumen en español. Único hallazgo (Trivial): el fichero se declara de edición humana pero la protección no
+  existe hasta el paso 13. Correcto y ya previsto.
 
 ## Reparto de patas (desvío tras el paso 4)
 
