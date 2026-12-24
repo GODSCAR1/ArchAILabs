@@ -27,6 +27,6 @@ public class StockReservationController {
       @PathVariable UUID id, @Valid @RequestBody StockReservationRequest request) {
     ProductReservation reservation = reserveProductStockUseCase.reserve(id, request.units());
     return ResponseEntity.status(HttpStatus.CREATED)
-        .body(StockReservationResponse.from(reservation));
+        .body(StockReservationWebMapper.toResponse(reservation));
   }
 }
