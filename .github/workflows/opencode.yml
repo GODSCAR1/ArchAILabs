@@ -63,16 +63,24 @@ jobs:
           node-version: "22"
       - name: Herramientas de Verify (para --pre-push)
         run: bash .github/scripts/install-tools.sh
+      # La action anomalyco/opencode/github instala SIEMPRE la última release y ejecuta `opencode github run`, que la
+      # v2 ya no tiene. Se replican sus pasos con OpenCode fijado a la versión del harness (@opencode-ai/plugin 1.15.4
+      # en .opencode/package.json), con el mismo contrato de variables que su action.yml (ref 77fc88c, 2026-03-25).
+      - name: Instalar OpenCode 1.15.4
+        run: |
+          npm install -g opencode-ai@1.15.4
+          opencode --version
       - name: OpenCode
-        uses: anomalyco/opencode/github@e78283a2217c8c7501c5b45a4687ab1781f8e8c2 # v2.6.7
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-        with:
-          model: ${{ vars.OPENCODE_MODEL }}
-          agent: corrector
-          mentions: "/oc,/opencode"
+          MODEL: ${{ vars.OPENCODE_MODEL }}
+          AGENT: corrector
+          MENTIONS: "/oc,/opencode"
+          SHARE: "false"              # por defecto true en repos públicos: publicaría la sesión con el código
+          USE_GITHUB_TOKEN: "false"   # OIDC: el push sale con opencode-agent y dispara acdc
           # Solo con el dispatch (no hay comentario del que sacar el encargo); con /oc manda el comentario.
-          prompt: >-
+          PROMPT: >-
             ${{ github.event_name == 'workflow_dispatch' && format('Trata los comentarios sin resolver de CodeRabbit
             en el PR #{0} siguiendo la sección «Comentarios del PR» de AGENTS.md. Si acdc-verify está en rojo, corrige
             también la causa con sus informes.', inputs.pr) || '' }}
+        run: opencode github run

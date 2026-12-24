@@ -1,87 +1,31 @@
 ---
 description: Trata los comentarios sin resolver de un PR según la sección «Comentarios del PR» de AGENTS.md. Lo usa .github/workflows/opencode.yml (lab S47, paso 10).
 mode: primary
-steps: 40
-permissions:
-  # Gana la ÚLTIMA regla que coincide: shell denegado entero primero y los allow concretos después;
-  # la edición de la configuración del loop, denegada al final. Sin reglas ask: en el runner nadie contesta.
-  - action: shell
-    resource: "*"
-    effect: deny
-  - action: shell
-    resource: "./mvnw *"
-    effect: allow
-  - action: shell
-    resource: "bash ./mvnw *"
-    effect: allow
-  - action: shell
-    resource: "./verify-quality.sh --pre-push*"
-    effect: allow
-  - action: shell
-    resource: "bash ./verify-quality.sh --pre-push*"
-    effect: allow
-  - action: shell
-    resource: "git status*"
-    effect: allow
-  - action: shell
-    resource: "git diff*"
-    effect: allow
-  - action: shell
-    resource: "git log*"
-    effect: allow
-  - action: shell
-    resource: "git add *"
-    effect: allow
-  - action: shell
-    resource: "git commit *"
-    effect: allow
-  - action: shell
-    resource: "git push*"
-    effect: allow
-  - action: shell
-    resource: "gh pr view *"
-    effect: allow
-  - action: shell
-    resource: "gh pr diff *"
-    effect: allow
-  - action: shell
-    resource: "gh pr comment *"
-    effect: allow
-  - action: shell
-    resource: "graphify *"
-    effect: allow
-  - action: webfetch
-    resource: "*"
-    effect: deny
-  # Configuración del loop y del propio agente. El resto de la zona protegida lo bloquea el harness
-  # (plugin verify-quality.ts), que respeta la ventana de .acdc/protected-window.txt.
-  - action: edit
-    resource: "**/verify-quality.sh"
-    effect: deny
-  - action: edit
-    resource: "**/scripts/**"
-    effect: deny
-  - action: edit
-    resource: "**/.github/**"
-    effect: deny
-  - action: edit
-    resource: "**/.claude/**"
-    effect: deny
-  - action: edit
-    resource: "**/.opencode/**"
-    effect: deny
-  - action: edit
-    resource: "**/opencode.json*"
-    effect: deny
-  - action: edit
-    resource: "**/.coderabbit.yaml"
-    effect: deny
-  - action: edit
-    resource: "**/lefthook.yml"
-    effect: deny
-  - action: edit
-    resource: "**/.acdc/protected-window.txt"
-    effect: deny
+# Formato de OpenCode 1.15 (la versión que ejecuta CI y la del harness): `permission` como mapa y `maxSteps`.
+# La lista `permissions` de la lección 127 es de la v2; con 1.15 se ignoraría en silencio y el agente quedaría sin
+# límites. En 1.15 `edit` no admite rutas: la zona protegida la bloquea el harness (plugin verify-quality.ts),
+# que además respeta la ventana de .acdc/protected-window.txt.
+maxSteps: 40
+permission:
+  edit: allow
+  webfetch: deny
+  # Sin "ask": en el runner nadie contesta. "*" denegado primero y los allow concretos después.
+  bash:
+    "*": deny
+    "./mvnw *": allow
+    "bash ./mvnw *": allow
+    "./verify-quality.sh --pre-push*": allow
+    "bash ./verify-quality.sh --pre-push*": allow
+    "git status*": allow
+    "git diff*": allow
+    "git log*": allow
+    "git add *": allow
+    "git commit *": allow
+    "git push*": allow
+    "gh pr view *": allow
+    "gh pr diff *": allow
+    "gh pr comment *": allow
+    "graphify *": allow
 ---
 
 Trata los comentarios sin resolver del PR según la sección «Comentarios del PR» de AGENTS.md: una salida por
