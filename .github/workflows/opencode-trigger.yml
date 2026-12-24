@@ -26,6 +26,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           MAX_ROUNDS: "3"
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           AGENT: ${{ vars.ACDC_AGENT_APP_SLUG }}   # slug de la GitHub App del agente; sus commits son <slug>[bot]
         run: |
           fork=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json isCrossRepository --jq .isCrossRepository)
@@ -34,4 +35,4 @@ jobs:
                 --jq "[.commits[] | select(any(.authors[]; (.login // \"\") | startswith(\"$AGENT\")))] | length")
           echo "Rondas del agente en el PR #$PR: $n de $MAX_ROUNDS"
           if (( n >= MAX_ROUNDS )); then echo "Límite de rondas: lo que queda lo decide una persona."; exit 0; fi
-          gh workflow run opencode.yml --repo "$GITHUB_REPOSITORY" --ref "${{ github.event.repository.default_branch }}" -f pr="$PR"
+          gh workflow run opencode.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH" -f pr="$PR"

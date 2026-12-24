@@ -1,3 +1,14 @@
 # Las specs aprobadas y el historial de changes solo cambian con revisión del responsable.
 /openspec/specs/            @GODSCAR1
 /openspec/changes/archive/  @GODSCAR1
+
+# Lab S47 paso 13: la configuración del outer loop la revisa su responsable. En un repo con un único usuario el
+# ruleset no exige la aprobación de CODEOWNERS (GitHub no deja aprobar el PR propio): aquí avisa y documenta.
+/.github/                   @GODSCAR1
+/.coderabbit.yaml           @GODSCAR1
+/verify-quality.sh          @GODSCAR1
+**/Dockerfile               @GODSCAR1
+# Lección 127: OpenCode no restaura su configuración desde la rama base; el agente la lee de la rama del PR.
+/.opencode/                 @GODSCAR1
+/opencode.json              @GODSCAR1
+/AGENTS.md                  @GODSCAR1

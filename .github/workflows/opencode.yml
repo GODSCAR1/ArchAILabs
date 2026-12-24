@@ -64,11 +64,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           read -r fork head sha < <(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" \
             --json isCrossRepository,headRefName,headRefOid --jq '"\(.isCrossRepository) \(.headRefName) \(.headRefOid)"')
           if [[ "$fork" == "true" ]]; then echo "::error::PR de un fork: el agente no trabaja en él."; exit 1; fi
-          if [[ "$head" == "${{ github.event.repository.default_branch }}" ]]; then echo "::error::La rama del PR es la principal."; exit 1; fi
+          if [[ "$head" == "$DEFAULT_BRANCH" ]]; then echo "::error::La rama del PR es la principal."; exit 1; fi
           touched=$(gh pr diff "$PR" --repo "$GITHUB_REPOSITORY" --name-only | grep -E "$LOOP_CONFIG" || true)
           if [[ -n "$touched" ]]; then
             echo "::error::El PR toca la configuración del loop; la decide una persona:"; echo "$touched"; exit 1
@@ -218,7 +219,10 @@ jobs:
                 if [[ -z "$COMMIT" ]]; then echo "::warning::'aplicado' sin commit en $thread: no se resuelve"; resolve=false
                 else reply="Aplicado en ${COMMIT}. ${reply}"; resolve=true; fi ;;
               respondido) resolve=true ;;
-              escalado) reply="@${OWNER} escalado: ${reply}"; resolve=false ;;
+              escalado)
+                # La mención, una vez: el agente suele incluirla en su respuesta (#85 la llevaba dos veces).
+                [[ "$reply" == *"@${OWNER}"* ]] || reply="@${OWNER} ${reply}"
+                reply="Escalado: ${reply}"; resolve=false ;;
               *) echo "::warning::Decisión desconocida en $thread: $decision"; continue ;;
             esac
             gh api graphql -f query='mutation($t:ID!,$b:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$t,body:$b}){comment{id}}}' \
