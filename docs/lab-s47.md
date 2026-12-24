@@ -203,6 +203,26 @@ el ruleset y `request_changes_workflow: false`. Su papel es lo que no ve ninguna
 - PR #66: *Run configuration* muestra `Layers: Repository YAML` y `Review profile: CHILL`, sin claves inválidas;
   resumen en español. Único hallazgo (Trivial): el fichero se declara de edición humana pero la protección no
   existe hasta el paso 13. Correcto y ya previsto.
+- **Un problema que no detecta ninguna capa (PR #67).** Se quita `StockReservationWebMapper` y la conversión pasa a
+  `StockReservationResponse.from(...)`: viola AGENTS.md ("los DTO web NO tienen métodos de conversión"), que estaba
+  marcada "(pendiente: ArchUnit en S17)". Verify y Aikido en verde.
+  - Primera revisión, con la rama sin `.coderabbit.yaml` (salió de main antes del #66): CodeRabbit lee la
+    configuración **de la rama del PR**, así que revisó con la suya por defecto (en inglés, con PMD, sin
+    `path_instructions`). Describió bien el cambio y lo dio por **riesgo 1/5, sin comentarios**.
+  - Tras *Update branch*, `@coderabbitai review` se salta el PR: la revisión incremental solo mira lo nuevo desde
+    `7d95f` (el merge de main, sin código). Hace falta `@coderabbitai full review`.
+  - Con la configuración del repo: **riesgo 2/5**, "su construcción pasa al DTO e incumple la separación
+    arquitectónica exigida". Mismo diff, distinto resultado: el valor está en las `path_instructions`.
+- **Regla nueva:** el hallazgo se hace determinista. `ConventionsTest.boundary_structures_have_no_conversion_methods`:
+  un DTO web (`*Request`/`*Response` de `adapters.in.web`), una entidad JPA o un documento Mongo no declara `from…`,
+  `toDomain`, `toRow`, `toResponse`… Sin `freeze` (main no tiene violaciones). Con el código del #67 falla con
+  exactamente una violación, `StockReservationResponse.from(ProductReservation)`. AGENTS.md cita ya el verificador; la
+  lógica de mapeo dentro de controllers y adaptadores sigue pendiente.
+- **Learning** (respuesta en el #67): esa regla ya la verifica ArchUnit, no hace falta comentarla; que se centre en la
+  lógica de mapeo de controllers y adaptadores. CodeRabbit responde "Learnings added". El ciclo es hallazgo de IA →
+  regla determinista → learning para no duplicarla.
+- **Límite del plan OSS:** cupo de revisiones por hora ("Review limit reached… 41 minutes"). En los pasos 10 y 11
+  CodeRabbit se lanza solo en los PR de diseño o semántica.
 
 ## Reparto de patas (desvío tras el paso 4)
 

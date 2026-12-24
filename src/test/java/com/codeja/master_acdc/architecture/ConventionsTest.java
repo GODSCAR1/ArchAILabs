@@ -8,6 +8,7 @@ import static com.tngtech.archunit.core.domain.properties.HasOwner.Predicates.Wi
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noMethods;
 import static com.tngtech.archunit.library.freeze.FreezingArchRule.freeze;
 
 import com.tngtech.archunit.base.DescribedPredicate;
@@ -42,6 +43,21 @@ class ConventionsTest {
 
   static final DescribedPredicate<JavaClass> ANONYMOUS_CLASSES =
       DescribedPredicate.describe("anonymous classes", JavaClass::isAnonymousClass);
+
+  static final String CONVERSION_METHODS =
+      "from|from[A-Z].*|to(Domain|Row|Response|Entity|Document|Model|Command|Criteria)";
+
+  /** Estructuras de una frontera: DTO web, entidad JPA y documento Mongo (lab S47, paso 9). */
+  static final DescribedPredicate<JavaClass> BOUNDARY_STRUCTURES =
+      DescribedPredicate.describe(
+          "web DTOs (*Request/*Response of adapters.in.web), JPA entities and Mongo documents",
+          type ->
+              (type.getPackageName().contains(".infrastructure.adapters.in.web")
+                      && (type.getSimpleName().endsWith("Request")
+                          || type.getSimpleName().endsWith("Response")))
+                  || type.isAnnotatedWith("jakarta.persistence.Entity")
+                  || type.isAnnotatedWith(
+                      "org.springframework.data.mongodb.core.mapping.Document"));
 
   // ---------- Eventos ----------
 
@@ -105,6 +121,21 @@ class ConventionsTest {
               + " infrastructure/config: así el núcleo se prueba sin Spring");
 
   // ---------- Reglas propias (fugas reales del ADR 0012) ----------
+
+  @ArchTest
+  static final ArchRule boundary_structures_have_no_conversion_methods =
+      noMethods()
+          .that()
+          .areDeclaredInClassesThat(BOUNDARY_STRUCTURES)
+          .should()
+          .haveNameMatching(CONVERSION_METHODS)
+          .because(
+              "la conversión entre capas vive en un mapper dedicado de infraestructura"
+                  + " (<Agregado><Tecnología>Mapper, <Agregado>PersistenceMapper,"
+                  + " <Agregado>MongoMapper): clase final, sin estado, con métodos estáticos y"
+                  + " test unitario; los DTO web, las entidades y los documentos no se convierten"
+                  + " solos (AGENTS.md, Arquitectura; regla nacida de una revisión de CodeRabbit"
+                  + " en el lab S47)");
 
   @ArchTest
   static final ArchRule aggregates_are_created_only_through_their_factories =

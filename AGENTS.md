@@ -65,7 +65,7 @@ Las reglas marcadas "(pendiente: … Sxx)" aún NO tienen verificador automátic
 - Los beans se ensamblan en `infrastructure/config/` con `@Bean`. Sin lógica de negocio en métodos `@Bean`.
 - NUNCA `ApplicationContext.getBean()` ni campos estáticos para acceder a beans fuera de `infrastructure/config/`. (verificador: `ArchitectureTest.no_application_context_get_bean_outside_config`)
 - La conversión entre capas vive en mappers dedicados de infraestructura: `adapters/in/<tecnología>/<Agregado><Tecnología>Mapper` (petición → criterio/comando de aplicación; resultado → DTO de respuesta), `adapters/out/persistence/<Agregado>PersistenceMapper` (entidad JPA ↔ modelo de dominio o fila de lectura) y `adapters/out/mongo/<Agregado>MongoMapper` (documento ↔ modelo de dominio). Clases `final`, sin estado, con métodos estáticos y test unitario. Motivo: el código generado reparte la conversión entre entidades, DTO y adaptadores; un único sitio por frontera la hace revisable y testeable. (pendiente: ArchUnit en S17)
-- Las entidades JPA y los DTO web NO tienen métodos de conversión (`from`, `toDomain`, `toRow`…), ni los controllers ni los adaptadores contienen la lógica de mapeo. `domain` y `application` nunca conocen los mappers. (pendiente: ArchUnit en S17)
+- Las entidades JPA, los documentos Mongo y los DTO web NO tienen métodos de conversión (`from`, `toDomain`, `toRow`…), ni los controllers ni los adaptadores contienen la lógica de mapeo. `domain` y `application` nunca conocen los mappers. (verificador: `ConventionsTest.boundary_structures_have_no_conversion_methods` para entidades, documentos y DTO web; la lógica de mapeo en controllers y adaptadores sigue pendiente)
 - Sin librerías de mapeo (MapStruct y similares): una dependencia nueva es decisión de una persona. (pendiente: ArchUnit en S17)
 - Lee el `package-info.java` de un paquete antes de añadir clases en él.
 
@@ -93,6 +93,7 @@ Cada línea es el nombre del test que falla. Fuente: ADR `docs/adr/0012-arquitec
 - `inbound_adapters_never_receive_aggregates`: `adapters/in` nunca depende de un agregado; usa el resultado de aplicación.
 - `output_ports_do_not_expose_transactions`: ningún puerto de salida se llama `*Transaction*` ni usa tipos de transacción o JDBC.
 - `config_does_not_implement_ports_with_anonymous_classes`: un puerto se implementa en un adaptador con nombre, no en una clase anónima de un `@Bean`.
+- `boundary_structures_have_no_conversion_methods` (lab S47): un DTO web (`*Request`/`*Response` de `adapters.in.web`), una entidad JPA o un documento Mongo no declara `from…`, `toDomain`, `toRow`, `toResponse`…: la conversión va en su mapper dedicado.
 - La deuda de los módulos sin migrar está congelada (`freeze`). Una violación nueva rompe el build aunque la regla esté congelada. Al corregir una congelada, desaparece sola de la línea base: nunca la regeneres para meter una nueva.
 
 ## Código y tests
