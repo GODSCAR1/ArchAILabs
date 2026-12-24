@@ -69,6 +69,13 @@
   </properties>
 
   <dependencies>
+    <!-- Lab S47 paso 8: dependencia con CVE crítico a propósito (CVE-2022-42889, "Text4Shell", corregido en 1.10.0)
+         para comprobar que el check de Aikido bloquea el PR. No se fusiona así: la corrige el agente. -->
+    <dependency>
+      <groupId>org.apache.commons</groupId>
+      <artifactId>commons-text</artifactId>
+      <version>1.9</version>
+    </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-webmvc</artifactId>
