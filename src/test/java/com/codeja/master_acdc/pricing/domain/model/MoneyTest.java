@@ -2,7 +2,9 @@ package com.codeja.master_acdc.pricing.domain.model;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.math.BigDecimal;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -17,5 +19,13 @@ class MoneyTest {
     assertThat(Money.of(raw).amount())
         .as("regla: redondeo a 2 decimales HALF_EVEN; %s debe quedar en %s", raw, expected)
         .isEqualByComparingTo(expected);
+  }
+
+  @Test
+  @DisplayName("Multiplicar un importe redondea el resultado a 2 decimales")
+  void should_round_product_to_two_decimals_when_amount_is_multiplied() {
+    assertThat(Money.of("10.00").times(new BigDecimal("0.3333")).amount())
+        .as("regla: el producto se redondea a 2 decimales HALF_EVEN; 10,00 × 0,3333 = 3,333 → 3,33")
+        .isEqualByComparingTo("3.33");
   }
 }
