@@ -30,7 +30,7 @@ public final class OrderPricing {
 
   public BigDecimal total(PricingOrder order, @Nullable Coupon coupon) {
     Money taxable = applyCoupon(subtotalOf(order), coupon);
-    return taxable.plus(taxable.times(taxRate)).amount();
+    return taxable.plus(taxable.multipliedBy(taxRate)).amount();
   }
 
   public BigDecimal subtotal(PricingOrder order) {
