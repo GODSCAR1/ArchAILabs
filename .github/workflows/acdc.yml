@@ -152,14 +152,14 @@ jobs:
       - name: SARIF de Semgrep a Code Scanning
         if: always() && hashFiles('target/semgrep.sarif') != ''
         continue-on-error: true      # Code Scanning puede no estar disponible (repositorio privado sin GHAS)
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: target/semgrep.sarif
           category: semgrep-${{ matrix.service }}
       - name: SARIF de Gitleaks a Code Scanning
         if: always() && hashFiles('target/gitleaks.sarif') != ''
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: target/gitleaks.sarif
           category: gitleaks-${{ matrix.service }}
