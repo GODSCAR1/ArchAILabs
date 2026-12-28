@@ -4,7 +4,7 @@
   <parent>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-parent</artifactId>
-    <version>4.1.1</version>
+    <version>4.2.1</version>
     <relativePath/>
     <!-- lookup parent from repository -->
   </parent>
@@ -28,15 +28,15 @@
   </scm>
   <properties>
     <!-- Lab S26: 2.28.1-alpha está compilado contra OpenTelemetry 1.62.0, el que gestiona Boot 4.1.1 (2.34 arrastra api-incubator 1.68 y rompe el appender) -->
-    <opentelemetry-logback-appender.version>2.28.1-alpha</opentelemetry-logback-appender.version>
+    <opentelemetry-logback-appender.version>2.34.0-alpha</opentelemetry-logback-appender.version>
     <!-- Lab S25: versión fijada en el enunciado del lab -->
     <resilience4j.version>2.4.0</resilience4j.version>
     <java.version>25</java.version>
     <!-- Lab S23 paso 7: contrato OpenAPI generado desde los controladores (rama 3.x = Spring Boot 4) -->
-    <springdoc.version>3.2.0</springdoc.version>
-    <spotless.version>3.10.4</spotless.version>
+    <springdoc.version>3.3.0</springdoc.version>
+    <spotless.version>3.12.0</spotless.version>
     <checkstyle-plugin.version>3.6.0</checkstyle-plugin.version>
-    <checkstyle.version>14.3.0</checkstyle.version>
+    <checkstyle.version>14.5.0</checkstyle.version>
     <!-- Umbral de la capa 3 para pricing (lab S15, docs/lab-s15.md, paso 7): score alcanzado 96 % (51/53,
          2 supervivientes clasificados). 93 admite un superviviente más sin clasificar (50/53 = 94 %) pero no
          dos (49/53 = 92 %). scripts/mutation-gate.sh tiene el mismo suelo: no se baja. -->
@@ -51,16 +51,16 @@
     <pit.checkout.mutationThreshold>99</pit.checkout.mutationThreshold>
     <!-- Capa 3 (lab S15): 1.25.8 corrige los mutadores de BigDecimal en Java 25. El plugin de JUnit 5
          elige el junit-platform-launcher compatible con el JUnit del proyecto. -->
-    <pitest.version>1.30.2</pitest.version>
+    <pitest.version>1.31.0</pitest.version>
     <pitest-junit5.version>1.2.3</pitest-junit5.version>
     <!-- Capa 1 (lab S16b): al subir de JDK se suben también estas versiones -->
     <spotbugs-plugin.version>4.10.5.0</spotbugs-plugin.version>
     <findsecbugs.version>1.14.0</findsecbugs.version>
     <pmd-plugin.version>3.28.0</pmd-plugin.version>
-    <errorprone.version>2.50.0</errorprone.version>
-    <nullaway.version>0.14.2</nullaway.version>
+    <errorprone.version>2.54.0</errorprone.version>
+    <nullaway.version>0.14.4</nullaway.version>
     <!-- Cobertura (lab S14): 0.8.15 es la primera con soporte oficial de Java 26; Java 25 desde 0.8.14 -->
-    <jacoco.version>0.8.15</jacoco.version>
+    <jacoco.version>0.8.16</jacoco.version>
     <!-- Umbral de ramas de identity (lab S14, docs/lab-s14.md): sale de la cobertura medida, no al
          revés. Solo verify-quality.sh lo hace vinculante (-Dacdc.coverage.gate=true), porque una
          ejecución parcial (-Dtest=…) mide solo una parte de la suite. -->
@@ -195,14 +195,14 @@
     <dependency>
       <groupId>com.networknt</groupId>
       <artifactId>json-schema-validator</artifactId>
-      <version>3.0.2</version>
+      <version>3.0.9</version>
       <scope>test</scope>
     </dependency>
 
     <dependency>
       <groupId>com.tngtech.archunit</groupId>
       <artifactId>archunit-junit5</artifactId>
-      <version>1.4.2</version>
+      <version>1.5.1</version>
       <scope>test</scope>
     </dependency>
 
@@ -257,7 +257,7 @@
     <dependency>
       <groupId>org.wiremock</groupId>
       <artifactId>wiremock-standalone</artifactId>
-      <version>3.13.1</version>
+      <version>3.13.3</version>
       <scope>test</scope>
     </dependency>
 

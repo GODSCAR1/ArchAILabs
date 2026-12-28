@@ -4,7 +4,7 @@
   <parent>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-parent</artifactId>
-    <version>4.1.1</version>
+    <version>4.2.1</version>
     <relativePath/>
     <!-- lookup parent from repository -->
   </parent>
@@ -30,19 +30,19 @@
   </scm>
   <properties>
     <!-- Lab S26: 2.28.1-alpha está compilado contra OpenTelemetry 1.62.0, el que gestiona Boot 4.1.1 (2.34 arrastra api-incubator 1.68 y rompe el appender) -->
-    <opentelemetry-logback-appender.version>2.28.1-alpha</opentelemetry-logback-appender.version>
+    <opentelemetry-logback-appender.version>2.34.0-alpha</opentelemetry-logback-appender.version>
     <java.version>25</java.version>
-    <spotless.version>3.10.4</spotless.version>
+    <spotless.version>3.12.0</spotless.version>
     <checkstyle-plugin.version>3.6.0</checkstyle-plugin.version>
-    <checkstyle.version>14.3.0</checkstyle.version>
+    <checkstyle.version>14.5.0</checkstyle.version>
     <!-- Capa 1 (lab S16b): al subir de JDK se suben también estas versiones -->
     <spotbugs-plugin.version>4.10.5.0</spotbugs-plugin.version>
     <findsecbugs.version>1.14.0</findsecbugs.version>
     <pmd-plugin.version>3.28.0</pmd-plugin.version>
-    <errorprone.version>2.50.0</errorprone.version>
-    <nullaway.version>0.14.2</nullaway.version>
+    <errorprone.version>2.54.0</errorprone.version>
+    <nullaway.version>0.14.4</nullaway.version>
     <!-- Cobertura (lab S14): 0.8.15 es la primera con soporte oficial de Java 26; Java 25 desde 0.8.14 -->
-    <jacoco.version>0.8.15</jacoco.version>
+    <jacoco.version>0.8.16</jacoco.version>
     <!-- Lab S23 (ADR 0017): mismo umbral de ramas que los demás servicios, aplicado al gateway. Solo
          verify-quality.sh lo hace vinculante (-Dacdc.coverage.gate=true). -->
     <acdc.coverage.branch.minimum>0.80</acdc.coverage.branch.minimum>
@@ -51,7 +51,7 @@
     <spring-cloud.version>2025.1.4</spring-cloud.version>
     <!-- Rate limiting: el filtro rateLimit del gateway usa Bucket4j con el estado en Caffeine (una sola
          instancia del gateway; con varias haría falta un ProxyManager distribuido, p. ej. Redis) -->
-    <bucket4j.version>8.14.0</bucket4j.version>
+    <bucket4j.version>8.23.0</bucket4j.version>
   </properties>
   <dependencyManagement>
     <dependencies>
@@ -108,7 +108,7 @@
     <dependency>
       <groupId>com.tngtech.archunit</groupId>
       <artifactId>archunit-junit5</artifactId>
-      <version>1.4.2</version>
+      <version>1.5.1</version>
       <scope>test</scope>
     </dependency>
 
@@ -146,7 +146,7 @@
     <dependency>
       <groupId>org.wiremock</groupId>
       <artifactId>wiremock-standalone</artifactId>
-      <version>3.13.1</version>
+      <version>3.13.3</version>
       <scope>test</scope>
     </dependency>
 
