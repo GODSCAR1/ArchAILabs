@@ -503,3 +503,4 @@ a la del `--full` sin trozos del PR #55: concatenar los `jacoco.exec` no pierde 
   nadie contrasta con `catalog-service/api/openapi.yaml`. oasdiff protege la forma del contrato en el lado
   del proveedor, pero no un cambio de significado con la misma forma. Opciones: validar los stubs contra
   el OpenAPI del proveedor (barato) o contratos dirigidos por el consumidor (Spring Cloud Contract o Pact).
+
