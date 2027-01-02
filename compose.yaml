@@ -97,6 +97,8 @@ services:
 
   catalog-service:
     build: ./catalog-service
+    # Lab S48: más que el apagado ordenado de Spring (30 s); docker stop mata a los 10 s por defecto.
+    stop_grace_period: 40s
     environment:
       SERVER_PORT: 8080
       # Lab S26: Actuator (health y prometheus) solo en el puerto de gestión, que no se publica.
@@ -116,7 +118,7 @@ services:
       kafka:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://localhost:8081/actuator/health"]
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081 && printf 'GET /actuator/health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && timeout 3 head -n 1 <&3 | grep -Eq '^HTTP/1\\.[01] 200'"]
       interval: 10s
       timeout: 5s
       retries: 18
@@ -152,6 +154,8 @@ services:
 
   payments-service:
     build: ./payments-service
+    # Lab S48: más que el apagado ordenado de Spring (30 s); docker stop mata a los 10 s por defecto.
+    stop_grace_period: 40s
     environment:
       SERVER_PORT: 8080
       # Lab S26: Actuator (health y prometheus) solo en el puerto de gestión, que no se publica.
@@ -174,7 +178,7 @@ services:
       toxiproxy:
         condition: service_started
     healthcheck:
-      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://localhost:8081/actuator/health"]
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081 && printf 'GET /actuator/health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && timeout 3 head -n 1 <&3 | grep -Eq '^HTTP/1\\.[01] 200'"]
       interval: 10s
       timeout: 5s
       retries: 18
@@ -182,6 +186,8 @@ services:
 
   ordering-service:
     build: .
+    # Lab S48: más que el apagado ordenado de Spring (30 s); docker stop mata a los 10 s por defecto.
+    stop_grace_period: 40s
     environment:
       SERVER_PORT: 8080
       # Lab S26: Actuator (health y prometheus) solo en el puerto de gestión, que no se publica.
@@ -222,7 +228,7 @@ services:
       payments-service:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://localhost:8081/actuator/health"]
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081 && printf 'GET /actuator/health/readiness HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && timeout 3 head -n 1 <&3 | grep -Eq '^HTTP/1\\.[01] 200'"]
       interval: 10s
       timeout: 5s
       retries: 18
@@ -230,6 +236,8 @@ services:
 
   gateway:
     build: ./gateway
+    # Lab S48: más que el apagado ordenado de Spring (30 s); docker stop mata a los 10 s por defecto.
+    stop_grace_period: 40s
     environment:
       SERVER_PORT: 8080
       # Lab S26: Actuator (health y prometheus) solo en el puerto de gestión, que no se publica.
@@ -249,7 +257,7 @@ services:
       payments-service:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://localhost:8081/actuator/health"]
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081 && printf 'GET /actuator/health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && timeout 3 head -n 1 <&3 | grep -Eq '^HTTP/1\\.[01] 200'"]
       interval: 10s
       timeout: 5s
       retries: 18

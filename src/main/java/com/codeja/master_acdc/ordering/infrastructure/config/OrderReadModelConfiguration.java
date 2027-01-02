@@ -30,6 +30,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 @Configuration(proxyBeanMethods = false)
 public class OrderReadModelConfiguration {
+  /** Lab S48: el entrenamiento de la AOT cache arranca sin Mongo y no puede crear índices. */
+  private static final String CREATE_INDEXES = "shop.projections.create-indexes";
+
   @Bean
   OrderSummaryQuery orderSummaryQuery(
       MongoTemplate mongo,
@@ -52,6 +55,7 @@ public class OrderReadModelConfiguration {
   }
 
   @Bean(initMethod = "initialize")
+  @ConditionalOnProperty(name = CREATE_INDEXES, havingValue = "true", matchIfMissing = true)
   OrderReadModelIndexInitializer orderReadModelIndexes(
       MongoTemplate mongo,
       @Value("${shop.projections.summaries.collection:order_summaries}") String summaries,
@@ -69,6 +73,7 @@ public class OrderReadModelConfiguration {
   }
 
   @Bean(initMethod = "initialize")
+  @ConditionalOnProperty(name = CREATE_INDEXES, havingValue = "true", matchIfMissing = true)
   DailySalesIndexInitializer dailySalesIndexes(
       MongoTemplate mongo,
       @Value("${shop.projections.daily-sales.contributions:daily_sales_contributions}")

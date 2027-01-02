@@ -365,8 +365,9 @@ Un PR por fila con un único fallo (borradores, para no gastar el cupo de CodeRa
   - **#81, primer intento:** falló Spotless, no oasdiff. Quitar `sales.reserved()` dejaba la llamada del mapper en
     una línea, y el pre-commit no lo corrigió: **`lefthook.yml` solo formatea la raíz**, no los servicios (paso 13).
     Se repitió con `--amend` y `--force-with-lease` en la rama del PR.
-  - **#83:** un *skipped* de Aikido cuenta como superado para el ruleset; razonable en un PR sin código ni
-    dependencias.
+  - **#83:** un *skipped* de Aikido cuenta como superado para el ruleset. Corrección (S48): no lo omitió por ser solo
+    documentación, sino por ser borrador (*Disable checks on draft Pull Requests*); el #94, también solo documentación
+    pero no borrador, salió en *success*. Según su documentación, lo analiza al marcarlo como listo.
 
 ## Paso 12 — El agente arregla el PR de PIT (#79)
 
