@@ -48,7 +48,7 @@
     <acdc.coverage.branch.minimum>0.80</acdc.coverage.branch.minimum>
     <acdc.coverage.gate>false</acdc.coverage.gate>
     <!-- Spring Cloud Gateway Server WebMVC (paso 4 del lab). 2025.1.x es compatible con Spring Boot 4.1 desde 2025.1.2 -->
-    <spring-cloud.version>2025.1.4</spring-cloud.version>
+    <spring-cloud.version>2026.0.1</spring-cloud.version>
     <!-- Rate limiting: el filtro rateLimit del gateway usa Bucket4j con el estado en Caffeine (una sola
          instancia del gateway; con varias haría falta un ProxyManager distribuido, p. ej. Redis) -->
     <bucket4j.version>8.14.0</bucket4j.version>
