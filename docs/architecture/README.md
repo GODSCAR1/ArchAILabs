@@ -13,7 +13,7 @@ La tienda online de electrónica permite a los clientes consultar productos, cre
 
 ## 3. Restricciones
 
-- **Tecnológicas:** Java 25 y Spring Boot 4.1.1; un único desplegable hasta la Sección 35; PostgreSQL, MongoDB para el catálogo y Redis sin expulsión de claves para conservar las versiones de sesión; cambios de esquema mediante nuevas migraciones Flyway, siguiendo expandir-contraer.
+- **Tecnológicas:** Java 25 y Spring Boot 4.1.4; un único desplegable hasta la Sección 35; PostgreSQL, MongoDB para el catálogo y Redis sin expulsión de claves para conservar las versiones de sesión; cambios de esquema mediante nuevas migraciones Flyway, siguiendo expandir-contraer.
 - **Organizativas:** un desarrollador trabaja con agentes de código y solo una persona edita la zona protegida; `verify-quality.sh` debe pasar con sus umbrales de cobertura y mutación antes de terminar; el calendario fija servicios en la Sección 35 y eventos entre servicios en la 39.
 - **Legales:** el cliente dispone de 14 días para desistir tras la entrega; el cobro se realiza mediante una pasarela de pagos externa.
 

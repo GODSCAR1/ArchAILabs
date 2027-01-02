@@ -25,7 +25,7 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
 
         tienda = softwareSystem "Tienda online" "Gestiona el catálogo, los pedidos, el inventario y el acceso a la tienda." {
             !docs README.md
-            api = container "Aplicación de la tienda" "Expone la API y ejecuta los módulos de la tienda." "Spring Boot 4.1.1, Java 25" {
+            api = container "Aplicación de la tienda" "Expone la API y ejecuta los módulos de la tienda." "Spring Boot 4.1.4, Java 25" {
                 inventario = component "Inventario" "Saldos y reservas de stock." "Java / Spring"
                 pedidos = component "Pedidos" "Ciclo versionado del pedido; incluye pagos y riesgo, historial append-only, outbox de eventos, SAGA de checkout con su outbox de comandos y relay." "Java / Spring"
                 precios = component "Precios y promociones" "Cálculo de importes y gestión de promociones." "Java"
@@ -34,8 +34,8 @@ workspace "Tienda online de electrónica" "Contexto, contenedores, componentes y
                 exportaciones = component "Exportaciones" "Descarga de archivos; módulo técnico, no bounded context." "Java / Spring"
             }
             gateway = container "Gateway" "Punto de entrada HTTP sin dominio." "Spring Cloud Gateway, Java 25"
-            catalogo = container "Servicio de catálogo" "Productos, precios de venta y disponibilidad visible." "Spring Boot 4.1.1, Java 25"
-            pagos = container "Servicio de pagos" "Simula la autorización y el cobro de la pasarela, anula el checkout y conserva sus resultados idempotentes." "Spring Boot 4.1.1, Java 25"
+            catalogo = container "Servicio de catálogo" "Productos, precios de venta y disponibilidad visible." "Spring Boot 4.1.4, Java 25"
+            pagos = container "Servicio de pagos" "Simula la autorización y el cobro de la pasarela, anula el checkout y conserva sus resultados idempotentes." "Spring Boot 4.1.4, Java 25"
             postgres = container "PostgreSQL" "Guarda pedidos, intentos, saldos, cuentas y autorizaciones de la pasarela en esquemas propios." "PostgreSQL 17" "Database"
             mongo = container "MongoDB" "Guarda Catálogo y, en la base ordering, vistas independientes de pedidos." "MongoDB 7" "Database"
             // compose.yaml: redis-catalog y redis-ordering
