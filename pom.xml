@@ -4,7 +4,7 @@
   <parent>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-parent</artifactId>
-    <version>4.1.1</version>
+    <version>4.1.4</version>
     <relativePath/>
     <!-- lookup parent from repository -->
   </parent>
@@ -67,6 +67,23 @@
     <acdc.coverage.branch.minimum>0.80</acdc.coverage.branch.minimum>
     <acdc.coverage.gate>false</acdc.coverage.gate>
   </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <!-- CVE altos de dos transitivas de kafka-clients que Spring Boot 4.1.4 aún no corrige (Trivy, lab S48).
+           Quitar cada una cuando un parche de Boot o de Kafka traiga esa versión o una superior. -->
+      <dependency>
+        <groupId>at.yawk.lz4</groupId>
+        <artifactId>lz4-java</artifactId>
+        <version>1.11.4</version>
+      </dependency>
+      <dependency>
+        <groupId>org.xerial.snappy</groupId>
+        <artifactId>snappy-java</artifactId>
+        <version>1.1.10.9</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
 
   <dependencies>
     <dependency>
