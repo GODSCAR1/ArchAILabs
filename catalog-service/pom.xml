@@ -56,7 +56,8 @@
   </properties>
   <dependencyManagement>
     <dependencies>
-      <!-- CVE altos de dos transitivas de kafka-clients que Spring Boot 4.1.4 aún no corrige (Trivy, lab S48).
+      <!-- CVE altos de tres transitivas de kafka-clients que Spring Boot 4.1.4 aún no corrige (lab S48): lz4 y
+           snappy los vio Trivy; zstd-jni (CVE-2026-87795 y otros, < 1.5.7-14), CodeRabbit en el PR (no salió en el gate).
            Quitar cada una cuando un parche de Boot o de Kafka traiga esa versión o una superior. -->
       <dependency>
         <groupId>at.yawk.lz4</groupId>
@@ -67,6 +68,11 @@
         <groupId>org.xerial.snappy</groupId>
         <artifactId>snappy-java</artifactId>
         <version>1.1.10.9</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.luben</groupId>
+        <artifactId>zstd-jni</artifactId>
+        <version>1.5.7-25</version>
       </dependency>
     </dependencies>
   </dependencyManagement>
